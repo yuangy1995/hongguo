@@ -13,6 +13,15 @@
 
 需要发新版本时，由维护者手动合并上游改动并检查本项目的功能，再通过 GitHub Actions 的「发布桌面版」启动四平台发行。
 
+## 1.0.12 正式发行
+
+1.0.12 已于 2026-11-29 00:51:17（Asia/Shanghai）公开并设为 Latest。标签 `v1.0.12` 指向冻结提交 `6efdae01fa5142e384d4ebe83a955fd539c5665c`。同一次工作流汇总双 Mac、Windows x64 和 Linux x64 共 20 份公开附件，并核对远端大小、SHA256、Windows 更新清单及匿名下载入口。见 [发布页](https://github.com/yuangy1995/hongguo/releases/tag/v1.0.12)和[四平台构建与验收](https://github.com/yuangy1995/hongguo/actions/runs/46163685458/attempts/2)。
+
+- 两种 Mac DMG 的版本、架构、内置 `hongguo-sdk-playback` 组件、临时签名及隔离启动均通过；Apple 芯片版在隔离资料中从红果随机样本真实下载《闪婚神秘老公》第 1、2 集并完成各约 10 秒静音播放验收，Intel Mac 覆盖启动。
+- Linux x64 AppImage 在隔离资料中通过启动、随包媒体工具、软件解码资源及随机红果素材两集真实下载与静音播放检查。
+- Windows x64 在 GitHub 虚拟机通过内置 SDK 组件校验、便携版真实下载队列与静音播放（14 项）、NSIS 新装、同版本重装及从 `1.0.11` 升级的资料保留检查；Windows EXE 未签名。
+- 本轮同步修复了上游清理旧版 Release 导致的 `v7.6` Mac 媒体包与 `v1.80` Windows 升级基线 404 问题（均切换至自有 `v1.0.11` 正式附件校验），并为 Linux 验收脚本补齐前 3 集优先抽样策略。
+
 ## 1.0.11 正式发行
 
 1.0.11 已于 2026-11-26 10:55:45（Asia/Shanghai）公开并设为 Latest。标签 `v1.0.11` 指向冻结提交 `92ba87756924d716d1913718d577ada647213cc2`。同一次工作流汇总双 Mac、Windows x64 和 Linux x64 共 20 份公开附件，并核对远端大小、SHA256、Windows 更新清单及匿名下载入口。见 [发布页](https://github.com/yuangy1995/hongguo/releases/tag/v1.0.11)和[四平台构建与验收](https://github.com/yuangy1995/hongguo/actions/runs/45744522275)。
