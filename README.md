@@ -2,6 +2,13 @@
 
 本项目基于 [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) 修改。感谢原作者 jackotom 和原项目贡献者。
 
+## 1.0.12 更新内容
+
+- 同步上游 8.5 全集分集多路读取与官网公开片源令牌适配，修复官网改版导致的分集加载失败与无法播放问题。
+- 兼容 IPv6 与双栈 Fake-IP 代理环境，并增加兼容转码产物校验与防循环机制。
+
+[1.0.12 更新说明](docs/release-notes/1.0.12.md)
+
 ## 1.0.11 更新内容
 
 - 同步上游 8.3 与 8.4 播放取源与稳定性改进，新增「自动获取播放源」、自定义取源优先级与 `openhongguo` 社区源，修复压缩编码问题并在 macOS 双架构与 Windows 正式包中内置 SDK 1080P 取源组件。
