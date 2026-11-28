@@ -103,9 +103,15 @@ function safeDownloadFailure(value) {
         const unlocked=resolved.data.episodes.filter(ep=>!ep.locked);
         if(unlocked.length<2)continue;
         const start=Math.floor(Math.random()*unlocked.length);
+        const rotated=[...unlocked.slice(start),...unlocked.slice(0,start)];
+        const sample=[];
+        for(const ep of [...unlocked.slice(0,3),...rotated]){
+          if(!sample.some(item=>item.vid===ep.vid))sample.push(ep);
+          if(sample.length===10)break;
+        }
         const episodes=fixedEpisodes.length
           ? fixedEpisodes.map(index=>unlocked.find(episode=>Number(episode.vid_index)===index)).filter(Boolean)
-          : [...unlocked.slice(start),...unlocked.slice(0,start)].slice(0,10);
+          : sample;
         const states=[];
         for(const episode of episodes){
           if(states.length===2)break;

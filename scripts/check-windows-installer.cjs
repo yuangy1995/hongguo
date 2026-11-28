@@ -7,10 +7,10 @@ const root = path.resolve(__dirname, '..');
 const releaseVersion = pkg.version;
 const setupName = `hongguo-downloader-${releaseVersion}-win-x64-setup.exe`;
 const previousRelease = {
-  version: '1.80.0',
-  url: 'https://github.com/jackotom/hongguo-drama/releases/download/v1.80/hongguo-downloader-1.80.0-win-x64-setup.exe',
-  // GitHub release asset 655494674, verified against the release API.
-  sha256: '37b2b54f68648eff6d4b29f221f90681e55a304aaf5a6720ebfc83d702c29b06',
+  version: '1.0.11',
+  url: 'https://github.com/yuangy1995/hongguo/releases/download/v1.0.11/hongguo-downloader-1.0.11-win-x64-setup.exe',
+  // Verified against yuangy1995/hongguo v1.0.11 release API.
+  sha256: '2ac33747ccf37b9a46a4e4ecade1bcfc5fe45250b34df480dbf84923c514319a',
 };
 
 function checkConfig() {
@@ -191,17 +191,17 @@ async function runInstallerCheck() {
     await launch(previousRelease.version);
     assert.equal((await evaluate('(async () => { const settings = await window.electronAPI.getSettings(); return window.electronAPI.saveSettings({ ...settings, download_quality: "1080p" }); })()')).success, true);
     assert.equal((await evaluate(`window.electronAPI.savePlaybackPosition(${JSON.stringify(historyId)}, 2, 37.5)`)).success, true);
-    assert.equal(await evaluate('localStorage.setItem("hongguo-upgrade-smoke", "from-1.80"); localStorage.getItem("hongguo-upgrade-smoke")'), 'from-1.80');
+    assert.equal(await evaluate(`localStorage.setItem("hongguo-upgrade-smoke", "from-${previousRelease.version}"); localStorage.getItem("hongguo-upgrade-smoke")`), `from-${previousRelease.version}`);
     const oldHistory = (await evaluate('window.electronAPI.getWatchHistory()')).results;
     assert.equal(oldHistory.length, 1);
     assert.equal(oldHistory[0].series_id, historyId);
     assert.equal(oldHistory[0].currentTime, 37.5);
     await quitAppNormally();
-    result.checks.push('Real SHA256-pinned 1.80 NSIS installs, reports 1.80.0, saves settings and viewing history, and quits normally');
+    result.checks.push(`Real SHA256-pinned ${previousRelease.version} NSIS installs, reports ${previousRelease.version}, saves settings and viewing history, and quits normally`);
     install();
     await launch();
     assert.equal((await evaluate('window.electronAPI.getSettings()')).download_quality, '1080p');
-    assert.equal(await evaluate('localStorage.getItem("hongguo-upgrade-smoke")'), 'from-1.80');
+    assert.equal(await evaluate('localStorage.getItem("hongguo-upgrade-smoke")'), `from-${previousRelease.version}`);
     const upgradedHistory = (await evaluate('window.electronAPI.getWatchHistory()')).results;
     assert.equal(upgradedHistory.length, oldHistory.length, 'Replacing the installation must retain every history row');
     for (const oldRecord of oldHistory) {
@@ -213,9 +213,9 @@ async function runInstallerCheck() {
     assert.equal(fs.readFileSync(retainedFile, 'utf8'), 'Existing download must survive installation');
     await quitAppNormally();
     result.crossVersionUpgradeTested = true;
-    result.checks.push(`Real 1.80.0 → ${pkg.version} NSIS replacement reports the new version and retains settings, viewing history, local storage and existing download`);
+    result.checks.push(`Real ${previousRelease.version} → ${pkg.version} NSIS replacement reports the new version and retains settings, viewing history, local storage and existing download`);
     result.passed = true;
-    console.log('Windows NSIS smoke: PASS (installation, launch, metadata, same-version retention, real 1.80 migration retention)');
+    console.log(`Windows NSIS smoke: PASS (installation, launch, metadata, same-version retention, real ${previousRelease.version} migration retention)`);
   } catch (error) {
     result.error = error.stack;
     throw error;

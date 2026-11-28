@@ -1,20 +1,20 @@
-"""从已核对的上游发行包恢复对应架构的媒体工具和源码。"""
+"""从已核对的自有发行包恢复对应架构的媒体工具和源码。"""
 import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import zipfile
+import tempfile
 
 before = '6a3df3b0b03e8a63589a73e375e9058f181930e8'
-repo = 'https://github.com/jackotom/hongguo-drama/releases/download/v7.6/'
+repo = 'https://github.com/yuangy1995/hongguo/releases/download/v1.0.11/'
 assets = {
     'arm64': {
-        'hongguo-downloader-7.6-mac-arm64.zip': '920213eba8b2776db5c667b994fd33426ec2a9109126ceb51b71c84620a8ae6b',
+        'hongguo-downloader-1.0.11-mac-arm64.dmg': '1d5e52972eff74f72360df5788ca388b61117d6ace8f3622d44b7d7c12b71645',
         'ffmpeg-9.0.2-x264-b35605a-corresponding-source.tar.gz': 'bfcac890fe098e27bd1cdc4209837377ecaae3bea4fc5b1ea197ec4ab1c2b2e9',
     },
     'x64': {
-        'hongguo-downloader-7.6-mac-x64.zip': '6e75ca81ec724d0c5de0e183c2ee27e36c0c4fa95fa55ce62b79c692c493308a',
+        'hongguo-downloader-1.0.11-mac-x64.dmg': '704755f2352036adcd87268d2e46a83193b9a61523b926619766cafda8cb4040',
         'ffmpeg-9.0.2-x264-b35605a-x64-corresponding-source.tar.gz': 'ad68bf181e6bcc8609bcfad68a4a1c071b046af7743fd21b4e645132080eba60',
     },
 }
@@ -40,14 +40,18 @@ for name, checksum in assets[arch].items():
     with target.open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != checksum:
             raise ValueError(f'媒体附件校验失败：{name}')
-    if target.suffix != '.zip':
+    if target.suffix != '.dmg':
         continue
-    with zipfile.ZipFile(target) as archive:
-        for name in ('ffmpeg', 'ffprobe', 'librempeg'):
-            member, = [f for f in archive.namelist() if f.endswith(f'/Contents/Resources/bin/{name}')
-                       and not f.startswith('__MACOSX/')]
-            dest = tools / name
-            with archive.open(member) as source, dest.open('wb') as out:
-                shutil.copyfileobj(source, out)
+    mount = tempfile.mkdtemp(prefix='hongguo-mac-media-')
+    try:
+        subprocess.run(['hdiutil', 'attach', str(target), '-readonly', '-nobrowse', '-mountpoint', mount], check=True)
+        bin_dir = Path(mount) / '红果短剧.app' / 'Contents' / 'Resources' / 'bin'
+        for tool in ('ffmpeg', 'ffprobe', 'librempeg'):
+            dest = tools / tool
+            shutil.copy2(bin_dir / tool, dest)
             dest.chmod(0o755)
             subprocess.run(['lipo', str(dest), '-verify_arch', 'x86_64' if arch == 'x64' else 'arm64'], check=True)
+    finally:
+        subprocess.run(['hdiutil', 'detach', mount], check=False)
+        shutil.rmtree(mount, ignore_errors=True)
+        target.unlink(missing_ok=True)
