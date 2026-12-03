@@ -1539,5 +1539,18 @@
   "集（更改立即生效）。并发越高越快，但可能触发接口限流，建议 3~5。": "episodes (applies immediately). Higher concurrency is faster but may trigger rate limits; 3–5 is recommended.",
   "已自动保存": "Saved automatically",
   "重试保存": "Retry save",
-  "卡片大小": "Card size"
+  "卡片大小": "Card size",
+  "兼容转码后仍无法播放，建议开启“软件解码”或手动切换画质": "Still unable to play after compatibility conversion. Try enabling Software decoding or switching quality manually.",
+  "片源地址校验未通过（域名解析到非公网地址，若开启代理/VPN 请检查 Fake-IP 或 DNS 设置）": "Media source address check failed (resolved to a non-public IP; if using a proxy or VPN, check your Fake-IP or DNS settings)",
+  "官网片源地址不安全，正在尝试其他片源": "Official website media address is unsafe; trying other sources",
+  "红果剧集编号无效": "Invalid Hongguo series ID",
+  "App 详情请求超时": "App details request timed out",
+  "App 详情接口拒绝请求": "App details API rejected the request",
+  "App 详情返回的剧集与请求不一致": "App details returned a mismatched series",
+  "App 详情分集列表为空": "App details returned an empty episode list",
+  "App 详情分集数据异常": "App details returned invalid episode data",
+  "App 详情分集列表不完整": "App details returned an incomplete episode list",
+  "openhongguo 未返回完整分集": "openhongguo did not return complete episodes",
+  "openhongguo 分集数据异常": "openhongguo returned invalid episode data",
+  "openhongguo 分集列表不完整": "openhongguo returned an incomplete episode list"
 }

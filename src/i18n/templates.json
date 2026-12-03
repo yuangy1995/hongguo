@@ -192,5 +192,11 @@
   "删除《{0}》选中的 {1} 个任务": "Delete {1} selected tasks for {0}",
   "已更新到策略第 {0} 版。": "Updated to policy revision {0}.",
   "已回滚到策略第 {0} 版。": "Rolled back to policy revision {0}.",
-  "共 {0} 集": "{0} episodes"
+  "共 {0} 集": "{0} episodes",
+  "转码产物校验未通过（输出文件过小（{0} 字节）），建议开启“软件解码”播放": "Converted output validation failed (output file too small: {0} bytes). Try enabling Software decoding.",
+  "转码产物校验未通过（输出视频轨道异常（codec={0}）），建议开启“软件解码”播放": "Converted output validation failed (invalid video track: codec={0}). Try enabling Software decoding.",
+  "转码产物校验未通过（{0}），建议开启“软件解码”播放": "Converted output validation failed ({0}). Try enabling Software decoding.",
+  "官网仅返回 {0}/{1} 集预览": "Official website returned only {0}/{1} preview episodes",
+  "获取分集失败：openhongguo（{0}），App详情（{1}），官网数据源（{2}），备用接口（{3}）": "Could not load episodes: openhongguo ({0}), App details ({1}), website ({2}), fallback API ({3})",
+  "获取分集失败：openhongguo（{0}），官网数据源（{1}），备用接口（{2}）": "Could not load episodes: openhongguo ({0}), website ({1}), fallback API ({2})"
 }
