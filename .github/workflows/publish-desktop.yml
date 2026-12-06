@@ -27,6 +27,8 @@ jobs:
   source:
     if: github.repository == 'yuangy1995/hongguo' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: 核对版本与发布说明
