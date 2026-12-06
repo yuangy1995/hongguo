@@ -1,112 +1,107 @@
+<div align="center">
+
+<img src="src/assets/app-icons/ruby-glass.png" alt="红果短剧桌面版图标" width="84" />
+
 # 红果短剧桌面版
 
-本项目基于 [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) 修改。感谢原作者 jackotom 和原项目贡献者。
+跨平台桌面短剧观看与下载工具，支持 macOS、Windows 与 Linux。
 
-## 1.0.12 更新内容
+[前往下载最新版](https://github.com/yuangy1995/hongguo/releases/latest) · [查看历史版本说明](https://github.com/yuangy1995/hongguo/releases)
 
-- 同步上游 8.5 全集分集多路读取与官网公开片源令牌适配，修复官网改版导致的分集加载失败与无法播放问题。
-- 兼容 IPv6 与双栈 Fake-IP 代理环境，并增加兼容转码产物校验与防循环机制。
+</div>
 
-[1.0.12 更新说明](docs/release-notes/1.0.12.md)
+![发现短剧页面（浅色默认），展示分类筛选、热门短剧海报网格与左侧导航](docs/screenshots/discover-light.png)
 
-## 1.0.11 更新内容
+## 核心功能
 
-- 同步上游 8.3 与 8.4 播放取源与稳定性改进，新增「自动获取播放源」、自定义取源优先级与 `openhongguo` 社区源，修复压缩编码问题并在 macOS 双架构与 Windows 正式包中内置 SDK 1080P 取源组件。
-- 全面优化加解密（原生 AES-128-CTR 与可复用 Worker 池）、主进程并发流控与前端渲染性能，补齐英文界面漏译并修复设置页按钮溢出。
-
-[1.0.11 更新说明](docs/release-notes/1.0.11.md)
-
-## 1.0.10 更新内容
-
-- 全新设计 8 套桌面端应用图标，并在设置页「外观」新增「应用图标」下拉切换，实时同步左上角 Logo 与系统程序坞／任务栏图标。
-- 优化默认皮肤选中态高对比度显示，同步上游 8.2 与 SDK 播放优化。
-
-[1.0.10 更新说明](docs/release-notes/1.0.10.md)
-
-## 1.0.9 更新内容
-
-- 新增外观皮肤切换，提供「磨砂玻璃」与「新拟物」两款桌面皮肤，均支持浅色和深色外观。
-- 「新拟物」皮肤配备立体键帽按键、刻度旋钮、竖向波动开关、机械滚轮数字与堆叠抽拉卡片交互。
-- 修复「观看记录」系列剧列表限制点击当前季以及无系列剧时误报查询失败的问题。
-
-[1.0.9 更新说明](docs/release-notes/1.0.9.md)
-
-## 1.0.8 更新内容
-
-- 同步上游 7.7 至 8.1 的播放、下载和桌面适配改进。
-- 「观看记录」按红果官方系列归组，折叠低季并提示已上线续作。
-- 分集目录重排时，已下载文件和续播进度跟随原分集。
-
-[1.0.8 更新说明](docs/release-notes/1.0.8.md)
-
-## 1.0.7 更新内容
-
-- 桌面端「观看记录」可打开红果官方系列剧列表，查看各季的实际剧名，并从已上线的季进入播放。
-- 暂无系列剧信息时只显示提示。网络或其他查询错误时提供「重新查找」。
-
-[1.0.7 更新说明](docs/release-notes/1.0.7.md)
-
-## 1.0.6 更新内容
-
-- 登录红果账号后，可在桌面查看和管理云端收藏、分集点赞与预约。
-- 「收藏与上新」支持卡片和列表，随窗口宽度调整。待上线剧集保留红果提供的预约日期与时间。
-- 播放器使用红果提供的系列剧列表，可切换已上线的剧集并预约待上线的续作。
-
-[1.0.6 更新说明](docs/release-notes/1.0.6.md)
-
-## 1.0.5 更新内容
-
-- 更新桌面为银灰毛玻璃风格，优化导航、卡片及按下或选中时的视觉反馈。
-
-[1.0.5 更新说明](docs/release-notes/1.0.5.md)
-
-## 1.0.4 更新内容
-
-- 下载管理按短剧分组，可查看各集进度、按状态筛选和补下载未下载的分集。
-- 改进小屏幕和外接显示器上的窗口适配。
-
-[1.0.4 更新说明](docs/release-notes/1.0.4.md)
-
-## 1.0.3 更新内容
-
-- 优化应用内更新。支持的版本可自动下载新版，在播放和任务空闲时安装并重启。
-
-[1.0.3 更新说明](docs/release-notes/1.0.3.md)
-
-## 1.0.2 更新内容
-
-- 调整发现、搜索、播放器、观看记录、下载管理和设置的桌面布局。
-- 观看记录支持调整卡片大小，并可在页面内同步账号记录。
-- 横屏播放器的投屏入口移到顶部。Mac 支持在应用内下载新版安装包并打开。
-
-[1.0.2 更新说明](docs/release-notes/1.0.2.md)
-
-## 1.0.1 更新内容
-
-- 登录二维码显示剩余有效期，到期自动换码。侧栏的「我的剧库」更名为「播放器」，设置移除了「本机资料」。
-
-## 1.0.0 首发功能
-
-- **雾白界面**。重新排布发现短剧、搜索、播放、观看记录、下载管理和设置，保留深色模式与竖屏布局。
-- **更顺手的播放器**。选集和清晰度菜单从各自按钮上方打开，支持在多季短剧间切换，并从上次进度继续播放。
-- **手机与电脑续看**。登录红果账号后，手机和电脑的观看记录合并显示。同一部剧按最后观看时间保留较新的断点。观看记录默认用卡片展示，也可切换成列表。
-- **更简单的登录入口**。在侧栏「设置」下方点击「登录」，弹窗会自动加载二维码。登录状态和操作按钮同行，退出账号后仍可查看已保存的记录。
-- **更新入口**。应用内检查更新指向本项目的发布页。
+- **发现与搜索**：按题材分类浏览热门短剧与热播推荐，支持关键词搜索及分享链接解析。
+- **沉浸式播放**：支持最高 1080P 清晰度在线观看、选集与多季系列剧切换、倍速播放、横竖屏布局、画中画小窗、投屏与弹幕。
+- **批量下载与管理**：按短剧自动分组整理，支持多清晰度选择、批量下载、补下载、整剧合并以及看完自动清理本地文件。
+- **跨端同步续看**：扫码登录红果账号，同步云端收藏、新剧预约以及手机与电脑之间的观看进度。
+- **个性化外观**：提供浅色、深色与跟随系统配色，内置「默认」「磨砂玻璃」「新拟物」多款桌面皮肤与 8 款应用图标，支持实时切换与界面缩放。
 
 ## 应用截图
 
-### 发现短剧
+### 多款皮肤与深浅模式
 
-![雾白风格的发现短剧页面，展示分类、海报和左侧导航](docs/screenshots/discover-v1.png)
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/discover-dark.png" alt="深色磨砂玻璃风格的发现短剧页面" />
+      <br />
+      <sub><b>磨砂玻璃 · 深色模式</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/discover-soft.png" alt="浅色新拟物风格的发现短剧页面" />
+      <br />
+      <sub><b>新拟物皮肤 · 浅色模式</b></sub>
+    </td>
+  </tr>
+</table>
 
-### 外观设置
+### 沉浸式播放器
 
-![外观设置页面，展示语言、配色、字号和海报大小](docs/screenshots/appearance-v1.png)
+![深色磨砂玻璃风格的播放器页面，展示 1080P 视频播放、控制栏、剧评收藏与清晰度面板](docs/screenshots/player.png)
 
-## 下载
+### 搜索与下载管理
 
-Apple 芯片 Mac、Intel Mac、Windows x64 和 Linux x64 的最新安装包见 [本项目发布页](https://github.com/yuangy1995/hongguo/releases/latest)。
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/search-download.png" alt="搜索与下载页面，展示关键词搜索历史与短剧结果海报" />
+      <br />
+      <sub><b>搜索与下载</b>（关键词检索、本机历史与链接解析）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/downloads.png" alt="按短剧分组的下载管理页面" />
+      <br />
+      <sub><b>下载管理</b>（按短剧分组、任务统计与一键合并）</sub>
+    </td>
+  </tr>
+</table>
 
-**Android 手机 APK／Android TV 版**由 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 独立维护。
+### 个性化外观与图标设置
 
-[GPL-3.0 许可证](LICENSE)
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/settings-soft.png" alt="新拟物风格的外观设置页面，展示刻度旋钮与海报预览" />
+      <br />
+      <sub><b>新拟物外观设置</b>（皮肤、缩放、刻度旋钮与海报大小预览）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/settings-icons.png" alt="深色磨砂玻璃下的应用图标下拉选择面板" />
+      <br />
+      <sub><b>应用图标切换</b>（点击即时同步窗口与系统程序坞／任务栏图标）</sub>
+    </td>
+  </tr>
+</table>
+
+### 8 款桌面端应用图标
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="src/assets/app-icons/ruby-glass.png" width="56" alt="琉璃红果" /><br /><sub><b>琉璃红果</b><br />原生质感</sub></td>
+    <td align="center" width="25%"><img src="src/assets/app-icons/minimal-red.png" width="56" alt="极简几何" /><br /><sub><b>极简几何</b><br />现代扁平</sub></td>
+    <td align="center" width="25%"><img src="src/assets/app-icons/obsidian-cinema.png" width="56" alt="暗夜影院" /><br /><sub><b>暗夜影院</b><br />黑曜鎏金</sub></td>
+    <td align="center" width="25%"><img src="src/assets/app-icons/ticket-glass.png" width="56" alt="影票叠影" /><br /><sub><b>影票叠影</b><br />玻璃拟态</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="25%"><img src="src/assets/app-icons/retro-film.png" width="56" alt="复古胶片" /><br /><sub><b>复古胶片</b><br />经典影院</sub></td>
+    <td align="center" width="25%"><img src="src/assets/app-icons/liquid-glass.png" width="56" alt="液态玻璃" /><br /><sub><b>液态玻璃</b><br />水晶折射</sub></td>
+    <td align="center" width="25%"><img src="src/assets/app-icons/cyber-neon.png" width="56" alt="霓虹赛博" /><br /><sub><b>霓虹赛博</b><br />午夜电光</sub></td>
+    <td align="center" width="25%"><img src="src/assets/app-icons/oriental-seal.png" width="56" alt="东方朱印" /><br /><sub><b>东方朱印</b><br />新中式</sub></td>
+  </tr>
+</table>
+
+## 下载与平台
+
+- **桌面端安装包**：提供 **Apple 芯片 Mac（arm64）**、**Intel Mac（x64）**、**Windows（x64）** 与 **Linux（x64 AppImage）** 四个平台，请前往 [Releases 最新版](https://github.com/yuangy1995/hongguo/releases/latest) 下载。
+- **自动更新**：macOS 与 Windows 安装版检测到新版本后会自动下载，并在播放与任务空闲时完成更新；各版本变动记录请查阅 [GitHub Releases](https://github.com/yuangy1995/hongguo/releases)。
+- **Android 手机 APK／Android TV 版**：请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载（该项目独立维护）。
+
+## 致谢与许可
+
+本项目基于 [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) 修改，感谢原作者 jackotom 及原项目贡献者。
+
+遵循 [GPL-3.0 许可证](LICENSE) 开源。

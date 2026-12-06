@@ -10,6 +10,10 @@ on:
         description: 仅 1.0.7、1.0.8、1.0.10 和 1.0.11 用于红果取源受限时保留其他验收
         type: boolean
         default: false
+      release_notes:
+        description: GitHub Release 正文（留空则优先使用已存在的 Draft Release 正文）
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,12 +31,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: 核对版本与发布说明
         env:
+          GH_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
           SKIP_LIVE_MEDIA: ${{ inputs.skip_live_media }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           test "$REQUESTED_VERSION" = "$(node -p 'require("./package.json").version')"
           [[ "$REQUESTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test -s "docs/release-notes/$REQUESTED_VERSION.md"
+          if [[ -z "$RELEASE_NOTES" && ! -s "docs/release-notes/$REQUESTED_VERSION.md" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"v$REQUESTED_VERSION\" and .draft == true) | .body" | grep -q .
+          fi
           if [[ "$SKIP_LIVE_MEDIA" == true ]]; then
             [[ "$REQUESTED_VERSION" == 1.0.7 || "$REQUESTED_VERSION" == 1.0.8 || "$REQUESTED_VERSION" == 1.0.10 || "$REQUESTED_VERSION" == 1.0.11 ]]
           fi
@@ -155,4 +164,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HONGGUO_SKIP_LIVE_MEDIA: ${{ inputs.skip_live_media }}
+          HONGGUO_RELEASE_NOTES: ${{ inputs.release_notes }}
         run: python3 scripts/publish-desktop-release.py release-inputs

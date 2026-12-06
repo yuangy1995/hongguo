@@ -1,3 +1,5 @@
+const { normalizeCoverUrl } = require('./cover-url');
+
 function totalEpisodes(series) {
   return Math.max(Number(series?.total) || 0, series?.episodes?.length || 0);
 }
@@ -27,7 +29,7 @@ function listHistory(series, playback, showSequels = true) {
     const episode = playbackEpisode(item, record);
     const finalEpisode = item.episodes?.find(entry => Number(entry.vid_index) === total);
     return {
-      series_id: item.series_id, series_title: item.series_title, cover: item.cover || '',
+      series_id: item.series_id, series_title: item.series_title, cover: normalizeCoverUrl(item.cover),
       total, completed: total > 0 && (record.completedEpisodeId
         ? !!finalEpisode && String(finalEpisode.vid) === record.completedEpisodeId
         : record.completedEpisode === total),

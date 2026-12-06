@@ -122,8 +122,16 @@ def wait_for_release(draft, *, complete=False):
 
 data = release()
 if data is None:
+    notes_text = os.environ.get('HONGGUO_RELEASE_NOTES', '').strip()
+    notes_file = Path(f'docs/release-notes/{version}.md')
+    if notes_text:
+        notes_args = ['--notes', notes_text]
+    elif notes_file.is_file() and notes_file.stat().st_size > 0:
+        notes_args = ['--notes-file', str(notes_file)]
+    else:
+        raise RuntimeError(f'缺少 {tag} 的发布说明，请先创建带正文的 Draft Release 或通过 release_notes 输入提供。')
     subprocess.run(['gh', 'release', 'create', tag, '-R', repo, '--draft', '--target', sha,
-                    '--title', f'红果短剧桌面版 {version}', '--notes-file', f'docs/release-notes/{version}.md'], check=True)
+                    '--title', f'红果短剧桌面版 {version}', *notes_args], check=True)
     data = wait_for_release(True)
 def verify(data, draft):
     assert data['draft'] is draft and data['target_commitish']==sha and not data['prerelease']

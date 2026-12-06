@@ -8,6 +8,7 @@ const axios = require('axios');
 const { throwIfAborted, withAbort } = require('./request-signal');
 const { normalizeDownloadQuality } = require('./download-quality');
 const { isPublicMediaUrl } = require('./web-media-guard');
+const { normalizeCoverUrl } = require('./cover-url');
 
 const ANONYMOUS_LIMIT_COOLDOWN_MS = 60_000;
 
@@ -189,8 +190,7 @@ function episodeContentType(value, fallback = '1004') {
 }
 
 function safeCoverUrl(value) {
-  const url = String(value || '').trim();
-  return /^https?:\/\//i.test(url) ? url : '';
+  return normalizeCoverUrl(value);
 }
 
 function createOpenhongguoSource({

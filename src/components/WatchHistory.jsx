@@ -57,6 +57,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
   };
   useEffect(() => () => { if (typeof clearTimeout === 'function') clearTimeout(noticeTimer.current); }, []);
   const [expanded, setExpanded] = useState({});
+  const [failedCovers, setFailedCovers] = useState({});
   const [decisions, setDecisions] = useState(() => {
     try { const value = JSON.parse(localStorage.getItem('hongguo:history-groups')); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; }
   });
@@ -383,7 +384,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
       <button className="history-resume" onClick={() => resume(row)} disabled={!active || !!opening || !!removing} aria-label={row.vid_index > 0
         ? t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新${row.unreadEpisodes ? `，新增${row.unreadEpisodes}集` : `，发现${sequelLabel}`}` : ''}`)
         : t('继续观看 {0}', [row.series_title])}>
-        {row.cover ? <img className="history-cover" src={row.cover} alt="" loading="lazy" decoding="async" /> : <span className="history-cover history-cover-empty"><Play size={20} /></span>}
+        {row.cover && !failedCovers[row.series_id] ? <img className="history-cover" src={row.cover} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCovers(prev => prev[row.series_id] ? prev : { ...prev, [row.series_id]: true })} /> : <span className="history-cover history-cover-empty"><Play size={20} /></span>}
         <span className="history-copy">
           <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{row.series_title}</span>
           <span className="history-progress">{row.vid_index > 0 && <>{t("看到第 ")}{t(row.vid_index)}{row.total > 0 && <>{t(" 集 / 共 ")}{t(row.total)}</>}{t(" 集 · ")}</>}{t(Math.floor((row.currentTime || 0) / 60))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</span>
