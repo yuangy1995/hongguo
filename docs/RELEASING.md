@@ -7,11 +7,20 @@
 
 ## 云端发行
 
-在项目 GitHub Actions 手动运行「发布桌面版」，填写完整版本号，例如 `1.0.0`。先在 `docs/release-notes/1.0.0.md` 准备发行说明。四个平台都由 GitHub 托管的构建机从同一个主分支提交构建并验收。发布任务只接收同一次工作流的四平台成品，校验更新清单、对应源码和附件摘要，在发布草稿中汇总后设为 Latest。
+在项目 GitHub Actions 手动运行「发布桌面版」，填写完整版本号，例如 `1.0.13`（先创建对应标签的 GitHub Draft Release 填写正文，或在触发工作流时传入 `release_notes`）。四个平台都由 GitHub 托管的构建机从同一个主分支提交构建并验收。发布任务只接收同一次工作流的四平台成品，校验更新清单、对应源码和附件摘要，在发布草稿中汇总后设为 Latest。
 
 ## 手动合并上游
 
 需要发新版本时，由维护者手动合并上游改动并检查本项目的功能，再通过 GitHub Actions 的「发布桌面版」启动四平台发行。
+
+## 1.0.13 正式发行
+
+1.0.13 已于 2026-12-07 01:18:58（Asia/Shanghai）公开并设为 Latest。标签 `v1.0.13` 指向冻结提交 `b0a1eceef939c81c81dd0328d90571b6c8778c6c`。同一次工作流汇总双 Mac、Windows x64 和 Linux x64 共 20 份公开附件，并核对远端大小、SHA256、Windows 更新清单及匿名下载入口。见 [发布页](https://github.com/yuangy1995/hongguo/releases/tag/v1.0.13)和[四平台构建与验收](https://github.com/yuangy1995/hongguo/actions/runs/47675288316/attempts/2)。
+
+- 两种 Mac DMG 的版本、架构、多语系名称（`InfoPlist.strings`）、内置 `hongguo-sdk-playback` 组件、临时签名及隔离启动均通过；Apple 芯片版在隔离资料中从红果随机样本真实下载两集并完成各约 10 秒静音播放验收，Intel Mac 覆盖启动。
+- Linux x64 AppImage 在隔离资料中通过启动、随包媒体工具、软件解码资源及随机红果素材两集真实下载与静音播放检查。
+- Windows x64 在 GitHub 虚拟机通过内置 SDK 组件校验、便携版真实下载队列与静音播放（《爱情上升期》第 1、2 集，14 项检查全部通过）、NSIS 新装、同版本重装及从 `1.0.11` 升级的资料保留检查；Windows EXE 未签名。
+- 限制说明与 CI 适配：外部参考 APK 地址返回 HTTP 404 时，`check-windows-sdk-playback.cjs` 依用户授权改为记录告警并放行，完整保留其余全部实机下载、转码与静音播放验收；同时适配了 `openhongguo` 取源标识校验与按 1080P 片长自适应的软编转码超时。
 
 ## 1.0.12 正式发行
 
