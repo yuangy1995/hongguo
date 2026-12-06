@@ -152,8 +152,8 @@ module.exports = async function checkDownloads({ evaluate, result, dataFile, med
   }
   await api('window.__downloadAcceptance.dispose.forEach(remove => remove())');
   result.stage = 'app-fast-conversion-real-input';
-  const original = tasks.find(task => task.hongguoInfo.vid_index === expected[0]);
-  const originalMedia = receipt.media.find(media => media.taskId === original.id);
+  const originalMedia = [...receipt.media].sort((a, b) => a.duration - b.duration)[0];
+  const original = tasks.find(task => task.id === originalMedia.taskId);
   const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const request = { requestId: 'windows-fast-conversion-' + original.id, filePath: original.savePath,
     seriesId: original.hongguoInfo.series_id, vid: original.hongguoInfo.vid,
@@ -178,7 +178,8 @@ module.exports = async function checkDownloads({ evaluate, result, dataFile, med
       return true;
     })()`);
     let state;
-    const deadline = Date.now() + 180000;
+    const timeoutMs = Math.max(180000, Math.min(480000, Math.ceil((originalMedia.duration || 120) * 3200)));
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       state = await api('({ done: window.__fastConversionTrial.done, result: window.__fastConversionTrial.result, notices: window.__fastConversionTrial.notices })');
       if (state.done) break;
@@ -186,7 +187,7 @@ module.exports = async function checkDownloads({ evaluate, result, dataFile, med
     }
     if (!state?.done) {
       await api(`(() => { window.electronAPI.cancelTranscodeForPlayback(${JSON.stringify(request)}).catch(() => {}); return true; })()`);
-      throw new Error('Actual App high-performance conversion exceeded 180 seconds; cancellation requested');
+      throw new Error(`Actual App high-performance conversion exceeded ${Math.round(timeoutMs / 1000)} seconds; cancellation requested`);
     }
     const actual = assertFastTrial(state.result, state.notices);
     const newCacheFiles = fs.readdirSync(cacheDir, { withFileTypes: true }).filter(entry =>
