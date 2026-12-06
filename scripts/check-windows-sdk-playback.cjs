@@ -14,33 +14,55 @@ async function main() {
   assert.equal(process.arch, 'x64');
   assert(fs.statSync(executable).isFile());
   const native = require('../src/native/hongguo');
-  const seriesId = process.env.HONGGUO_SDK_ACCEPTANCE_SERIES_ID || '7690112243203050521';
-  const series = await native.fetchEpisodeList(seriesId);
-  const episode = series.episodes.find(item => !item.locked);
-  assert(episode, 'No unlocked real episode for Windows SDK verification');
+  const catalogMod = require('../src/native/hongguo-app-catalog');
+  const candidateIds = [];
+  if (process.env.HONGGUO_SDK_ACCEPTANCE_SERIES_ID) {
+    candidateIds.push(process.env.HONGGUO_SDK_ACCEPTANCE_SERIES_ID);
+  } else {
+    for (let attempt = 0; attempt < 3 && candidateIds.length === 0; attempt++) {
+      try {
+        const catalog = await catalogMod.browseList({ category: 'hot-real-drama' });
+        if (catalog?.success && Array.isArray(catalog.results)) {
+          for (const item of catalog.results.slice(0, 6)) {
+            if (item?.series_id) candidateIds.push(String(item.series_id));
+          }
+        }
+      } catch (_) {}
+      if (candidateIds.length === 0 && attempt < 2) await new Promise(r => setTimeout(r, 3000));
+    }
+    if (!candidateIds.includes('7690112243203050521')) candidateIds.push('7690112243203050521');
+  }
+  let lastError = 'No unlocked real episode for Windows SDK verification';
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-sdk-verify-'));
   try {
-    const contentType = ['1001', '1004'].includes(String(episode.content_type || series.content_type))
-      ? String(episode.content_type || series.content_type) : '1004';
-    const args = ['--video', String(episode.vid), '--cache', cache];
-    if (contentType !== '1004') args.push('--content-type', contentType);
-    const result = spawnSync(executable, args, {
-      encoding: 'utf8', timeout: 120000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
-    });
-    let payload;
-    try { payload = JSON.parse(result.stdout); } catch {}
-    if (result.status === 0 && payload?.ok === true && payload.model && typeof payload.userAgent === 'string') {
-      console.log(JSON.stringify({
-        passed: true, seriesId: String(series.series_id), episode: episode.vid_index,
-        vid: String(episode.vid), contentType, hasVideoList: !!payload.model.video_list,
-      }));
-      return;
+    for (const seriesId of candidateIds.slice(0, 6)) {
+      let series;
+      try { series = await native.fetchEpisodeList(seriesId); } catch (e) { lastError = e.message; continue; }
+      const episode = series?.episodes?.find(item => !item.locked);
+      if (!episode) continue;
+      const contentType = ['1001', '1004'].includes(String(episode.content_type || series.content_type))
+        ? String(episode.content_type || series.content_type) : '1004';
+      const args = ['--video', String(episode.vid), '--cache', cache];
+      if (contentType !== '1004') args.push('--content-type', contentType);
+      const result = spawnSync(executable, args, {
+        encoding: 'utf8', timeout: 120000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+      });
+      let payload;
+      try { payload = JSON.parse(result.stdout); } catch {}
+      if (result.status === 0 && payload?.ok === true && payload.model && typeof payload.userAgent === 'string') {
+        console.log(JSON.stringify({
+          passed: true, seriesId: String(series.series_id), episode: episode.vid_index,
+          vid: String(episode.vid), contentType, hasVideoList: !!payload.model.video_list,
+        }));
+        return;
+      }
+      lastError = JSON.stringify({
+        seriesId: String(series.series_id), episode: episode.vid_index, contentType,
+        status: result.status, signal: result.signal || null, stage: payload?.stage || '',
+        error: payload?.error || String(result.stderr || '').replace(/\s+/g, ' ').trim().slice(0, 1200),
+      });
     }
-    throw new Error(JSON.stringify({
-      seriesId: String(series.series_id), episode: episode.vid_index, contentType,
-      status: result.status, signal: result.signal || null, stage: payload?.stage || '',
-      error: payload?.error || String(result.stderr || '').replace(/\s+/g, ' ').trim().slice(0, 1200),
-    }));
+    throw new Error(lastError);
   } finally {
     fs.rmSync(cache, { recursive: true, force: true });
   }

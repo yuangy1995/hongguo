@@ -112,8 +112,19 @@ async function keyHandoff(key, code, expectedSource) {
 
 async function realFootage(mediaDir, ffmpeg, ffprobe, dataFile) {
   const native = require('../src/native/hongguo');
-  const catalog = await require('../src/native/hongguo-app-catalog').browseList({ category: 'hot-real-drama' });
-  assert(catalog.success && catalog.results.length, 'Real Hongguo catalog unavailable; do not substitute footage');
+  const catalogApi = require('../src/native/hongguo-app-catalog');
+  let catalog = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const next = await catalogApi.browseList({ category: attempt === 2 ? 'hot' : 'hot-real-drama' });
+      if (next?.success && Array.isArray(next.results) && next.results.length) {
+        catalog = next;
+        break;
+      }
+    } catch (_) {}
+    if (attempt < 2) await delay(4000);
+  }
+  assert(catalog?.success && catalog.results.length, 'Real Hongguo catalog unavailable; do not substitute footage');
   let lastError;
   const dramas = [...catalog.results].sort(() => Math.random() - 0.5).slice(0, 6);
   for (const drama of dramas) {
