@@ -56,12 +56,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/linux-media
           key: linux-x64-media-${{ hashFiles('scripts/build-ffmpeg-source-linux.sh', 'scripts/build-librempeg-source.sh', 'scripts/librempeg-videotoolbox-prototype.patch', 'scripts/prepare-nv-codec-headers.sh') }}
-      - name: Restore pinned 6.5 tools without executing the image or binaries
-        if: ${{ inputs.build_only && steps.media.outputs.cache-hit != 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/reuse-release-media.py linux-x64 "$RUNNER_TEMP/linux-media"
-      - if: ${{ !inputs.build_only && steps.media.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.media.outputs.cache-hit != 'true' }}
         run: |
           bash scripts/build-ffmpeg-source-linux.sh "$RUNNER_TEMP/linux-media/ffmpeg" 4
           bash scripts/build-librempeg-source.sh "$RUNNER_TEMP/linux-media/librempeg" linux-x64 4

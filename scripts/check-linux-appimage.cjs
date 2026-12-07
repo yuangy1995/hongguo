@@ -4,7 +4,17 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { spawn, execFileSync } = require('node:child_process');
 const { connect, sleep } = require('./fixtures/cdp.cjs');
 const pkg = require('../package.json');
-const { safeError } = require('../server/storage.cjs');
+
+// 脱敏并截断错误文案，避免验收记录泄露存储路径、凭据或带签名地址
+function safeError(error) {
+  if (error?.code === 'ENOSPC') return '存储空间不足';
+  if (['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) return '存储目录不可写，请检查挂载权限';
+  if (['ENOENT', 'ENOTDIR', 'ESTALE'].includes(error?.code)) return '存储路径不可用，请检查挂载';
+  return String(error?.message || '操作失败')
+    .replace(/https?:\/\/[^\s"'）]+/gi, '[来源地址]')
+    .replace(/(?:Bearer\s+|decryption_key\s+)\S+/gi, '[已隐藏]')
+    .slice(0, 300);
+}
 
 function safeDownloadFailure(value) {
   if (!value || typeof value !== 'object') return null;

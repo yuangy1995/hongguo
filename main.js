@@ -1,6 +1,5 @@
-// Hongguo Drama 8.1: desktop runtime; server entry is server/index.cjs.
 /**
- * main.js - 红果短剧 6.2 下载器（独立版）主进程
+ * main.js - 红果短剧下载器（桌面版）主进程
  *
  * 功能：
  *   1. 红果短剧解析（分享链接 / series_id -> 全剧集列表）
