@@ -2764,7 +2764,20 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               if (video?.ended && activeRef.current && loaded?.element === video
                 && loaded.version === mediaVersion.current
                 && String(loaded.seriesId) === String(stateRef.current.activeSeriesId)
-                && loaded.vidIndex === stateRef.current.currentIndex) handleEnded();
+                && loaded.vidIndex === stateRef.current.currentIndex) {
+                const version = loaded.version;
+                const sid = String(loaded.seriesId);
+                const idx = loaded.vidIndex;
+                setTimeout(() => {
+                  const cur = loadedMediaRef.current;
+                  if (activeRef.current && video.ended && cur?.element === video
+                    && cur.version === version && mediaVersion.current === version
+                    && String(stateRef.current.activeSeriesId) === sid
+                    && stateRef.current.currentIndex === idx) {
+                    handleEnded();
+                  }
+                }, 80);
+              }
               onPlaybackPausedChange?.(true, { automatic: automaticTransitionRef.current });
             }}
             onPlaying={(event) => {
