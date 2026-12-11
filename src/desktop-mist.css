@@ -471,6 +471,16 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+/* 沉浸刷剧页面隐藏顶部工具栏，并在所有桌面皮肤下还原全屏无边框舞台 */
+.desktop-mist.immersive-page .window-toolbar {
+  display: none;
+}
+.desktop-mist .main-content[data-page="immersive"],
+.desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="immersive"],
+.desktop-mist.layout-portrait .main-content[data-page="immersive"] {
+  padding: 0;
+  overflow: hidden;
+}
 .desktop-mist.layout-landscape:not(.stealth-mode) .toolbar-caption {
   display: none;
 }
@@ -2238,4 +2248,46 @@
   .desktop-mist .browse-continue { grid-template-columns: 36px minmax(0, 1fr); }
   .desktop-mist .browse-continue-cover { width: 36px; }
   .desktop-mist .browse-continue .btn { grid-column: 2; justify-self: start; }
+}
+
+/* 沉浸刷剧模式：还原全屏播放器舞台，避免普通播放页的卡片网格与最大高度约束覆盖 */
+.desktop-mist.immersive-page .player-container.player-immersive {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  gap: 0;
+}
+.desktop-mist.immersive-page .player-container.player-immersive .player-viewing-layout {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.desktop-mist.immersive-page .player-container.player-immersive .player-floating-slot .player-stage:not(:fullscreen):not(.player-window-fill),
+.desktop-mist.immersive-page .player-container.player-immersive .player-stage.player-immersive-stage {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #000;
+}
+.desktop-mist.immersive-page .player-container.player-immersive .player-empty {
+  position: absolute;
+  inset: 0;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
 }

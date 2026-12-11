@@ -717,3 +717,78 @@ test('official favorites reads bookshelf/video/list first, falls back to info/v1
   mode = 'empty-both';
   assert.deepEqual(await service.readLibrary(sessionId, 'favorite'), []);
 });
+
+test('removing a cloud favorite also removes it from official folders and confirms even after write error', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-account-folder-remove-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const identity = { device_id: '123456789', iid: '987654321', cdid: '12345678-1234-1234-1234-123456789012' };
+  const seriesId = '7481000000000000901';
+  const folderA = '7509000000000000911';
+  const folderB = '7509000000000000912';
+  let onShelf = true;
+  const inFolders = new Set([folderA, folderB]);
+  const removedOps = [];
+
+  const service = createAccountService({
+    filePath: path.join(root, 'account.json'), local: true,
+    webRequest: async () => webPayload({ user_id_str: '998877', name: '收藏移除测试' }),
+    identityRequest: async () => identity,
+    accountRequest: async (address, options) => {
+      const url = new URL(address);
+      if (url.pathname === '/reading/bookapi/bookshelf/video/list/v1/') {
+        return { code: 0, data: { video_shelf_info: onShelf ? [{ series_id: seriesId, series_title: '双夹收藏剧' }] : [] } };
+      }
+      if (url.pathname === '/reading/bookapi/bookshelf/video/info/v1/') {
+        return { code: 0, data: null };
+      }
+      if (url.pathname === '/reading/distribution/bookshelf_folder/list/v1/') {
+        return {
+          code: 0,
+          data: {
+            has_more: false,
+            folders: [
+              { folder_id: folderA, folder_name: '夹A' },
+              { folder_id: folderB, folder_name: '夹B' },
+            ],
+          },
+        };
+      }
+      if (url.pathname === '/reading/distribution/bookshelf_folder/detail/v1/') {
+        const raw = options.data.toString();
+        const fid = raw.includes(folderA) ? folderA : folderB;
+        return {
+          code: 0,
+          data: {
+            has_more: false,
+            items: inFolders.has(fid) ? [{ item_id: seriesId, video_detail: { video_data: { series_id: seriesId, title: '双夹收藏剧' } } }] : [],
+          },
+        };
+      }
+      if (url.pathname === '/reading/bookapi/bookshelf/video/update/v1/') {
+        onShelf = false;
+        // 模拟写入接口短暂返回异常但云端实际已生效的场景，验证回读确认仍成功。
+        return { code: 500, message: 'temporary error' };
+      }
+      if (url.pathname === '/reading/distribution/bookshelf_folder/item/update/v1/') {
+        const raw = options.data.toString();
+        const body = JSON.parse(preserveLargeJsonIntegers(raw, ['folder_id']));
+        for (const op of body.operators) {
+          assert.equal(op.operate_type, 2);
+          removedOps.push(op.folder_id);
+          inFolders.delete(op.folder_id);
+        }
+        return { code: 0, data: {} };
+      }
+      throw new Error(`unexpected path: ${url.pathname}`);
+    },
+  });
+
+  await service.completeWebLogin('sessionid=fixture-folder-remove');
+  const sessionId = service.librarySessionId();
+  const initial = await service.readLibrary(sessionId, 'favorite');
+  assert.deepEqual(initial[0].folderNames, ['夹A', '夹B']);
+  const removed = await service.changeLibrary(sessionId, { kind: 'favorite', seriesId, value: false });
+  assert.equal(removed.entry, null);
+  assert.deepEqual(removed.items, []);
+  assert.deepEqual(removedOps.sort(), [folderA, folderB].sort());
+});

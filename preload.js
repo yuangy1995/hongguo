@@ -262,6 +262,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getWindowLayout: () => ipcRenderer.invoke('get-window-layout'),
   setWindowLayout: (mode) => ipcRenderer.invoke('set-window-layout', mode),
+  setWindowButtonsVisible: (visible) => ipcRenderer.invoke('set-window-buttons-visible', visible),
   changeWindowZoom: (direction) => ipcRenderer.invoke('change-window-zoom', direction),
   onInterfaceZoomChanged: (cb) => {
     const listener = (_event, zoom) => cb(zoom);

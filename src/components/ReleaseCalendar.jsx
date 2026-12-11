@@ -122,7 +122,8 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       label: upcoming ? '' : '云端',
       info: isReservation ? t(completedReservation ? '已上线' : item.scheduled || '待上线')
         : kind === 'like' && item.episodeIndex > 0 ? t(`第 ${item.episodeIndex} 集`)
-          : kind === 'favorite' && item.folderName ? `${t('收藏夹')} · ${item.folderName}` : null,
+          : kind === 'favorite' && (item.folderNames?.length || item.folderName)
+            ? `${t('收藏夹')} · ${(item.folderNames?.length ? item.folderNames : [item.folderName]).join(' / ')}` : null,
       canPlay: !isReservation || completedReservation,
       actions: <button type="button" className="btn btn-sm btn-outline"
         disabled={isReservation ? !actionId || !reservations.loaded || reservations.busy : cloud.busy}
@@ -134,13 +135,13 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const showLocalList = localView && (!favoritesOnly || !signedIn || favoritesCount > 0);
   const cloudError = cloud.error || (view === 'upcoming' ? reservations.error : '');
   const favoriteFolders = useMemo(() => (favoritesOnly
-    ? [...new Set(cloud.items.map(item => item.folderName).filter(Boolean))]
+    ? [...new Set(cloud.items.flatMap(item => (item.folderNames?.length ? item.folderNames : (item.folderName ? [item.folderName] : []))))]
     : []), [favoritesOnly, cloud.items]);
   const activeFolder = favoriteFolders.includes(chosenFolder) ? chosenFolder : '';
   const cloudItems = view === 'reservation'
     ? (reservationOnline ? releasedReservations : pendingReservations)
     : favoritesOnly && activeFolder
-      ? cloud.items.filter(item => item.folderName === activeFolder)
+      ? cloud.items.filter(item => (item.folderNames?.length ? item.folderNames.includes(activeFolder) : item.folderName === activeFolder))
       : cloud.items;
   const cloudEmpty = view === 'reservation' ? (reservationOnline ? '暂无已上线的预约' : '暂无待上线的预约')
     : view === 'upcoming' ? '暂无可预约的新剧' : '暂无云端记录';

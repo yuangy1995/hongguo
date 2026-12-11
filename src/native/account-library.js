@@ -6,6 +6,7 @@ const FAVORITES_LIST = '/reading/bookapi/bookshelf/video/list/v1/';
 const FAVORITES = '/reading/bookapi/bookshelf/video/info/v1/';
 const FAVORITE_FOLDERS_LIST = '/reading/distribution/bookshelf_folder/list/v1/';
 const FAVORITE_FOLDERS_DETAIL = '/reading/distribution/bookshelf_folder/detail/v1/';
+const FAVORITE_FOLDER_ITEM_WRITE = '/reading/distribution/bookshelf_folder/item/update/v1/';
 const FAVORITE_WRITE = '/reading/bookapi/bookshelf/video/update/v1/';
 const LIKES = '/reading/ugc/action/mget/v';
 const LIKE_WRITE = '/novel/articleapi/do_action/v1/';
@@ -106,13 +107,29 @@ function mergeFavoriteRows(shelfRows, folderRows) {
   const put = row => {
     const existing = merged.get(row.id);
     if (!existing) {
-      merged.set(row.id, { ...row });
+      merged.set(row.id, {
+        ...row,
+        folderMemberships: [...(row.folderMemberships || [])],
+        folderIds: [...(row.folderIds || [])],
+        folderNames: [...(row.folderNames || [])],
+      });
       return;
     }
     if (!existing.folderName && row.folderName) {
       existing.folderId = row.folderId || '';
       existing.folderName = row.folderName;
     }
+    for (const fid of row.folderIds || []) if (!existing.folderIds.includes(fid)) existing.folderIds.push(fid);
+    for (const fname of row.folderNames || []) if (!existing.folderNames.includes(fname)) existing.folderNames.push(fname);
+    for (const membership of row.folderMemberships || []) {
+      if (!existing.folderMemberships.some(item => (
+        String(item.folderId) === String(membership.folderId) && String(item.itemId) === String(membership.itemId)
+      ))) existing.folderMemberships.push({ ...membership });
+    }
+    if (!existing.itemId && row.itemId) existing.itemId = row.itemId;
+    if (row.onShelf) existing.onShelf = true;
+    if (!existing.bookType && row.bookType) existing.bookType = row.bookType;
+    if (!existing.contentType && row.contentType) existing.contentType = row.contentType;
     if (!existing.title && row.title) existing.title = row.title;
     if (!existing.cover && row.cover) existing.cover = row.cover;
   };
@@ -133,6 +150,13 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
       if (!isId(id)) throw new Error('红果云端收藏剧集编号无效');
       favorites.set(id, {
         ...seriesCard(id, { ...row, ...video }, cleanText, cleanCover),
+        itemId: idOf(row.book_id_str || row.book_id || row.series_id_str || row.series_id) || id,
+        onShelf: true,
+        bookType: Math.max(1, Math.floor(Number(row.book_type ?? video.book_type) || 2)),
+        contentType: Math.max(1, Math.floor(Number(row.content_type ?? video.content_type) || 1)),
+        folderMemberships: [],
+        folderIds: [],
+        folderNames: [],
         folderId: '',
         folderName: '',
       });
@@ -200,9 +224,19 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
             || row?.series_id_str || row?.series_id || row?.book_id_str || row?.book_id);
           if (!isId(id)) continue;
           const card = seriesCard(id, { ...row, ...detail, ...video }, cleanText, cleanCover);
+          const itemId = idOf(row?.item_id_str || row?.item_id || row?.book_id_str || row?.book_id) || id;
+          const bookType = Math.max(1, Math.floor(Number(row?.book_type ?? detail.book_type ?? video.book_type) || 2));
+          const contentType = Math.max(1, Math.floor(Number(row?.content_type ?? detail.content_type ?? video.content_type) || 1));
           items.push({
             ...card,
             title: card.title || `剧集 ${id}`,
+            itemId,
+            onShelf: false,
+            bookType,
+            contentType,
+            folderMemberships: [{ folderId: folder.id, folderName: folder.name, itemId, contentType, bookType }],
+            folderIds: [folder.id],
+            folderNames: [folder.name],
             folderId: folder.id,
             folderName: folder.name,
           });
@@ -398,23 +432,65 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
         entry: items.find(matches) || null,
         ...(kind !== 'reservation' ? { items } : !online ? { pendingItems: items } : {}),
       });
-      const finalize = async snapshot => {
-        if (kind !== 'favorite') return snapshot;
-        let folderRows = [];
-        try { folderRows = await readFavoriteFolders(); } catch (error) {
-          if (error?.status === 401) throw error;
-        }
-        return { ...snapshot, items: mergeFavoriteRows(snapshot.items, folderRows) };
-      };
       writes.add(kind);
       try {
+        if (kind === 'favorite') {
+          const previousItems = await readFavorites();
+          const row = previousItems.find(matches) || null;
+          if (value ? row?.onShelf === true : !row) {
+            return { entry: row, items: previousItems };
+          }
+          let writeError = null;
+          const runFavoriteWrite = async (targetPath, payloadBody) => {
+            try {
+              checkResponse(await request(targetPath, {}, payloadBody), ['0']);
+            } catch (error) {
+              if (error?.status === 401) throw error;
+              writeError ||= error;
+            }
+          };
+          if (value) {
+            await runFavoriteWrite(FAVORITE_WRITE, body(row));
+          } else {
+            if (row.onShelf) await runFavoriteWrite(FAVORITE_WRITE, body(row));
+            // 取消云端收藏时，同时把该剧从其所属的所有官方收藏夹移除。
+            const folderItems = new Map();
+            for (const membership of row.folderMemberships || []) {
+              const targetItemId = String(membership.itemId || row.itemId || seriesId);
+              if (!isId(targetItemId) || !isId(String(membership.folderId || ''))) continue;
+              const listEntry = folderItems.get(targetItemId) || { ids: [], meta: membership };
+              if (!listEntry.ids.includes(String(membership.folderId))) listEntry.ids.push(String(membership.folderId));
+              folderItems.set(targetItemId, listEntry);
+            }
+            for (const [targetItemId, { ids, meta }] of folderItems) {
+              await runFavoriteWrite(FAVORITE_FOLDER_ITEM_WRITE, {
+                operators: ids.map(fid => ({
+                  operate_type: 2,
+                  item_id: targetItemId,
+                  folder_id: JSON.rawJSON(fid),
+                  book_type: Math.max(1, Math.floor(Number(meta.bookType ?? row.bookType) || 2)),
+                  content_type: Math.max(1, Math.floor(Number(meta.contentType ?? row.contentType) || 1)),
+                })),
+              });
+            }
+          }
+          for (const wait of [0, 700, 1600]) {
+            if (wait) await delay(wait, undefined, { signal });
+            const confirmedItems = await readFavorites();
+            const confirmedRow = confirmedItems.find(matches) || null;
+            if (value ? confirmedRow?.onShelf === true : !confirmedRow) {
+              return { entry: confirmedRow, items: confirmedItems };
+            }
+          }
+          throw writeError || new Error('红果云端尚未确认该操作，请刷新后重试');
+        }
         const previous = result(await read());
-        if (!!previous.entry === value) return finalize(previous);
+        if (!!previous.entry === value) return previous;
         checkResponse(await request(path, {}, body(previous.entry)), kind === 'like' ? ['0', '101045', '101046'] : ['0']);
         for (const wait of [0, 700, 1600]) {
           if (wait) await delay(wait, undefined, { signal });
           const confirmed = result(await read());
-          if (!!confirmed.entry === value) return finalize(confirmed);
+          if (!!confirmed.entry === value) return confirmed;
         }
         throw new Error('红果云端尚未确认该操作，请刷新后重试');
       } finally {
@@ -427,7 +503,7 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
 module.exports = {
   createAccountLibrary, ID_FIELDS,
   LIBRARY_READ_PATHS: [FAVORITES_LIST, FAVORITES, LIKES, SUBSCRIPTIONS],
-  LIBRARY_FOLDER_PATHS: [FAVORITE_FOLDERS_LIST, FAVORITE_FOLDERS_DETAIL],
+  LIBRARY_FOLDER_PATHS: [FAVORITE_FOLDERS_LIST, FAVORITE_FOLDERS_DETAIL, FAVORITE_FOLDER_ITEM_WRITE],
   LIBRARY_WRITE_PATHS: [FAVORITE_WRITE, LIKE_WRITE, RESERVATION_WRITE, RESERVATION_REMOVE],
   LIBRARY_GZIP_PATHS: [RESERVATION_WRITE, RESERVATION_REMOVE],
 };

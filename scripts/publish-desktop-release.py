@@ -140,6 +140,10 @@ def verify(data, draft):
     for n, a in remote.items():
         assert a['state']=='uploaded' and a['digest']=='sha256:'+checksums[n] and a['size']==(output/n).stat().st_size, n
 
+if data['draft'] and data['target_commitish'] != sha:
+    subprocess.run(['gh', 'release', 'edit', tag, '-R', repo, '--target', sha], check=True)
+    data = wait_for_release(True)
+
 assert data['target_commitish'] == sha and not data['prerelease']
 if data['draft']:
     uploaded = set()
