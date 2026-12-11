@@ -461,9 +461,12 @@
   height: 54px;
   padding: 12px clamp(16px, 2.2vw, 28px) 4px;
   border-bottom: 0;
-  background: transparent;
+  background: rgba(0, 0, 0, 0.001);
   justify-content: space-between;
+  -webkit-user-select: none;
+  user-select: none;
   -webkit-app-region: drag;
+  app-region: drag;
 }
 /* 关灯模式下避免顶栏创建独立层叠上下文，确保顶栏「开灯」按钮浮于暗幕之上 */
 .desktop-mist.player-lights-off:not(.stealth-mode) .window-toolbar {
@@ -471,9 +474,16 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-/* 沉浸刷剧页面隐藏顶部工具栏，并在所有桌面皮肤下还原全屏无边框舞台 */
+/* 沉浸刷剧页面收起顶部工具栏（不改为 display:none，避免切回页面后 macOS 拖拽区失效） */
 .desktop-mist.immersive-page .window-toolbar {
-  display: none;
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 .desktop-mist .main-content[data-page="immersive"],
 .desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="immersive"],
@@ -494,6 +504,7 @@
 .desktop-mist.layout-landscape:not(.stealth-mode) .toolbar-actions {
   gap: 7px;
   -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 .desktop-mist .toolbar-cast-slot {
   display: inline-flex;
@@ -818,7 +829,7 @@
 .desktop-mist .browse-category-shelf {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px 14px;
   margin-bottom: 10px;
@@ -1802,20 +1813,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.desktop-mist .history-list[data-view="cards"] .history-action {
-  width: 100%;
-  justify-content: center;
+.desktop-mist .history-list[data-view="cards"] .history-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: auto;
-  cursor: pointer;
 }
-.desktop-mist .history-list[data-view="cards"] .history-card-cta:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: #fff;
+.desktop-mist .history-list[data-view="cards"] .history-card-cta {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 10px;
+  justify-content: center;
 }
-.desktop-mist .history-list[data-view="cards"] .history-card-cta:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.desktop-mist .history-list[data-view="cards"] .history-card-footer .history-remove {
+  min-height: 32px;
+  padding: 5px 10px;
 }
 .desktop-mist .history-list[data-view="cards"] .history-row-actions {
   position: absolute;

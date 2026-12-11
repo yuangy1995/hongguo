@@ -64,8 +64,8 @@ function nextOffset(value, offset, step) {
 function seriesCard(id, detail, cleanText, cleanCover) {
   return {
     id,
-    title: cleanText(detail.series_title || detail.title || detail.book_name || detail.name),
-    cover: cleanCover(detail.series_cover_url || detail.series_cover || detail.cover || detail.cover_url || detail.thumb_url),
+    title: cleanText(detail.series_title || detail.series_name || detail.title || detail.book_name || detail.name),
+    cover: cleanCover(detail.series_cover_url || detail.series_cover || detail.cover || detail.cover_url || detail.thumb_url || detail.series_cover_uri || detail.cover_uri || detail.thumb_uri),
   };
 }
 
@@ -147,11 +147,14 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
     if (data == null) return [];
     const favorites = new Map();
     for (const row of list(data, 'video_shelf_info')) {
-      const video = asObject(row.video_data) ? row.video_data : {};
-      const id = idOf(video.series_id_str || video.series_id || row.series_id_str || row.series_id || row.book_id);
+      const detail = asObject(row.video_detail) ? row.video_detail : (asObject(row.book_info) ? row.book_info : {});
+      const video = asObject(row.video_data) ? row.video_data : (asObject(detail.video_data) ? detail.video_data : {});
+      const nestedDetail = asObject(video.video_detail) ? video.video_detail : {};
+      const id = idOf(video.series_id_str || video.series_id || nestedDetail.series_id_str || nestedDetail.series_id
+        || detail.series_id_str || detail.series_id || row.series_id_str || row.series_id || row.book_id_str || row.book_id);
       if (!isId(id)) throw new Error('红果云端收藏剧集编号无效');
       favorites.set(id, {
-        ...seriesCard(id, { ...row, ...video }, cleanText, cleanCover),
+        ...seriesCard(id, { ...row, ...detail, ...video, ...nestedDetail }, cleanText, cleanCover),
         itemId: idOf(row.book_id_str || row.book_id || row.series_id_str || row.series_id) || id,
         onShelf: true,
         bookType: Math.max(1, Math.floor(Number(row.book_type ?? video.book_type) || 2)),

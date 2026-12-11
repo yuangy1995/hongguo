@@ -526,7 +526,14 @@ function Browse({ onNavigate, active = true }) {
         progress: statusMap[ep.vid_index] ? statusMap[ep.vid_index].progress : 0,
         fileUrl: statusMap[ep.vid_index] ? statusMap[ep.vid_index].fileUrl : null,
       }));
-      setDetail({ ...data, episodes, completedCount: episodes.filter((e) => e.status === 'completed').length });
+      setDetail({
+        ...data,
+        description: data.description || data.intro || item?.description || '',
+        tags: Array.isArray(data.tags) && data.tags.length ? data.tags : (Array.isArray(item?.tags) ? item.tags : []),
+        completion_status: data.completion_status || item?.completion_status || '',
+        episodes,
+        completedCount: episodes.filter((e) => e.status === 'completed').length,
+      });
       // 默认全选未下载的
       setSelectedIdx(new Set(episodes.filter((e) => !e.locked && e.status !== 'completed').map((e) => e.vid_index)));
     } catch (e) {
@@ -853,32 +860,28 @@ function Browse({ onNavigate, active = true }) {
                     {detail.cover && <img key={detail.cover} src={detail.cover} alt="" className="browse-drawer-cover" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                     <div className="browse-drawer-meta">
                       <div className="browse-drawer-count">
-                        {mediaSourceLabel(detail.series_id, mediaSources)}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}</div>
+                        {mediaSourceLabel(detail.series_id, mediaSources)}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}
+                        {detail.completion_status === 'completed' && <span className="browse-drawer-status">{t("已完结")}</span>}
+                        {detail.completion_status === 'ongoing' && <span className="browse-drawer-status">{t("更新中")}</span>}
+                      </div>
+                      {detail.tags && detail.tags.length > 0 && (
+                        <div className="browse-drawer-tags">
+                          {detail.tags.slice(0, 4).map((tag) => (
+                            <span key={tag} className="browse-drawer-tag">{tag}</span>
+                          ))}
+                        </div>
+                      )}
+                      {detail.description && <p className="browse-drawer-desc" title={detail.description}>{detail.description}</p>}
                       {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}
                       {detail.episodes.some((ep) => ep.locked) && <div className="browse-drawer-sub">{t("标记“锁定”的集数需在来源平台解锁，本应用不提供解锁。")}</div>}
-                      <div className="browse-drawer-sub">{t("选中 ")}<RollingNumber value={selectedIdx.size} />{t(" 集待下载")}</div>
-                      <div className="browse-range-row">
-                        <input
-                          type="text"
-                          className="input-field"
-                          aria-label={t("选择集数范围")}
-                          placeholder={t("区间，如 1-50 或 1,3,5")}
-                          value={rangeInput}
-                          onChange={(e) => { setRangeInput(e.target.value); setRangeError(''); }}
-                          onKeyDown={(e) => isSubmitKey(e) && applyRange(rangeInput)}
-                        />
-                        <button className="btn btn-outline btn-sm" onClick={() => applyRange(rangeInput)}>{t("应用")}</button>
-                      </div>
-                      {rangeError && <p className="alert alert-error" role="alert">{t(rangeError)}</p>}
-                      <div className="preset-row mt8">
-                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`)}>{t("前10集")}</button>
-                        <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`)}>{t("前30集")}</button>
-                        <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`)}>{t("后30集")}</button>
-                        <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked).map((e) => e.vid_index)))}>{t("全选")}</button>
-                        <button className="btn-chip" onClick={() => setSelectedIdx(new Set())}>{t("清空")}</button>
-                      </div>
+                    </div>
+                    <div className="browse-drawer-hero-actions">
+                      <button className="btn btn-primary browse-play-primary" disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={playNow}>
+                        <Play size={16} />
+                        {t('立即播放')}
+                      </button>
                     </div>
                   </div>
 
@@ -901,19 +904,40 @@ function Browse({ onNavigate, active = true }) {
                 </div>
 
                 <div className="browse-drawer-foot">
-                  <button className="btn btn-outline" disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={playNow}>
-                    <Play size={15} />
-                    {t('立即播放')}
-                  </button>
-                  <div className="browse-foot-right">
-                    <button
-                      className="btn btn-primary"
-                      disabled={submitting || selectedIdx.size === 0}
-                      onClick={downloadSelected}
-                    >
-                      <Download size={15} />
-                      {t(`下载选中 (${selectedIdx.size})`)}
-                    </button>
+                  <div className="browse-dl-tools">
+                    <div className="preset-row">
+                      <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`)}>{t("前10集")}</button>
+                      <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`)}>{t("前30集")}</button>
+                      <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`)}>{t("后30集")}</button>
+                      <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked).map((e) => e.vid_index)))}>{t("全选")}</button>
+                      <button className="btn-chip" onClick={() => setSelectedIdx(new Set())}>{t("清空")}</button>
+                    </div>
+                    <div className="browse-range-row">
+                      <input
+                        type="text"
+                        className="input-field"
+                        aria-label={t("选择集数范围")}
+                        placeholder={t("区间，如 1-50 或 1,3,5")}
+                        value={rangeInput}
+                        onChange={(e) => { setRangeInput(e.target.value); setRangeError(''); }}
+                        onKeyDown={(e) => isSubmitKey(e) && applyRange(rangeInput)}
+                      />
+                      <button className="btn btn-outline btn-sm" onClick={() => applyRange(rangeInput)}>{t("应用")}</button>
+                    </div>
+                  </div>
+                  {rangeError && <p className="alert alert-error browse-range-error" role="alert">{t(rangeError)}</p>}
+                  <div className="browse-dl-action-row">
+                    <div className="browse-drawer-sub browse-dl-count">{t("选中 ")}<RollingNumber value={selectedIdx.size} />{t(" 集待下载")}</div>
+                    <div className="browse-foot-right">
+                      <button
+                        className="btn btn-outline"
+                        disabled={submitting || selectedIdx.size === 0}
+                        onClick={downloadSelected}
+                      >
+                        <Download size={15} />
+                        {t(`下载选中 (${selectedIdx.size})`)}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </>

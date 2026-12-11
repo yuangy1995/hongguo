@@ -1,3 +1,5 @@
+const { normalizeCoverUrl } = require('./cover-url');
+
 const STATUS_ORDER = {
   downloading: 0,
   pending: 1,
@@ -42,6 +44,12 @@ function downloadTaskView(tasks, {
 
   return sorted.map(task => {
     const { cancelSource, writer, ...serializableTask } = task;
+    if (serializableTask.videoInfo?.cover) {
+      const normalizedCover = normalizeCoverUrl(serializableTask.videoInfo.cover);
+      if (normalizedCover !== serializableTask.videoInfo.cover) {
+        serializableTask.videoInfo = { ...serializableTask.videoInfo, cover: normalizedCover };
+      }
+    }
     const info = task.hongguoInfo;
     if (String(info?.series_id).startsWith('xifan:') && xifanTitleConflict(info)) {
       serializableTask.title = `《${info.series_title}》第${String(info.vid_index).padStart(3, '0')}集`;

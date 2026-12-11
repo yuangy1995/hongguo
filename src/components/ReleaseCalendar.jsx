@@ -2,6 +2,7 @@ import { t, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import { EMPTY_ACCOUNT_LIST } from './useAccountLibrary';
+import { Cloud, HardDrive } from './icons';
 import './ReleaseCalendar.css';
 
 const VIEWS = [
@@ -25,7 +26,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     catch { return 'cards'; }
   });
   const [chosenMonth, setChosenMonth] = useState('');
-  const [catalogCovers, setCatalogCovers] = useState(() => new Map());
+  const [catalogMeta, setCatalogMeta] = useState(() => new Map());
   const [progressById, setProgressById] = useState(() => new Map());
   const [feedback, setFeedback] = useState('');
   const signedIn = accountLibrary?.signedIn === true;
@@ -64,21 +65,25 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     const unsubscribe = window.electronAPI.onWatchHistoryUpdated?.(() => loadProgress());
     return () => { cancelled = true; unsubscribe?.(); };
   }, [active]);
+  const needsCatalogMeta = library.items.some(item => !item.cover)
+    || cloud.items.some(item => !item.title || !item.cover);
   useEffect(() => {
-    if (!library.items.some(item => !item.cover) || !window.electronAPI?.getSeriesList) return;
+    if (!needsCatalogMeta || !window.electronAPI?.getSeriesList) return;
     let cancelled = false;
     window.electronAPI.getSeriesList().then(items => {
-      if (!cancelled && Array.isArray(items)) setCatalogCovers(new Map(items.map(item => [String(item.series_id), item.cover || ''])));
+      if (!cancelled && Array.isArray(items)) {
+        setCatalogMeta(new Map(items.map(item => [String(item.series_id), { title: item.series_title || '', cover: item.cover || '' }])));
+      }
     }).catch(() => {}); // Missing local metadata leaves the poster placeholder available.
     return () => { cancelled = true; };
-  }, []);
+  }, [needsCatalogMeta]);
   const matchesCompletion = item => {
     if (!localView || completionFilter === 'all') return true;
     const progress = progressById.get(String(item.id));
     const completed = progress?.completed === true;
     return completionFilter === 'completed' ? completed : !completed;
   };
-  const rows = useMemo(() => library.items.map(item => ({ ...item, cover: item.cover || catalogCovers.get(item.id) || '', date: publicDateKey(item.published_at) })), [library.items, catalogCovers]);
+  const rows = useMemo(() => library.items.map(item => ({ ...item, cover: item.cover || catalogMeta.get(String(item.id))?.cover || '', date: publicDateKey(item.published_at) })), [library.items, catalogMeta]);
   const localById = useMemo(() => new Map(rows.map(item => [item.id, item])), [rows]);
   const dated = rows.filter(item => item.date).sort((a, b) => b.date.localeCompare(a.date));
   const filtered = rows.filter(item => (!favoritesOnly || item.favorite) && matchesCompletion(item));
@@ -129,11 +134,27 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       : progress?.vid_index > 0
         ? <small className="release-badge">{t('看到第 {0} 集', [progress.vid_index])}</small>
         : null;
+    const isCloudLabel = label === '云端';
+    const sourceBadge = label ? (
+      <small
+        className={`release-source ${isCloudLabel ? 'release-source-cloud' : 'release-source-local'}`}
+        title={t(label)}
+        aria-label={t(label)}
+      >
+        {isCloudLabel ? <Cloud size={12} /> : <HardDrive size={12} />}
+      </small>
+    ) : null;
     return <li key={key} className="release-row">
-      <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
+      <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
       <div className="release-title">
         <strong title={title}>{title}</strong>
-        {(label || progressBadge || info) && <span>{label && <small className="release-source">{t(label)}</small>}{progressBadge}{info}</span>}
+        {(sourceBadge || progressBadge || info) && (
+          <span className={`release-meta${progressBadge ? '' : ' release-meta-nowrap'}`}>
+            {sourceBadge}
+            {progressBadge}
+            {info && <span className="release-info" title={typeof info === 'string' ? info : undefined}>{info}</span>}
+          </span>
+        )}
       </div>
       <div className="release-row-actions">
         {actions}
@@ -167,12 +188,18 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     const isReservation = kind === 'reservation' || upcoming;
     const reserved = kind === 'reservation' || pending.has(item.reservationId);
     const local = localById.get(item.id);
+    const history = item.id ? progressById.get(String(item.id)) : null;
+    const catalog = item.id ? catalogMeta.get(String(item.id)) : null;
     const action = completedReservation ? '移除预约记录'
       : isReservation ? (reserved ? '取消预约' : '预约')
         : kind === 'like' ? '取消本集点赞' : '取消云端收藏';
     const actionId = item.reservationId || (completedReservation ? item.id : '');
     const currentFolderId = String(item.folderIds?.[0] || item.folderId || '');
-    return renderRow({ ...item, title: item.title || local?.title, cover: item.cover || local?.cover }, {
+    return renderRow({
+      ...item,
+      title: item.title || local?.title || history?.series_title || catalog?.title || '',
+      cover: item.cover || local?.cover || history?.cover || catalog?.cover || '',
+    }, {
       key: item.reservationId || item.episodeId || item.id,
       label: upcoming ? '' : '云端',
       info: isReservation ? t(completedReservation ? '已上线' : item.scheduled || '待上线')

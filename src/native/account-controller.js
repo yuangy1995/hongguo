@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { chooseAccountProgress, isSameAccountProgress, mergeAccountWatchHistory } = require('./account-progress-sync');
+const { normalizeCoverUrl } = require('./cover-url');
 
 function createAccountController({
   ipcMain,
@@ -35,7 +36,51 @@ function createAccountController({
   let syncStopped = false;
   let logoutRunning = null;
   let qrRequest = 0;
+  const libraryMetadataCache = new Map();
   const canSync = () => !syncStopped && (progressSync?.canSync?.() ?? true);
+
+  async function enrichLibraryItems(current, kind, items) {
+    if (!Array.isArray(items) || !items.length) return items;
+    const needsMeta = items.some(item => item?.id && (!item.title || !item.cover));
+    if (!needsMeta) return items;
+    const registryById = new Map();
+    for (const entry of (getSeriesRegistry?.() || [])) {
+      const sid = String(entry?.series_id || '');
+      if (sid) registryById.set(sid, entry);
+    }
+    const historyById = new Map();
+    for (const row of (current?.cachedHistory?.() || [])) {
+      const sid = String(row?.series_id || '');
+      if (sid && !historyById.has(sid)) historyById.set(sid, row);
+    }
+    const fillLocal = item => {
+      const sid = String(item?.id || '');
+      if (!sid || (item.title && item.cover)) return item;
+      const reg = registryById.get(sid);
+      const hist = historyById.get(sid);
+      const cached = libraryMetadataCache.get(sid);
+      const title = item.title || cached?.title || reg?.series_title || hist?.series_title || '';
+      const cover = item.cover || cached?.cover || normalizeCoverUrl(reg?.cover) || normalizeCoverUrl(hist?.cover) || '';
+      return title === item.title && cover === item.cover ? item : { ...item, title, cover };
+    };
+    let enriched = items.map(fillLocal);
+    if (kind !== 'favorite' || typeof hongguo?.fetchEpisodeList !== 'function') return enriched;
+    const missingIds = [...new Set(enriched.filter(item => item?.id && (!item.title || !item.cover) && !libraryMetadataCache.has(String(item.id))).map(item => String(item.id)))].slice(0, 8);
+    if (!missingIds.length) return enriched;
+    await Promise.all(missingIds.map(async sid => {
+      try {
+        const fetched = await Promise.race([
+          hongguo.fetchEpisodeList(sid),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
+        ]);
+        const title = String(fetched?.series_title || '').trim();
+        const cover = normalizeCoverUrl(fetched?.cover || fetched?.episodes?.[0]?.cover || '');
+        if (title || cover) libraryMetadataCache.set(sid, { title, cover });
+      } catch {}
+    }));
+    enriched = enriched.map(fillLocal);
+    return enriched;
+  }
 
   function makePosition(series, record, metadata, accountId) {
     const episode = series.episodes.find(item => record.episode_id ? String(item.vid) === record.episode_id : item.vid_index === record.vid_index);
@@ -262,13 +307,14 @@ function createAccountController({
   })));
   ipcMain.handle('get-account-library', (event, id, kind) => action(async current => {
     if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法读取账号列表。');
-    const items = await current.readLibrary(id, kind);
+    const items = await enrichLibraryItems(current, kind, await current.readLibrary(id, kind));
     const folders = kind === 'favorite' && typeof current.favoriteFolders === 'function' ? current.favoriteFolders(id) : undefined;
     return { success: true, items, ...(Array.isArray(folders) ? { folders } : {}) };
   }));
   ipcMain.handle('change-account-library', (event, id, change) => action(async current => {
     if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法修改账号列表。');
     const result = await current.changeLibrary(id, change || {});
+    if (Array.isArray(result?.items)) result.items = await enrichLibraryItems(current, change?.kind, result.items);
     const folders = change?.kind === 'favorite' && typeof current.favoriteFolders === 'function' ? current.favoriteFolders(id) : undefined;
     return { success: true, ...result, ...(Array.isArray(folders) ? { folders } : {}) };
   }));

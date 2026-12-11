@@ -4997,7 +4997,7 @@ async function enqueueEpisodes({ seriesId, seriesTitle, episodes, cover, quality
       videoInfo: {
         author: cleanSeriesTitle,
         title: `《${cleanSeriesTitle}》第${epIndexStr}集`,
-        cover: ep.cover || firstCover,
+        cover: normalizeCoverUrl(ep.cover || firstCover),
         aweme_id: ep.vid,
       },
       hongguoInfo: {
@@ -6339,10 +6339,17 @@ function changeMainWindowZoom(direction) {
   }
 }
 ipcMain.handle('change-window-zoom', (_event, direction) => changeMainWindowZoom(direction));
+let windowButtonsVisible = true;
 ipcMain.handle('set-window-buttons-visible', (event, visible) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
     || typeof visible !== 'boolean') return { success: false, error: '窗口按钮请求无效' };
-  if (process.platform === 'darwin') mainWindow.setWindowButtonVisibility(visible);
+  if (process.platform === 'darwin' && visible !== windowButtonsVisible) {
+    windowButtonsVisible = visible;
+    mainWindow.setWindowButtonVisibility(visible);
+    if (visible && typeof mainWindow.setWindowButtonPosition === 'function') {
+      mainWindow.setWindowButtonPosition({ x: 20, y: 18 });
+    }
+  }
   return { success: true, visible };
 });
 ipcMain.handle('set-stealth-mode', async (event, enabled) => {
@@ -6365,7 +6372,7 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
   if (stealth.enabled) return { success: false, error: '请先退出隐身小窗' };
   if (layoutChanging) return { success: false, error: '窗口正在切换，请稍后重试' };
   const targetMode = mode === 'immersive' ? 'landscape' : mode;
-  if (mode !== 'immersive' && targetMode === windowLayout) return { success: true, mode: targetMode };
+  if (targetMode === windowLayout) return { success: true, mode: targetMode };
   layoutChanging = true;
   try {
     const win = mainWindow;
@@ -6400,6 +6407,7 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
 
 // ===== 窗口创建 =====
 function createWindow() {
+  windowButtonsVisible = true;
   const restoredWindow = restoreMainWindowBounds(store, screen);
   const { layout: restoredLayout, ...restoredBounds } = restoredWindow;
   windowLayout = restoredLayout || 'landscape';

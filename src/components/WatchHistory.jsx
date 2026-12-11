@@ -20,7 +20,7 @@ const CARD_SIZE_KEY = 'hongguo:history-card-size';
 const CARD_SIZES = ['small', 'standard', 'large'];
 const OFFICIAL_SEASONS_TTL = 10 * 60 * 1000;
 
-export default function WatchHistory({ active = true, onNavigate }) {
+export default function WatchHistory({ active = true, onNavigate, accountLibrary }) {
   useLanguage();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -87,6 +87,13 @@ export default function WatchHistory({ active = true, onNavigate }) {
   const openingRequest = useRef(0);
   const seasonRequest = useRef(null);
   const [seasonPanel, setSeasonPanel] = useState(null);
+  const [reservingSeasonId, setReservingSeasonId] = useState('');
+  const [seasonReserveError, setSeasonReserveError] = useState('');
+  const pendingReservations = accountLibrary?.lists?.pendingReservations;
+  const reservations = pendingReservations?.loaded ? pendingReservations : accountLibrary?.lists?.reservation;
+  const sessionId = accountLibrary?.sessionId;
+  const watchReservations = accountLibrary?.watch;
+  const hasUpcomingSeason = seasonPanel?.results?.some(season => season.upcoming && season.reservationId) === true;
   const groups = useRefMemo(() => groupHistory(rows, decisions), [rows, decisions]);
   const groupById = useRefMemo(() => new Map(groups.flatMap(items => items.map(row => [row.series_id, items]))), [groups]);
   const suggestionsByGroup = useRefMemo(() => new Map(groups.map(items => [items, historyGroupSuggestions(items)])), [groups]);
@@ -222,8 +229,13 @@ export default function WatchHistory({ active = true, onNavigate }) {
     finally { setRemoving(''); }
   };
 
+  useEffect(() => {
+    if (active && sessionId && hasUpcomingSeason) return watchReservations?.('pendingReservations');
+  }, [active, sessionId, hasUpcomingSeason, watchReservations]);
+
   const loadSeasons = async seriesId => {
     if (!active) return;
+    setSeasonReserveError('');
     const previous = seasonRequest.current;
     if (previous?.id === seriesId && (previous.pending || previous.expiresAt > Date.now())) return;
     const pending = { id: seriesId, pending: true };
@@ -239,6 +251,22 @@ export default function WatchHistory({ active = true, onNavigate }) {
       if (seasonRequest.current === pending) setSeasonPanel({ id: seriesId, error: true });
     } finally {
       pending.pending = false;
+    }
+  };
+
+  const changeSeasonReservation = async (season, value) => {
+    if (!accountLibrary?.signedIn || reservingSeasonId) return;
+    setReservingSeasonId(season.series_id);
+    setSeasonReserveError('');
+    try {
+      const result = await accountLibrary.change({
+        kind: 'reservation',
+        value,
+        item: { id: season.series_id, title: season.series_title, reservationId: season.reservationId, reservationSeries: true },
+      });
+      if (!result?.success && !result?.cancelled) setSeasonReserveError(result?.error || '红果账号操作失败，请稍后重试');
+    } finally {
+      setReservingSeasonId('');
     }
   };
 
@@ -320,7 +348,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
           ['all', '全部', listedRows.length],
           ['unfinished', '未看完', listedRows.length - completedCount],
           ['completed', '已看完', completedCount],
-        ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}>{t(label)} <RollingNumber value={count} /></button>)}
+        ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}><span>{t(label)}</span><RollingNumber value={count} /></button>)}
       </div>
       {accountSignedIn && <div className="account-history-tools">
         <label className="account-history-search">
@@ -364,6 +392,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
       const { hasUnreadSequels } = suggestionsByGroup.get(group);
       const hasUpdates = row.unreadEpisodes > 0 || (isHead && hasUnreadSequels);
       const menuId = `history-actions-${row.series_id}`;
+      const hasMenuItems = group.length > 1 || Object.hasOwn(decisions, row.series_id) || row.hasLocal !== false;
       const officialSeasons = typeof window.electronAPI.findSeriesSeasons === 'function'
         && /^[1-9]\d{5,29}$/.test(row.series_id);
       const seasonMenuId = `history-seasons-${row.series_id}`;
@@ -389,20 +418,22 @@ export default function WatchHistory({ active = true, onNavigate }) {
       </button>
       <div className="history-row-actions">
         {group.length > 1 && isHead && <button className="btn btn-outline btn-sm history-fold" aria-expanded={!hideLowSeasons || !!expanded[groupHeadId]} onClick={() => { if (!hideLowSeasons) savePreferences({ ...preferences, hideLowSeasons: true }); setExpanded(value => ({ ...value, [groupHeadId]: hideLowSeasons ? !value[groupHeadId] : false })); }}>{t(!hideLowSeasons || expanded[groupHeadId] ? '折叠组' : '展开组')}</button>}
-        <button type="button" className="btn btn-outline btn-sm history-more" popovertarget={menuId}
-          aria-label={t("更多操作")} title={t("更多操作")}><span aria-hidden="true">…</span></button>
-        <div className="desktop-popover history-menu" id={menuId}
-          popover="auto" onClick={event => {
-            const button = event.target.closest('button');
-            if (button && !button.disabled) event.currentTarget.hidePopover?.();
-          }}>
-        {group.length > 1 && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, null)}>{t("独立显示")}</button>}
-        {Object.hasOwn(decisions, row.series_id) && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, undefined)}>{t("恢复自动分组")}</button>}
-        {row.hasLocal !== false && <button type="button" className="btn btn-outline btn-sm history-check" disabled={checking || !!checkingRow || !!removing || !!opening} aria-label={t(`检测《${row.series_title}》的更新`)} title={t("只检测这一条观看记录")} onClick={() => checkRow(row)}>
-          <RefreshCw size={14} className={checkingRow === row.series_id ? 'spin' : ''} />{t(checkingRow === row.series_id ? '检测中…' : '检测')}
-        </button>}
-        <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>
-        </div>
+        {!cardView && <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>}
+        {hasMenuItems && <>
+          <button type="button" className="btn btn-outline btn-sm history-more" popovertarget={menuId}
+            aria-label={t("更多操作")} title={t("更多操作")}><span aria-hidden="true">…</span></button>
+          <div className="desktop-popover history-menu" id={menuId}
+            popover="auto" onClick={event => {
+              const button = event.target.closest('button');
+              if (button && !button.disabled) event.currentTarget.hidePopover?.();
+            }}>
+          {group.length > 1 && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, null)}>{t("独立显示")}</button>}
+          {Object.hasOwn(decisions, row.series_id) && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, undefined)}>{t("恢复自动分组")}</button>}
+          {row.hasLocal !== false && <button type="button" className="btn btn-outline btn-sm history-check" disabled={checking || !!checkingRow || !!removing || !!opening} aria-label={t(`检测《${row.series_title}》的更新`)} title={t("只检测这一条观看记录")} onClick={() => checkRow(row)}>
+            <RefreshCw size={14} className={checkingRow === row.series_id ? 'spin' : ''} />{t(checkingRow === row.series_id ? '检测中…' : '检测')}
+          </button>}
+          </div>
+        </>}
       </div>
       </div>
       {officialSeasons && <div className="history-related history-series">
@@ -417,27 +448,53 @@ export default function WatchHistory({ active = true, onNavigate }) {
           {seasons?.results && (seasons.results.some(season => season.series_id !== row.series_id)
             ? <div className="history-seasons-list">{seasons.results.map(season => {
               const selected = season.series_id === row.series_id;
+              if (!season.playable) {
+                const canReserve = season.upcoming && !!season.reservationId && !selected;
+                const reserved = canReserve && accountLibrary?.signedIn && reservations?.items?.some(item => !item.online && (
+                  item.id === season.series_id || item.reservationId === season.reservationId || item.reservationId === season.series_id
+                ));
+                const action = !accountLibrary?.signedIn ? '登录后可预约' : reservingSeasonId === season.series_id ? '处理中…' : reserved ? '取消预约' : '预约';
+                return <div key={season.series_id} className="player-season-unavailable" aria-current={selected ? 'true' : undefined}>
+                  <div className="player-season-copy">
+                    <span className="player-season-name">
+                      {season.series_title}
+                      <small>{t(season.upcoming ? '待上线' : '暂不可播放')}{reserved && <> · <span className="player-season-reserved">{t('已预约')}</span></>}</small>
+                    </span>
+                  </div>
+                  {canReserve && <button type="button" className={`btn btn-sm player-season-reservation ${reserved ? 'btn-outline' : 'btn-primary'}`}
+                    disabled={!accountLibrary?.signedIn || !!reservingSeasonId} onClick={() => void changeSeasonReservation(season, !reserved)}>{t(action)}</button>}
+                </div>;
+              }
               return <button type="button" key={season.series_id} className="btn btn-outline" aria-current={selected ? 'true' : undefined}
-                disabled={!season.playable || !active || !!opening || !!removing} onClick={event => {
+                disabled={selected || !active || !!opening || !!removing} onClick={event => {
                   event.currentTarget.closest('.history-seasons-menu')?.hidePopover?.();
                   const existing = rowById.get(season.series_id);
                   if (existing) void resume(existing);
                   else void resume(row, season, false);
                 }}>
                 {season.series_title}
-                {!season.playable && <small>{t(season.upcoming ? '待上线' : '暂不可播放')}</small>}
               </button>;
             })}</div>
             : <p role="status">{t('暂未找到其他季。')}</p>)}
+          {hasUpcomingSeason && accountLibrary?.signedIn && pendingReservations?.error && !reservations?.loaded && (
+            <p role="status">{t('预约状态暂时无法读取。')} <button type="button" className="btn btn-outline btn-sm"
+              onClick={() => accountLibrary.refresh('pendingReservations')}>{t('重新读取')}</button></p>
+          )}
+          {seasonReserveError && <p className="history-season-error" role="alert">{t(seasonReserveError)}</p>}
         </section>
       </div>}
       {!!updateErrors.length && <details className="history-related history-check-summary">
         <summary><AlertCircle size={14} />{t("检查未完成，可稍后重试")}</summary>
         {updateErrors.map(([label, message]) => <p className="history-check-error" key={label}>{t(label)}{t(message)}</p>)}
       </details>}
-      {cardView && <button type="button" className="history-action history-card-cta" disabled={!active || !!opening || !!removing} onClick={() => resume(row)}>
-        <Play size={15} />{t(opening === row.series_id ? '打开中…' : '继续观看')}
-      </button>}
+      {cardView && <div className="history-card-footer">
+        <button type="button" className="btn btn-outline btn-sm history-card-cta" disabled={!active || !!opening || !!removing} onClick={() => resume(row)}>
+          <Play size={14} />{t(opening === row.series_id ? '打开中…' : '继续观看')}
+        </button>
+        <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>
+          {t(removing === row.series_id ? '移除中…' : '移除')}
+        </button>
+      </div>}
     </li>; })}</ul>)}
   </section>;
 }

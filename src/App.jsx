@@ -197,7 +197,7 @@ export default function App({ platformPages = {} }) {
           }
         }} />;
       case 'history':
-        return <WatchHistory active={page === id} onNavigate={navigate} />;
+        return <WatchHistory active={page === id} onNavigate={navigate} accountLibrary={accountLibrary} />;
       case 'manager':
         return <DownloadManager active={page === id} onNavigate={navigate} />;
       case 'settings':
@@ -229,11 +229,18 @@ export default function App({ platformPages = {} }) {
   };
 
   const isMac = appInfo?.platform === 'darwin' || (!appInfo?.platform && /Mac/.test(navigator.platform));
+  const windowButtonsHiddenRef = useRef(false);
   useEffect(() => {
     if (!isMac || typeof window.electronAPI.setWindowButtonsVisible !== 'function') return undefined;
-    window.electronAPI.setWindowButtonsVisible(!(page === 'immersive' && immersiveStage)).catch(() => {});
+    const shouldHide = page === 'immersive' && immersiveStage;
+    if (shouldHide === windowButtonsHiddenRef.current) return undefined;
+    windowButtonsHiddenRef.current = shouldHide;
+    window.electronAPI.setWindowButtonsVisible(!shouldHide).catch(() => {});
     return () => {
-      if (page === 'immersive' && immersiveStage) window.electronAPI.setWindowButtonsVisible(true).catch(() => {});
+      if (windowButtonsHiddenRef.current) {
+        windowButtonsHiddenRef.current = false;
+        window.electronAPI.setWindowButtonsVisible(true).catch(() => {});
+      }
     };
   }, [immersiveStage, isMac, page]);
   const currentPage = MENU.find((item) => item.id === page);

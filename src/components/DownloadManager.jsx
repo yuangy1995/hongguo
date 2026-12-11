@@ -27,6 +27,22 @@ const seriesKey = task => task.hongguoInfo?.series_id != null ? `series:${task.h
 const seriesLabel = task => task.hongguoInfo?.series_title || task.title || task.filename || '';
 const ZH_NUMERIC_COLLATOR = new Intl.Collator('zh-CN', { numeric: true });
 
+function CoverImage({ src, iconSize = 20, lazy = true }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (!src || failed) return <div className="cover-placeholder"><Film size={iconSize} /></div>;
+  return (
+    <img
+      src={src}
+      alt=""
+      loading={lazy ? 'lazy' : undefined}
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function sortTasks(list) {
   const key = seriesKey;
   const groups = new Map();
@@ -861,11 +877,7 @@ function DownloadManager({ onNavigate, active = true }) {
         )}
         {showCover && (
           <div className="dm-task-cover">
-            {task.videoInfo && task.videoInfo.cover ? (
-              <img src={task.videoInfo.cover} alt="" loading="lazy" decoding="async" />
-            ) : (
-              <div className="cover-placeholder"><Film size={18} /></div>
-            )}
+            <CoverImage src={task.videoInfo?.cover} iconSize={18} />
           </div>
         )}
         <div className="dm-task-body">
@@ -1260,11 +1272,7 @@ function DownloadManager({ onNavigate, active = true }) {
                     onChange={() => toggleGroupSelect(group.tasks)}
                   />
                   <div className="dm-series-cover">
-                    {group.cover ? (
-                      <img src={group.cover} alt="" loading="lazy" decoding="async" />
-                    ) : (
-                      <div className="cover-placeholder"><Film size={22} /></div>
-                    )}
+                    <CoverImage src={group.cover} iconSize={22} />
                   </div>
                   <div className="dm-series-info">
                     <h3 className="dm-series-title" title={group.title}>{group.title}</h3>
@@ -1393,11 +1401,7 @@ function DownloadManager({ onNavigate, active = true }) {
             <div className="dm-modal-head">
               <div className="dm-series-modal-header">
                 <div className="dm-series-modal-cover">
-                  {(seriesDetail?.key === activeSeriesGroup.key && seriesDetail.cover) || activeSeriesGroup.cover ? (
-                    <img src={(seriesDetail?.key === activeSeriesGroup.key && seriesDetail.cover) || activeSeriesGroup.cover} alt="" />
-                  ) : (
-                    <div className="cover-placeholder"><Film size={20} /></div>
-                  )}
+                  <CoverImage src={(seriesDetail?.key === activeSeriesGroup.key && seriesDetail.cover) || activeSeriesGroup.cover} iconSize={20} lazy={false} />
                 </div>
                 <div className="dm-series-modal-meta">
                   <h3>{activeSeriesGroup.title}</h3>
@@ -1417,14 +1421,14 @@ function DownloadManager({ onNavigate, active = true }) {
             </div>
             <div className="dm-series-modal-filters" role="tablist" aria-label={t("分集状态筛选")}>
               {[
-                ['all', '全部', seriesModalCounts.all],
-                ['completed', '已下载', seriesModalCounts.completed],
-                ['downloading', '下载中', seriesModalCounts.downloading],
-                ['pending', '等待中', seriesModalCounts.pending],
-                ['missing', '未下载', seriesModalCounts.missing],
-                ...(seriesModalCounts.retrying > 0 ? [['retrying', '等待重试', seriesModalCounts.retrying]] : []),
-                ...(seriesModalCounts.fail > 0 ? [['fail', '失败/停止', seriesModalCounts.fail]] : []),
-              ].map(([key, label, count]) => (
+                ['all', '全部', seriesModalCounts.all, ''],
+                ['completed', '已下载', seriesModalCounts.completed, 'completed'],
+                ['downloading', '下载中', seriesModalCounts.downloading, 'downloading'],
+                ['pending', '等待中', seriesModalCounts.pending, 'pending'],
+                ['missing', '未下载', seriesModalCounts.missing, 'missing'],
+                ...(seriesModalCounts.retrying > 0 ? [['retrying', '等待重试', seriesModalCounts.retrying, 'pending']] : []),
+                ...(seriesModalCounts.fail > 0 ? [['fail', '失败/停止', seriesModalCounts.fail, 'failed']] : []),
+              ].map(([key, label, count, dotTone]) => (
                 <button
                   key={key}
                   type="button"
@@ -1433,6 +1437,7 @@ function DownloadManager({ onNavigate, active = true }) {
                   className={`btn btn-sm ${seriesModalFilter === key ? 'btn-primary' : 'btn-outline'}`}
                   onClick={() => { setSeriesModalFilter(key); setSeriesModalPage(1); }}
                 >
+                  {dotTone && <span className={`dm-filter-dot dm-dot-${dotTone}`} aria-hidden="true" />}
                   {t(label)} ({t(count)})
                 </button>
               ))}
@@ -1496,36 +1501,135 @@ function DownloadManager({ onNavigate, active = true }) {
               {visibleSeriesEpisodes.length === 0 ? (
                 <div className="dm-modal-empty">{t("该状态下暂无分集")}</div>
               ) : (
-                <div className="dm-list dm-modal-list">
+                <div className="dm-ep-grid">
                   {visibleSeriesEpisodes.map((item) => {
-                    if (item.task) {
-                      return renderTaskRow(item.task, { showCover: false, selectable: true, episodeTitle: item.title });
-                    }
+                    const task = item.task;
+                    const status = item.effectiveStatus;
+                    const tone = status === 'completed' ? 'completed'
+                      : status === 'downloading' ? 'downloading'
+                        : (status === 'pending' || status === 'retrying') ? 'pending'
+                          : (status === 'failed' || status === 'stopped') ? 'failed'
+                            : status === 'locked' ? 'locked' : 'missing';
+                    const isSel = task ? selected.has(task.id) : false;
+                    const waitingRetry = task ? isWaitingRetry(task) : false;
+                    const canStop = task && (task.status === 'downloading' || task.status === 'pending' || waitingRetry);
+                    const canRetry = task && (task.status === 'failed' || task.status === 'stopped');
                     const epKey = `${activeSeriesGroup.seriesId}:${item.vid_index}`;
                     const submitting = downloadingEpisodes.has(epKey) || downloadingEpisodes.has(`${activeSeriesGroup.seriesId}:all`);
+                    const pct = item.progress || 0;
+                    const statusText = status === 'downloading'
+                      ? `${t('下载中')} ${pct}%`
+                      : t(EPISODE_STATUS_TEXT[status] || status);
+                    const detailHint = (status === 'failed' || status === 'stopped') && item.error
+                      ? t(item.error)
+                      : status === 'completed' && item.fileSize > 0
+                        ? t(fmtBytes(item.fileSize))
+                        : waitingRetry && task.retryAt
+                          ? `${t(task.sourceRetries)}/${t(task.sourceRetryLimit || 3)}`
+                          : '';
+                    const epShortTitle = item.vid_index > 0 ? t('第 {0} 集', [item.vid_index]) : item.title;
+                    const tooltip = [item.title, statusText, detailHint, task?.qualityNotice ? t(task.qualityNotice) : '', task?.nasWarning ? t(task.nasWarning) : '', task?.metadataWarning ? t(task.metadataWarning) : ''].filter(Boolean).join(' · ');
                     return (
-                      <div key={item.key} className="dm-task dm-episode-row">
-                        <div className="dm-task-body">
-                          <div className="dm-task-title">{item.title}</div>
-                          <div className="dm-task-meta">
-                            <span className={`status-tag status-${item.effectiveStatus === 'completed' ? 'completed' : 'missing'}`}>
-                              {t(EPISODE_STATUS_TEXT[item.effectiveStatus] || item.effectiveStatus)}
-                            </span>
-                            {item.fileSize > 0 && <span className="dm-size">{t(fmtBytes(item.fileSize))}</span>}
+                      <div
+                        key={item.key}
+                        className={`dm-ep-tile dm-ep-${tone}${isSel ? ' is-selected' : ''}${task ? ' is-selectable' : ''}`}
+                        title={tooltip}
+                        onClick={task ? () => toggleSelect(task.id) : undefined}
+                      >
+                        <div className="dm-ep-top">
+                          {task && (
+                            <input
+                              className="dm-ep-select"
+                              type="checkbox"
+                              aria-label={t(`选择 ${item.title}`)}
+                              checked={isSel}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelect(task.id)}
+                            />
+                          )}
+                          <span className="dm-ep-num">{epShortTitle}</span>
+                          <div className="dm-ep-actions" onClick={(e) => e.stopPropagation()}>
+                            {!task && status === 'missing' && !item.locked && activeSeriesGroup.seriesId && (
+                              <button
+                                type="button"
+                                className="dm-ep-action dm-ep-action-download"
+                                disabled={submitting}
+                                title={t(submitting ? '加入中…' : '下载')}
+                                aria-label={t(submitting ? '加入中…' : '下载')}
+                                onClick={() => downloadMissingEpisode(activeSeriesGroup.seriesId, item.vid_index)}
+                              >
+                                <Download size={13} />
+                              </button>
+                            )}
+                            {canStop && (
+                              <button
+                                type="button"
+                                className="dm-ep-action"
+                                title={t(waitingRetry ? '停止自动重试' : '停止')}
+                                aria-label={t(waitingRetry ? '停止自动重试' : '停止')}
+                                onClick={async () => {
+                                  try {
+                                    const result = await window.electronAPI.stopDownload(task.id);
+                                    if (!result?.success) throw new Error(result?.error || '停止失败');
+                                    await refresh();
+                                  } catch (error) { showToast(error.message || '停止失败', 'error'); }
+                                }}
+                              >
+                                <Square size={12} />
+                              </button>
+                            )}
+                            {canRetry && (
+                              <button
+                                type="button"
+                                className="dm-ep-action dm-ep-action-retry"
+                                title={t(waitingRetry ? '手动重试（共享冷却可能延后开始）' : '重试')}
+                                aria-label={t('重试')}
+                                onClick={async () => {
+                                  try {
+                                    const result = await window.electronAPI.retryTask(task.id);
+                                    if (!result?.success) throw new Error(result?.error || '重试失败');
+                                  } catch (error) { showToast(error.message || '重试失败', 'error'); }
+                                }}
+                              >
+                                <RefreshCw size={12} />
+                              </button>
+                            )}
+                            {task && status === 'completed' && (
+                              <button
+                                type="button"
+                                className="dm-ep-action"
+                                title={t('打开文件夹')}
+                                aria-label={t('打开文件夹')}
+                                onClick={() => openTaskFolder(task.id)}
+                              >
+                                <Folder size={12} />
+                              </button>
+                            )}
+                            {task && (
+                              <button
+                                type="button"
+                                className="dm-ep-action dm-ep-action-danger"
+                                title={t('删除任务（可选是否同时删除本地文件）')}
+                                aria-label={t('删除任务（可选是否同时删除本地文件）')}
+                                onClick={() => {
+                                  askDelete([task], `删除《${task.hongguoInfo && task.hongguoInfo.series_title ? task.hongguoInfo.series_title : ''}》第 ${task.hongguoInfo ? task.hongguoInfo.vid_index : ''} 集任务`);
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <div className="dm-task-actions">
-                          {item.effectiveStatus === 'missing' && !item.locked && activeSeriesGroup.seriesId && (
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm"
-                              disabled={submitting}
-                              onClick={() => downloadMissingEpisode(activeSeriesGroup.seriesId, item.vid_index)}
-                            >
-                              <Download size={14} />{t(submitting ? '加入中…' : '下载')}
-                            </button>
-                          )}
+                        <div className="dm-ep-meta">
+                          <span className={`dm-ep-dot dm-dot-${tone}`} aria-hidden="true" />
+                          <span className="dm-ep-status">{statusText}</span>
+                          {detailHint && <span className="dm-ep-detail">{detailHint}</span>}
                         </div>
+                        {(status === 'downloading' || status === 'pending') && (
+                          <div className="dm-ep-progress" aria-hidden="true">
+                            <div className="dm-ep-progress-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                        )}
                       </div>
                     );
                   })}
