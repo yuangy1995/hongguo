@@ -7,9 +7,9 @@ on:
         required: true
         type: string
       skip_live_media:
-        description: 仅 1.0.7、1.0.8、1.0.10 和 1.0.11 用于红果取源受限时保留其他验收
+        description: 跳过依赖红果在线服务器的真实下载与播放验收（默认跳过，避免上游风控阻塞发版）
         type: boolean
-        default: false
+        default: true
       release_notes:
         description: GitHub Release 正文（留空则优先使用已存在的 Draft Release 正文）
         type: string
@@ -44,9 +44,6 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
               --jq ".[] | select(.tag_name == \"v$REQUESTED_VERSION\" and .draft == true) | .body" | grep -q .
           fi
-          if [[ "$SKIP_LIVE_MEDIA" == true ]]; then
-            [[ "$REQUESTED_VERSION" == 1.0.7 || "$REQUESTED_VERSION" == 1.0.8 || "$REQUESTED_VERSION" == 1.0.10 || "$REQUESTED_VERSION" == 1.0.11 ]]
-          fi
 
   mac:
     needs: source
@@ -54,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             arch: arm64
           - runner: macos-15-intel
             arch: x64
