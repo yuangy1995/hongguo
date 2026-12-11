@@ -412,22 +412,26 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
 
 // Account requests use the registered device identity plus the website login cookie.
 function signedAccountRequest(apiPath, values = {}, identity, payload) {
-    const { LIBRARY_READ_PATHS, LIBRARY_WRITE_PATHS, LIBRARY_GZIP_PATHS } = require('./account-library');
+    const { LIBRARY_READ_PATHS, LIBRARY_FOLDER_PATHS = [], LIBRARY_WRITE_PATHS, LIBRARY_GZIP_PATHS } = require('./account-library');
     const allowed = payload === undefined
         ? ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/', '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/plan/v', ...LIBRARY_READ_PATHS]
-        : ['/reading/bookapi/read_history/update/v', '/reading/bookapi/read_progress/upload/v', ...LIBRARY_WRITE_PATHS];
+        : ['/reading/bookapi/read_history/update/v', '/reading/bookapi/read_progress/upload/v', ...LIBRARY_WRITE_PATHS, ...LIBRARY_FOLDER_PATHS];
     if (!allowed.includes(apiPath)) {
         throw new Error('不支持的账号接口');
     }
-    const json = payload === undefined ? null : Buffer.from(JSON.stringify(payload));
+    const json = payload === undefined ? null : Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload));
     const gzip = LIBRARY_GZIP_PATHS.includes(apiPath);
     const body = gzip ? gzipSync(json) : json;
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
         || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
         throw new Error('账号设备身份无效');
     }
-    const device = { ...DEVICE, version_code: '72232', version_name: '7.2.2.32', manifest_version_code: '72232',
-        update_version_code: '72232', pv_player: '72232', iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid };
+    // 官方收藏夹 POST 接口需要新版客户端标识，其他接口维持已验证的 72232 版本参数。
+    const useNewerProfile = LIBRARY_FOLDER_PATHS.includes(apiPath);
+    const versionCode = useNewerProfile ? '73932' : '72232';
+    const versionName = useNewerProfile ? '7.3.9.32' : '7.2.2.32';
+    const device = { ...DEVICE, version_code: versionCode, version_name: versionName, manifest_version_code: versionCode,
+        update_version_code: versionCode, pv_player: versionCode, iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid };
     const khronos = Math.floor(Date.now() / 1000), ticketBase = Date.now();
     const queryPrefix = `${pythonUrlEncode({ ...values, ...device, ts: String(khronos) })}&_rticket=`;
     const bodyMd5 = body ? crypto.createHash('md5').update(body).digest() : EMPTY_BODY_MD5;

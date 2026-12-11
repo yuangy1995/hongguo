@@ -73,8 +73,10 @@ test('account library confirms mobile favorites, exact episode likes and reserva
       const url = new URL(address);
       assert.equal(url.hostname, 'api5-normal-sinfonlinea.fqnovel.com');
       if (options.method === 'POST') {
-        writes++;
         assert.ok(options.headers['x-ss-stub']);
+        if (url.pathname === '/reading/distribution/bookshelf_folder/list/v1/') return ok({ folders: [], has_more: false });
+        if (url.pathname === '/reading/distribution/bookshelf_folder/detail/v1/') return ok({ items: [], has_more: false });
+        writes++;
         const gzip = options.headers['Content-Encoding'] === 'gzip';
         const raw = (gzip ? gunzipSync(options.data) : options.data).toString();
         const body = JSON.parse(preserveLargeJsonIntegers(raw, ['item_id']));
@@ -107,7 +109,7 @@ test('account library confirms mobile favorites, exact episode likes and reserva
         }
         return ok({});
       }
-      if (url.pathname.endsWith('/bookshelf/video/info/v1/')) {
+      if (url.pathname.endsWith('/bookshelf/video/list/v1/') || url.pathname.endsWith('/bookshelf/video/info/v1/')) {
         if (delayedRead) {
           await new Promise(resolve => { releaseRead = resolve; });
           assert.equal(signal.aborted, true);
@@ -642,4 +644,76 @@ test('a newer catalog clears outdated completion even when the local viewing eve
   assert.equal(older.total, 11);
   assert.equal(older.vid_index, 10);
   assert.equal(mergeAccountWatchHistory(local, [{ ...cloud, currentTime: 90 }], {}, '42')[0].completed, true);
+});
+
+test('official favorites reads bookshelf/video/list first, falls back to info/v1, tolerates data:null, and merges folders', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-account-folders-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const identity = { device_id: '123456789', iid: '987654321', cdid: '12345678-1234-1234-1234-123456789012' };
+  const shelfId = '7481000000000000101';
+  const folderOnlyId = '7481000000000000202';
+  const folderId = '7509000000000000303';
+  const calls = [];
+  let mode = 'list-and-folder';
+
+  const service = createAccountService({
+    filePath: path.join(root, 'account.json'), local: true,
+    webRequest: async () => webPayload({ user_id_str: '998877', name: '收藏夹测试' }),
+    identityRequest: async () => identity,
+    accountRequest: async (address, options) => {
+      const url = new URL(address);
+      calls.push({ method: options.method, path: url.pathname, targetUserId: url.searchParams.get('target_user_id'), version: url.searchParams.get('version_code') });
+      if (url.pathname === '/reading/bookapi/bookshelf/video/list/v1/') {
+        if (mode === 'fallback-to-info') return { code: 0, data: null };
+        if (mode === 'empty-both') return { code: 0, data: null };
+        return { code: 0, data: { video_shelf_info: [{ series_id: shelfId, series_title: '书架剧', cover: 'https://example.com/a.jpg' }] } };
+      }
+      if (url.pathname === '/reading/bookapi/bookshelf/video/info/v1/') {
+        if (mode === 'empty-both') return { code: 0, data: null };
+        return { code: 0, data: { video_shelf_info: [{ series_id: shelfId, series_title: '旧接口回退剧', cover: 'https://example.com/old.jpg' }] } };
+      }
+      if (url.pathname === '/reading/distribution/bookshelf_folder/list/v1/') {
+        assert.equal(options.method, 'POST');
+        assert.ok(options.headers['x-ss-stub']);
+        assert.equal(url.searchParams.get('version_code'), '73932');
+        if (mode === 'empty-both') return { code: 0, data: { folders: [], has_more: false } };
+        return { code: 0, data: { folders: [{ folder_id: folderId, folder_name: '待追清单', item_count: 2 }], has_more: false } };
+      }
+      if (url.pathname === '/reading/distribution/bookshelf_folder/detail/v1/') {
+        assert.equal(options.method, 'POST');
+        assert.ok(options.headers['x-ss-stub']);
+        assert.ok(options.data.toString().includes(`"folder_id":${folderId}`));
+        return {
+          code: 0,
+          data: {
+            has_more: false,
+            items: [
+              { video_detail: { video_data: { series_id: shelfId, title: '书架剧' } } },
+              { video_detail: { video_data: { series_id: folderOnlyId, title: '收藏夹独有剧', cover: 'https://example.com/b.jpg' } } },
+            ],
+          },
+        };
+      }
+      throw new Error(`unexpected path: ${url.pathname}`);
+    },
+  });
+
+  await service.completeWebLogin('sessionid=fixture-folder');
+  const sessionId = service.librarySessionId();
+
+  const merged = await service.readLibrary(sessionId, 'favorite');
+  assert.deepEqual(merged.map(item => ({ id: item.id, title: item.title, folderName: item.folderName })), [
+    { id: shelfId, title: '书架剧', folderName: '待追清单' },
+    { id: folderOnlyId, title: '收藏夹独有剧', folderName: '待追清单' },
+  ]);
+  assert.equal(calls[0].path, '/reading/bookapi/bookshelf/video/list/v1/');
+  assert.equal(calls[0].targetUserId, '998877');
+
+  mode = 'fallback-to-info';
+  const fallback = await service.readLibrary(sessionId, 'favorite');
+  assert.equal(fallback[0].title, '旧接口回退剧');
+  assert.equal(fallback[1].id, folderOnlyId);
+
+  mode = 'empty-both';
+  assert.deepEqual(await service.readLibrary(sessionId, 'favorite'), []);
 });

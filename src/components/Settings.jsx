@@ -85,9 +85,17 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
   const debounceTimer = useRef(null);
   const savedTimer = useRef(null);
 
+  const withSettingsDefaults = value => ({
+    download_quality: 'auto',
+    picture_in_picture_mode: 'custom',
+    lights_off_mode: false,
+    background_compat_transcode: false,
+    ...value,
+  });
+
   const loadSettings = async () => {
     setLoadError('');
-    try { setSettings({ download_quality: 'auto', picture_in_picture_mode: 'custom', ...await window.electronAPI.getSettings() }); }
+    try { setSettings(withSettingsDefaults(await window.electronAPI.getSettings())); }
     catch (error) { setLoadError(error.message || '设置加载失败，请重试'); }
   };
 
@@ -96,7 +104,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     if (savingRef.current) return;
     const modeVersion = pictureModeRequest.current.version;
     try {
-      const fresh = { download_quality: 'auto', picture_in_picture_mode: 'custom', ...await window.electronAPI.getSettings() };
+      const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       setSettings(prev => {
         if (!prev) return fresh;
         const merged = { ...fresh };
@@ -127,7 +135,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     void refreshSettings();
   }, [active]);
 
-  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'compat_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
+  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
 
   const flushPendingSave = async () => {
     clearTimeout(debounceTimer.current);
@@ -148,7 +156,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
       debounceTimer.current = setTimeout(() => { void flushPendingSave(); }, 350);
     } else {
       debounceTimer.current = null;
-      void flushPendingSave();
+      return flushPendingSave();
     }
   };
 
@@ -214,7 +222,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
           }
         }
       }
-      const fresh = { download_quality: 'auto', picture_in_picture_mode: 'custom', ...await window.electronAPI.getSettings() };
+      const fresh = withSettingsDefaults(await window.electronAPI.getSettings());
       const merged = { ...fresh, ...(isProxy ? {} : submitted) };
       for (const key of editedKeys.current) {
         if (Object.hasOwn(pendingPatch.current, key)) merged[key] = pendingPatch.current[key];
@@ -360,6 +368,12 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
           <span className="settings-label">{t("播放与缓存")}</span>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.cache_next_episode !== false} onChange={event => update('cache_next_episode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存后续 2 集")}<em>{t("开始播放后最多预取接下来两集可在线播放的分集，减少连续切集等待；会使用网络流量。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.compat_mode !== false} onChange={event => update('compat_mode', event.target.checked)} /><span className="proxy-switch-text">{t("自动兼容模式")}<em>{t("无法解码时尝试转码播放，解决部分黑屏有声问题。")}</em></span></label>
+          {window.electronAPI.platform !== 'android' && (
+            <>
+              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播放页关灯模式")} checked={settings.lights_off_mode === true} onChange={event => update('lights_off_mode', event.target.checked)} /><span className="proxy-switch-text">{t("播放页关灯模式")}<em>{t("默认关闭。勾选立即生效：在播放页显示关灯／开灯按钮，可一键压暗周围界面、聚焦视频画面；取消勾选即隐藏该按钮。")}</em></span></label>
+              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("缓存时后台预转码")} checked={settings.background_compat_transcode === true} onChange={event => update('background_compat_transcode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存时后台预转码")}<em>{t("默认关闭。勾选立即生效：配合“缓存后续 2 集”，播放当前集时在后台把后续分集提前转为 H.264 兼容格式，切集直接播放（单任务低占用，不抢当前集）。")}</em></span></label>
+            </>
+          )}
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("看完自动删除")} checked={settings.auto_delete_watched === true} onChange={event => {
             if (event.target.checked) setConfirmAutoDelete(true);
             else update('auto_delete_watched', false);

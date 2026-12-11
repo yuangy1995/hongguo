@@ -272,6 +272,7 @@ function createAccountService({
       id: randomUUID(), controller,
       library: createAccountLibrary({
         cleanText, cleanCover, now, signal: controller.signal,
+        userId: () => profile?.id || '',
         request: (apiPath, params, payload) => accountJson(current, apiPath, params, payload, undefined, controller.signal),
       }),
     };

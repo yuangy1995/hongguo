@@ -126,6 +126,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // 兼容模式（HEVC -> H.264 转码，解决「黑屏有声」）
   transcodeForPlayback: (payload) => ipcRenderer.invoke('transcode-for-playback', payload),
+  promoteTranscodeForPlayback: (payload) => ipcRenderer.invoke('promote-transcode-for-playback', payload),
+  checkCompatCache: (payload) => ipcRenderer.invoke('check-compat-cache', payload),
   cancelTranscodeForPlayback: (payload) => ipcRenderer.invoke('cancel-transcode-for-playback', payload),
   compatCacheStatus: () => ipcRenderer.invoke('compat-cache-status'),
   clearCompatCache: () => ipcRenderer.invoke('clear-compat-cache'),
@@ -141,6 +143,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveCustomSource: draft => ipcRenderer.invoke('save-custom-source',draft),
   deleteCustomSource: id => ipcRenderer.invoke('delete-custom-source',id),
   testCustomSource: draft => ipcRenderer.invoke('test-custom-source',draft),
+  pickCustomSourcesImportFile: () => ipcRenderer.invoke('pick-custom-sources-import-file'),
+  previewCustomSourcesImport: text => ipcRenderer.invoke('preview-custom-sources-import', text),
+  fetchCustomSourcesImportUrl: url => ipcRenderer.invoke('fetch-custom-sources-import-url', url),
+  importCustomSources: payload => ipcRenderer.invoke('import-custom-sources', payload),
+  exportCustomSources: () => ipcRenderer.invoke('export-custom-sources'),
   getMediaSources: () => ipcRenderer.invoke('get-media-sources'),
   setBuiltinSourceEnabled: (id, enabled) => ipcRenderer.invoke('set-builtin-source-enabled', id, enabled),
   onMediaSourcesChanged: cb => {

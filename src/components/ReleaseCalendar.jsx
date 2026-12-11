@@ -15,6 +15,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   useLanguage();
   const [library, setLibrary] = useState(readLocalLibrary);
   const [chosenView, setChosenView] = useState('recent');
+  const [chosenFolder, setChosenFolder] = useState('');
   const [reservationOnline, setReservationOnline] = useState(true);
   const [display, setDisplay] = useState(() => {
     try { return window.localStorage.getItem(DISPLAY_KEY) === 'list' ? 'list' : 'cards'; }
@@ -120,7 +121,8 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       key: item.reservationId || item.episodeId || item.id,
       label: upcoming ? '' : '云端',
       info: isReservation ? t(completedReservation ? '已上线' : item.scheduled || '待上线')
-        : kind === 'like' && item.episodeIndex > 0 ? t(`第 ${item.episodeIndex} 集`) : null,
+        : kind === 'like' && item.episodeIndex > 0 ? t(`第 ${item.episodeIndex} 集`)
+          : kind === 'favorite' && item.folderName ? `${t('收藏夹')} · ${item.folderName}` : null,
       canPlay: !isReservation || completedReservation,
       actions: <button type="button" className="btn btn-sm btn-outline"
         disabled={isReservation ? !actionId || !reservations.loaded || reservations.busy : cloud.busy}
@@ -131,7 +133,15 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const showCloudList = signedIn && (favoritesOnly || !localView);
   const showLocalList = localView && (!favoritesOnly || !signedIn || favoritesCount > 0);
   const cloudError = cloud.error || (view === 'upcoming' ? reservations.error : '');
-  const cloudItems = view === 'reservation' ? (reservationOnline ? releasedReservations : pendingReservations) : cloud.items;
+  const favoriteFolders = useMemo(() => (favoritesOnly
+    ? [...new Set(cloud.items.map(item => item.folderName).filter(Boolean))]
+    : []), [favoritesOnly, cloud.items]);
+  const activeFolder = favoriteFolders.includes(chosenFolder) ? chosenFolder : '';
+  const cloudItems = view === 'reservation'
+    ? (reservationOnline ? releasedReservations : pendingReservations)
+    : favoritesOnly && activeFolder
+      ? cloud.items.filter(item => item.folderName === activeFolder)
+      : cloud.items;
   const cloudEmpty = view === 'reservation' ? (reservationOnline ? '暂无已上线的预约' : '暂无待上线的预约')
     : view === 'upcoming' ? '暂无可预约的新剧' : '暂无云端记录';
 
@@ -161,6 +171,10 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     {(feedback || cloudError || accountLibrary?.statusError) && <p className="release-error" role="alert">{t(feedback || cloudError || accountLibrary.statusError)}</p>}
     {showCloudList && <section className="release-undated">
       {favoritesOnly && <h3>{t('云端收藏')}</h3>}
+      {favoritesOnly && favoriteFolders.length > 0 && <div className="account-history-views release-reservation-views" role="group" aria-label={t('按收藏夹筛选')}>
+        <button type="button" aria-pressed={!activeFolder} onClick={() => setChosenFolder('')}>{t('全部收藏夹')}</button>
+        {favoriteFolders.map(folder => <button type="button" key={folder} aria-pressed={activeFolder === folder} onClick={() => setChosenFolder(folder)}>{folder}</button>)}
+      </div>}
       {view === 'reservation' && <div className="account-history-views release-reservation-views" role="group" aria-label={t('预约状态')}>
         {[[true, '已上线', releasedReservations.length], [false, '待上线', pendingReservations.length]].map(([online, label, count]) =>
           <button type="button" key={label} aria-pressed={reservationOnline === online} onClick={() => setReservationOnline(online)}>

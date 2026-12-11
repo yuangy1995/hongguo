@@ -2,7 +2,10 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 // Request and response contracts cross-checked against the public hongguoTV
 // CloudAccount implementation and aston314/hongguo-tv's account list protocols.
+const FAVORITES_LIST = '/reading/bookapi/bookshelf/video/list/v1/';
 const FAVORITES = '/reading/bookapi/bookshelf/video/info/v1/';
+const FAVORITE_FOLDERS_LIST = '/reading/distribution/bookshelf_folder/list/v1/';
+const FAVORITE_FOLDERS_DETAIL = '/reading/distribution/bookshelf_folder/detail/v1/';
 const FAVORITE_WRITE = '/reading/bookapi/bookshelf/video/update/v1/';
 const LIKES = '/reading/ugc/action/mget/v';
 const LIKE_WRITE = '/novel/articleapi/do_action/v1/';
@@ -10,7 +13,7 @@ const SUBSCRIPTIONS = '/reading/user/subscribe/list/v1/';
 const RESERVATION_WRITE = '/reading/bookapi/search/uncover_subscribe/v';
 const RESERVATION_REMOVE = '/reading/user/subscribe/delete/v';
 
-const ID_FIELDS = ['series_id', 'book_id', 'vid', 'video_id', 'item_id', 'session_id'];
+const ID_FIELDS = ['series_id', 'book_id', 'vid', 'video_id', 'item_id', 'session_id', 'folder_id'];
 const reservationDateFormatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric',
 });
@@ -98,18 +101,137 @@ function reservationSchedule(row, cleanText, now) {
     || hints.map(text => text.match(genericReleaseStatus)?.[1]).find(Boolean) || '';
 }
 
-function createAccountLibrary({ request, cleanText, cleanCover, now, signal }) {
-  async function readFavorites() {
-    const data = checkResponse(await request(FAVORITES));
+function mergeFavoriteRows(shelfRows, folderRows) {
+  const merged = new Map();
+  const put = row => {
+    const existing = merged.get(row.id);
+    if (!existing) {
+      merged.set(row.id, { ...row });
+      return;
+    }
+    if (!existing.folderName && row.folderName) {
+      existing.folderId = row.folderId || '';
+      existing.folderName = row.folderName;
+    }
+    if (!existing.title && row.title) existing.title = row.title;
+    if (!existing.cover && row.cover) existing.cover = row.cover;
+  };
+  for (const row of shelfRows) put(row);
+  for (const row of folderRows) put(row);
+  return [...merged.values()];
+}
+
+function createAccountLibrary({ request, cleanText, cleanCover, now, signal, userId = () => '' }) {
+  function parseShelfRows(payload) {
+    const data = checkResponse(payload);
+    // 官方新版接口在空书架或旧 info/v1 停用时返回 code:0 + data:null，按空书架处理。
+    if (data == null) return [];
     const favorites = new Map();
     for (const row of list(data, 'video_shelf_info')) {
-      const video = row.video_data || {};
+      const video = asObject(row.video_data) ? row.video_data : {};
       const id = idOf(video.series_id_str || video.series_id || row.series_id_str || row.series_id || row.book_id);
       if (!isId(id)) throw new Error('红果云端收藏剧集编号无效');
-      favorites.set(id, seriesCard(id, { ...row, ...video }, cleanText, cleanCover));
+      favorites.set(id, {
+        ...seriesCard(id, { ...row, ...video }, cleanText, cleanCover),
+        folderId: '',
+        folderName: '',
+      });
     }
     if (hasMore(data.has_more, true)) throw new Error('红果云端收藏未读取完整，请稍后重试');
     return [...favorites.values()];
+  }
+
+  async function readShelf() {
+    const uid = String(typeof userId === 'function' ? userId() : (userId || '')).trim();
+    const listParams = /^\d{1,30}$/.test(uid) ? { target_user_id: uid } : {};
+    let listOk = false;
+    let listError = null;
+    try {
+      const rows = parseShelfRows(await request(FAVORITES_LIST, listParams));
+      listOk = true;
+      if (rows.length) return rows;
+    } catch (error) {
+      if (error?.status === 401) throw error;
+      listError = error;
+    }
+    try {
+      return parseShelfRows(await request(FAVORITES));
+    } catch (error) {
+      if (error?.status === 401) throw error;
+      if (listOk) return [];
+      throw listError || error;
+    }
+  }
+
+  async function readFavoriteFolders() {
+    const folders = [];
+    const seenFolders = new Set();
+    let offset = 0;
+    for (let page = 0; page < 10; page += 1) {
+      const data = checkResponse(await request(FAVORITE_FOLDERS_LIST, {}, {
+        offset, count: 50, preview_items_limit: 4, has_detail: true,
+      }));
+      const rows = Array.isArray(data?.folders) ? data.folders : [];
+      for (const row of rows) {
+        const folderId = idOf(row?.folder_id_str || row?.folder_id);
+        const folderName = cleanText(row?.folder_name || row?.name);
+        if (!isId(folderId) || !folderName || seenFolders.has(folderId)) continue;
+        seenFolders.add(folderId);
+        folders.push({ id: folderId, name: folderName });
+      }
+      if (!isTrue(data?.has_more)) break;
+      const next = Number(data?.next_offset);
+      if (!Number.isSafeInteger(next) || next <= offset) break;
+      offset = next;
+    }
+    const items = [];
+    for (const folder of folders) {
+      let itemOffset = 0;
+      for (let page = 0; page < 10; page += 1) {
+        const data = checkResponse(await request(FAVORITE_FOLDERS_DETAIL, {}, {
+          folder_id: JSON.rawJSON(folder.id), offset: itemOffset, limit: 50, has_detail: true,
+        }));
+        const rows = Array.isArray(data?.items) ? data.items : [];
+        for (const row of rows) {
+          const detail = asObject(row?.video_detail) ? row.video_detail : {};
+          const video = asObject(detail.video_data) ? detail.video_data : {};
+          const id = idOf(video.series_id_str || video.series_id || video.book_id_str || video.book_id
+            || detail.series_id_str || detail.series_id || detail.book_id_str || detail.book_id
+            || row?.series_id_str || row?.series_id || row?.book_id_str || row?.book_id);
+          if (!isId(id)) continue;
+          const card = seriesCard(id, { ...row, ...detail, ...video }, cleanText, cleanCover);
+          items.push({
+            ...card,
+            title: card.title || `剧集 ${id}`,
+            folderId: folder.id,
+            folderName: folder.name,
+          });
+        }
+        if (!isTrue(data?.has_more)) break;
+        const next = Number(data?.next_offset);
+        if (!Number.isSafeInteger(next) || next <= itemOffset) break;
+        itemOffset = next;
+      }
+    }
+    return items;
+  }
+
+  async function readFavorites() {
+    const shelfRows = await readShelf();
+    let folderRows = [];
+    let folderError = null;
+    try {
+      folderRows = await readFavoriteFolders();
+    } catch (error) {
+      if (error?.status === 401) throw error;
+      folderError = error;
+    }
+    const merged = mergeFavoriteRows(shelfRows, folderRows);
+    // 书架为空且收藏夹接口非 404/405 失败时如实报错，避免把异常误判为空收藏。
+    if (!merged.length && folderError && ![404, 405].includes(Number(folderError?.status))) {
+      throw folderError;
+    }
+    return merged;
   }
 
   async function readLikes() {
@@ -235,7 +357,7 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal }) {
         : !isId(seriesId) || (kind === 'like' && !isId(episodeId)))) throw new Error('账号操作的剧集或分集编号无效');
       const settings = {
         favorite: {
-          read: readFavorites, matches: row => row.id === seriesId, path: FAVORITE_WRITE,
+          read: readShelf, matches: row => row.id === seriesId, path: FAVORITE_WRITE,
           body: () => ({
             is_cancelled: false,
             update_bookshelf_video_list: [{
@@ -276,15 +398,23 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal }) {
         entry: items.find(matches) || null,
         ...(kind !== 'reservation' ? { items } : !online ? { pendingItems: items } : {}),
       });
+      const finalize = async snapshot => {
+        if (kind !== 'favorite') return snapshot;
+        let folderRows = [];
+        try { folderRows = await readFavoriteFolders(); } catch (error) {
+          if (error?.status === 401) throw error;
+        }
+        return { ...snapshot, items: mergeFavoriteRows(snapshot.items, folderRows) };
+      };
       writes.add(kind);
       try {
         const previous = result(await read());
-        if (!!previous.entry === value) return previous;
+        if (!!previous.entry === value) return finalize(previous);
         checkResponse(await request(path, {}, body(previous.entry)), kind === 'like' ? ['0', '101045', '101046'] : ['0']);
         for (const wait of [0, 700, 1600]) {
           if (wait) await delay(wait, undefined, { signal });
           const confirmed = result(await read());
-          if (!!confirmed.entry === value) return confirmed;
+          if (!!confirmed.entry === value) return finalize(confirmed);
         }
         throw new Error('红果云端尚未确认该操作，请刷新后重试');
       } finally {
@@ -296,7 +426,8 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal }) {
 
 module.exports = {
   createAccountLibrary, ID_FIELDS,
-  LIBRARY_READ_PATHS: [FAVORITES, LIKES, SUBSCRIPTIONS],
+  LIBRARY_READ_PATHS: [FAVORITES_LIST, FAVORITES, LIKES, SUBSCRIPTIONS],
+  LIBRARY_FOLDER_PATHS: [FAVORITE_FOLDERS_LIST, FAVORITE_FOLDERS_DETAIL],
   LIBRARY_WRITE_PATHS: [FAVORITE_WRITE, LIKE_WRITE, RESERVATION_WRITE, RESERVATION_REMOVE],
   LIBRARY_GZIP_PATHS: [RESERVATION_WRITE, RESERVATION_REMOVE],
 };

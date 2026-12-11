@@ -465,6 +465,12 @@
   justify-content: space-between;
   -webkit-app-region: drag;
 }
+/* 关灯模式下避免顶栏创建独立层叠上下文，确保顶栏「开灯」按钮浮于暗幕之上 */
+.desktop-mist.player-lights-off:not(.stealth-mode) .window-toolbar {
+  z-index: auto;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 .desktop-mist.layout-landscape:not(.stealth-mode) .toolbar-caption {
   display: none;
 }
