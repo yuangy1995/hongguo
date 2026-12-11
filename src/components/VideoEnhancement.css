@@ -8,3 +8,8 @@
 .video-enhancement-strength output { min-width: 32px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .video-enhancement-note { margin: 9px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
 .video-enhancement-note.enhancement-error { color: var(--text-primary); }
+.video-enhancement-section { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.video-enhancement-section summary { cursor: pointer; font-size: 12px; color: var(--text-primary); user-select: none; }
+.video-enhancement-reset { margin-top: 8px; padding: 3px 8px; font-size: 11px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.video-enhancement-reset:hover { color: var(--text-primary); border-color: var(--text-secondary); }
+.video-enhancement-audio { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }

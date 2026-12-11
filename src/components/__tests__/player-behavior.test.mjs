@@ -5,6 +5,8 @@ import vm from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as shortcuts from '../../shortcuts.js';
 import * as playerHelpers from '../playerHelpers.mjs';
+import * as playerStallRecovery from '../playerStallRecovery.mjs';
+import * as sleepTimerModel from '../sleepTimerModel.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const qualityOptions = JSON.parse(fs.readFileSync(new URL('../../native/quality-options.json', import.meta.url), 'utf8'));
@@ -128,8 +130,6 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
       readShortcuts: () => ({}), shortcutKey: () => '', subscribeShortcuts: () => () => {},
     },
     './CommunityPanel': 'CommunityPanel',
-    './SequelFinder': 'SequelFinder',
-    './NasDownload': 'NasDownload',
     './CastPanel': 'CastPanel',
     './SeriesPicker': 'SeriesPicker',
     './PlayerDialogs': 'PlayerDialogs',
@@ -138,6 +138,8 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
     },
     './qualityModel.mjs': qualityModel,
     './playerHelpers.mjs': playerHelpers,
+    './playerStallRecovery.mjs': playerStallRecovery,
+    './sleepTimerModel.mjs': sleepTimerModel,
     '../playerDisplay.mjs': { seeksToVideoEnd: () => false },
     './Player.css': {},
     './icons': Object.fromEntries(['Play', 'Film', 'Download', 'Check', 'RefreshCw', 'Layers', 'X', 'Trash2', 'ChevronDown', 'Zap', 'Moon', 'Sun'].map(name => [name, name])),

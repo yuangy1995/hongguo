@@ -262,11 +262,15 @@ function createAccountController({
   })));
   ipcMain.handle('get-account-library', (event, id, kind) => action(async current => {
     if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法读取账号列表。');
-    return { success: true, items: await current.readLibrary(id, kind) };
+    const items = await current.readLibrary(id, kind);
+    const folders = kind === 'favorite' && typeof current.favoriteFolders === 'function' ? current.favoriteFolders(id) : undefined;
+    return { success: true, items, ...(Array.isArray(folders) ? { folders } : {}) };
   }));
   ipcMain.handle('change-account-library', (event, id, change) => action(async current => {
     if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法修改账号列表。');
-    return { success: true, ...await current.changeLibrary(id, change || {}) };
+    const result = await current.changeLibrary(id, change || {});
+    const folders = change?.kind === 'favorite' && typeof current.favoriteFolders === 'function' ? current.favoriteFolders(id) : undefined;
+    return { success: true, ...result, ...(Array.isArray(folders) ? { folders } : {}) };
   }));
   ipcMain.handle('start-account-login', async () => {
     const request = ++qrRequest;

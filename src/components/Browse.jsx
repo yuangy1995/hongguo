@@ -8,6 +8,7 @@ import { Film, RefreshCw, ExternalLink, Download, Play, Check, X, Search } from 
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { RollingNumber, SoftCardStack, useSkin } from './SoftControls';
+import RandomDrama from './RandomDrama';
 
 const PAGE_CACHE_TTL_MS = 60_000;
 const LIST_TIMEOUT_MS = 25_000;
@@ -95,9 +96,8 @@ function Browse({ onNavigate, active = true }) {
   useLanguage();
   const skin = useSkin();
   const [stackIndex, setStackIndex] = useState(0);
-  const mobile = window.electronAPI.platform === 'android';
-  const FilterContainer = mobile ? 'details' : 'div';
-  const [selectingDownloads, setSelectingDownloads] = useState(false);
+  const [randomMode, setRandomMode] = useState(false);
+  const [randomRefresh, setRandomRefresh] = useState(0);
   const [source, setSource] = useState('hongguo');
   const [catalogChannel, setCatalogChannel] = useState(() => {
     try { return localStorage.getItem(CATALOG_CHANNEL_KEY) === 'web' ? 'web' : 'app'; }
@@ -111,18 +111,22 @@ function Browse({ onNavigate, active = true }) {
   const [page, setPage] = useState(1);
   const [completion, setCompletion] = useState('all');
 
-  const [results, setResults] = useState([]);
-  const [meta, setMeta] = useState({ total: 0, totalPages: 0, genres: [] });
+  const initialSnapshotRef = useRef(undefined);
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = readPersistedPage(JSON.stringify(['hongguo', catalogChannel, 'real-drama', '', 1]));
+  }
+  const initialSnapshot = initialSnapshotRef.current;
+  const [results, setResults] = useState(() => initialSnapshot?.results || []);
+  const [meta, setMeta] = useState(() => initialSnapshot?.meta || { total: 0, totalPages: 0, genres: [] });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [refreshNotice, setRefreshNotice] = useState('');
   const [unsupported, setUnsupported] = useState(false);
-  const [sourceUrl, setSourceUrl] = useState('');
+  const [sourceUrl, setSourceUrl] = useState(() => initialSnapshot?.sourceUrl || '');
 
   // 详情抽屉
   const [detail, setDetail] = useState(null); // { series_id, series_title, cover, episodes: [...] }
   const [pendingDetail, setPendingDetail] = useState(null);
-  const [openingId, setOpeningId] = useState('');
   const [rangeInput, setRangeInput] = useState('');
   const [rangeError, setRangeError] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(new Set());
@@ -134,7 +138,10 @@ function Browse({ onNavigate, active = true }) {
   const discoveryPages = useRef(new Map()).current;
   const refreshFirstPage = useRef(false);
   const refreshToFirstPage = useRef(false);
-  const viewRef = useRef({ source: '', category: '', channel: '', genre: '', page: 0 });
+  const lastSourceRevisionRef = useRef(sourceRevision);
+  const viewRef = useRef(initialSnapshot
+    ? { source: 'hongguo', category: 'real-drama', channel: catalogChannel, genre: '', page: 1 }
+    : { source: '', category: '', channel: '', genre: '', page: 0 });
   const resultsRef = useRef(results);
   const listTimer = useRef(null);
   const toastTimer = useRef(null);
@@ -142,7 +149,6 @@ function Browse({ onNavigate, active = true }) {
   resultsRef.current = results;
 
   const invalidateList = useCallback(() => {
-    if (mobile) { detailRequest.current++; setOpeningId(''); }
     listRequest.current++;
     loadingRequest.current = 0;
     clearTimeout(listTimer.current);
@@ -162,7 +168,6 @@ function Browse({ onNavigate, active = true }) {
     detailRequest.current++;
     setDetail(null);
     setPendingDetail(null);
-    setOpeningId('');
   }, []);
 
   useEffect(() => { if (!active) closeDetail(); }, [active, closeDetail]);
@@ -343,29 +348,44 @@ function Browse({ onNavigate, active = true }) {
   }, [results]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || randomMode) return;
     let cancelled = false;
     void loadDownloadedMap(results.map(item => item.series_id), () => cancelled);
     return () => { cancelled = true; };
-  }, [active, results, loadDownloadedMap]);
+  }, [active, randomMode, results, loadDownloadedMap]);
 
   useEffect(() => {
+    const prevRevision = lastSourceRevisionRef.current;
+    lastSourceRevisionRef.current = sourceRevision;
+    const sourceStillValid = mediaSources.some(item => item.id === source);
+    if (prevRevision <= 1 && sourceRevision <= 1 && sourceStillValid) return;
     invalidateList(); closeDetail(); pageCache.clear(); discoveryPages.clear();
     refreshFirstPage.current = false;
     refreshToFirstPage.current = false;
     setGenre(''); setPage(1); setResults([]); setMeta({ total: 0, totalPages: 0, genres: [] });
     setRefreshNotice('');
-    if (!mediaSources.some(item => item.id === source)) { setSource('hongguo'); setCategory('real-drama'); }
+    if (!sourceStillValid) { setSource('hongguo'); setCategory('real-drama'); }
   }, [sourceRevision, mediaSources, invalidateList, closeDetail, discoveryPages]);
 
   useEffect(() => {
-    if (active && !sourcesLoading && mediaSources.some(item => item.id === source)) {
+    if (active && !randomMode && !sourcesLoading && mediaSources.some(item => item.id === source)) {
       const forceRefresh = refreshFirstPage.current;
       refreshFirstPage.current = false;
       loadList(category, genre, page, forceRefresh);
     }
     return invalidateList;
-  }, [active, category, genre, page, loadList, sourcesLoading, mediaSources, invalidateList]);
+  }, [active, randomMode, category, genre, page, loadList, sourcesLoading, mediaSources, invalidateList]);
+
+  const openRandom = () => {
+    if (randomMode) return;
+    invalidateList();
+    closeDetail();
+    setRandomMode(true);
+  };
+
+  const exitRandom = () => {
+    setRandomMode(false);
+  };
 
   const refreshList = () => {
     if (appCatalog && page > 1) {
@@ -384,6 +404,7 @@ function Browse({ onNavigate, active = true }) {
 
   const switchCatalogChannel = (next) => {
     if (!['app', 'web'].includes(next) || next === catalogChannel) return;
+    setRandomMode(false);
     invalidateList(); closeDetail();
     refreshFirstPage.current = false;
     refreshToFirstPage.current = false;
@@ -396,6 +417,7 @@ function Browse({ onNavigate, active = true }) {
 
   const switchSource = (next) => {
     if (next === source) return;
+    setRandomMode(false);
     invalidateList();
     closeDetail();
     refreshFirstPage.current = false;
@@ -429,6 +451,10 @@ function Browse({ onNavigate, active = true }) {
   };
 
   const switchCategory = (slug) => {
+    if (randomMode) {
+      setRandomMode(false);
+      if (slug === category) return;
+    }
     if (!slug.startsWith('hot-') && slug !== 'comic') return selectDiscoveryBatch(slug, '');
     if (slug === category) return;
     invalidateList();
@@ -472,11 +498,9 @@ function Browse({ onNavigate, active = true }) {
   };
 
   // ===== 打开某部剧 =====
-  const openSeries = async (item, play = mobile) => {
-    setSelectingDownloads(false);
+  const openSeries = async (item) => {
     const request = ++detailRequest.current;
-    setPendingDetail(play ? null : item);
-    setOpeningId(play ? item.series_id : '');
+    setPendingDetail(item);
     setDetail(null);
     setSelectedIdx(new Set());
     setRangeInput('');
@@ -489,14 +513,6 @@ function Browse({ onNavigate, active = true }) {
         return;
       }
       const data = res.data;
-      if (play) {
-        const first = data.episodes.find(ep => !ep.locked);
-        if (!first) throw new Error('来源尚未开放可播放集数');
-        const opened = await window.electronAPI.playSeries({ seriesId: data.series_id, resume: true });
-        if (request !== detailRequest.current) return;
-        if (!opened?.success) throw new Error(opened?.error || '打开播放器失败，请重试');
-        return;
-      }
       // 合并下载状态
       const epRes = await window.electronAPI.getSeriesEpisodes(item.series_id);
       if (request !== detailRequest.current) return;
@@ -516,7 +532,7 @@ function Browse({ onNavigate, active = true }) {
     } catch (e) {
       if (request === detailRequest.current) showToast('打开失败: ' + e.message, 'error');
     } finally {
-      if (request === detailRequest.current) { setPendingDetail(null); setOpeningId(''); }
+      if (request === detailRequest.current) setPendingDetail(null);
     }
   };
 
@@ -613,13 +629,11 @@ function Browse({ onNavigate, active = true }) {
   const completionControl = <div className="browse-completion-filter">
     <label htmlFor="browse-completion">{t("剧集状态")}</label>
     <select id="browse-completion" className="input-field" value={completion}
-      onChange={event => setCompletion(event.target.value)} aria-describedby={mobile ? 'browse-completion-hint' : undefined}>
+      onChange={event => setCompletion(event.target.value)}>
       <option value="all">{t("全部")}</option>
       <option value="completed">{t("已完结")}</option>
       <option value="ongoing">{t("更新中")}</option>
     </select>
-    {mobile && <span id="browse-completion-hint">{t("仅筛选当前页；状态未注明的剧集只在“全部”显示。")}</span>}
-    {mobile && completion !== 'all' && <span role="status">{t("本页 ")}{t(visibleResults.length)} / {t(results.length)}{t(" 部")}</span>}
   </div>;
 
   return (
@@ -627,49 +641,64 @@ function Browse({ onNavigate, active = true }) {
       <div className="browse-top-deck">
         <div className="browse-header">
           <div className="browse-header-right">
-            {mediaSources.length > 1 && <label className="source-control">{t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>}
-            {source === 'hongguo' && <label className="source-control">{t(mobile ? '' : '目录线路')}<select className="input-field" aria-label={t("红果目录线路")} value={catalogChannel} onChange={(e) => switchCatalogChannel(e.target.value)}><option value="app">{t(mobile ? 'App目录' : 'App（快速 · 部分片单）')}</option><option value="web">{t(mobile ? '官网目录' : '官网（完整目录）')}</option></select></label>}
-            {!mobile && <button className="btn btn-primary" onClick={() => onNavigate('download')}><Search size={15} />{t("搜索短剧")}</button>}
-            <button className="btn btn-outline" disabled={loading || sourcesLoading || meta.cursorExpired || page !== displayedPage || !hasNextBatch} onClick={() => gotoPage(displayedPage + 1)}><RefreshCw size={15} />{t("换一批")}</button>
-            <button className="btn btn-outline" aria-label={t("刷新片单")} disabled={loading || sourcesLoading} onClick={refreshList}><RefreshCw size={15} />{t(!mobile && '刷新片单')}</button>
-            {meta.total > 0 && <span className="browse-stat">{t("共 ")}{t(meta.total)}{t(" 部")}</span>}
-            {!mobile && source === 'hongguo' && catalogChannel === 'web' && sourceUrl && <button className="btn btn-outline" onClick={showBrowser}>
+            {!randomMode && mediaSources.length > 1 && <label className="source-control">{t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>}
+            {!randomMode && source === 'hongguo' && <label className="source-control">{t('目录线路')}<select className="input-field" aria-label={t("红果目录线路")} value={catalogChannel} onChange={(e) => switchCatalogChannel(e.target.value)}><option value="app">{t('App（快速 · 部分片单）')}</option><option value="web">{t('官网（完整目录）')}</option></select></label>}
+            <button className="btn btn-primary" onClick={() => onNavigate('download')}><Search size={15} />{t("搜索短剧")}</button>
+            {!randomMode && <button className="btn btn-outline" disabled={loading || sourcesLoading || meta.cursorExpired || page !== displayedPage || !hasNextBatch} onClick={() => gotoPage(displayedPage + 1)}><RefreshCw size={15} />{t("换一批")}</button>}
+            <button className="btn btn-outline" aria-label={t("刷新片单")} disabled={!randomMode && (loading || sourcesLoading)} onClick={() => randomMode ? setRandomRefresh(value => value + 1) : refreshList()}><RefreshCw size={15} />{t('刷新片单')}</button>
+            {!randomMode && meta.total > 0 && <span className="browse-stat">{t("共 ")}{t(meta.total)}{t(" 部")}</span>}
+            {!randomMode && source === 'hongguo' && catalogChannel === 'web' && sourceUrl && <button className="btn btn-outline" onClick={showBrowser}>
               <ExternalLink size={15} />{t("打开来源页面")}</button>}
           </div>
         </div>
 
-        {!mobile && <ContinueWatching active={active} />}
+        <ContinueWatching active={active} />
       </div>
-      {refreshNotice && <p className="browse-source-note" role="status">{t(refreshNotice)}</p>}
+      {!randomMode && refreshNotice && <p className="browse-source-note" role="status">{t(refreshNotice)}</p>}
 
-      {/* 分类 tab */}
-      {(!mobile || source === 'hongguo') && <div className="browse-category-shelf">{source === 'hongguo' && [false, true].map(ranking => {
-        const group = (categories.length ? categories : [{ slug: 'real-drama', label: '真人剧' }])
-          .filter(c => c.slug.startsWith('hot-') === ranking);
-        return group.length > 0 && <div className="browse-cats" role="group" aria-label={t(ranking ? '热播榜单' : '短剧分类')} key={String(ranking)}>
-        {mobile && <span className="browse-nav-label">{t(ranking ? '热播榜' : '分类')}</span>}
-        {group.map((c) => (
-          <button
-            key={c.slug}
-            className={`browse-cat ${category === c.slug ? 'active' : ''}`}
-            aria-pressed={category === c.slug}
-            onClick={() => switchCategory(c.slug)}
-          >
-            {t(c.label)}
-          </button>
-        ))}
-      </div>;
-      })}{!mobile && completionControl}</div>}
+      {/* 分类 tab 与摇一摇 */}
+      <div className="browse-category-shelf">
+        {source === 'hongguo' ? <>
+          {[false, true].map(ranking => {
+            const group = (categories.length ? categories : [{ slug: 'real-drama', label: '真人剧' }])
+              .filter(c => c.slug.startsWith('hot-') === ranking);
+            return group.length > 0 && <div className="browse-cats" role="group" aria-label={t(ranking ? '热播榜单' : '短剧分类')} key={String(ranking)}>
+              {group.map((c) => (
+                <button
+                  key={c.slug}
+                  className={`browse-cat ${!randomMode && category === c.slug ? 'active' : ''}`}
+                  aria-pressed={!randomMode && category === c.slug}
+                  onClick={() => switchCategory(c.slug)}
+                >
+                  {t(c.label)}
+                </button>
+              ))}
+            </div>;
+          })}
+          <div className="browse-cats" role="group" aria-label={t("随机发现")}>
+            <button className={`browse-cat drama-random-tab ${randomMode ? 'active' : ''}`} aria-pressed={randomMode} onClick={openRandom}>{t("摇一摇")}</button>
+          </div>
+        </> : (
+          <div className="browse-cats" role="group" aria-label={t("短剧分类")}>
+            <button className={`browse-cat ${!randomMode ? 'active' : ''}`} aria-pressed={!randomMode} onClick={exitRandom}>{t("来源片单")}</button>
+            <button className={`browse-cat drama-random-tab ${randomMode ? 'active' : ''}`} aria-pressed={randomMode} onClick={openRandom}>{t("摇一摇")}</button>
+          </div>
+        )}
+        {!randomMode && completionControl}
+      </div>
 
+      {randomMode ? (
+        <div className="browse-list-area">
+          <RandomDrama active={active && randomMode} refreshKey={randomRefresh} onNavigate={onNavigate} />
+        </div>
+      ) : <>
       {sourcesError && <p className="browse-source-note" role="status">{t("来源列表更新失败，暂用上次列表。可在设置重新保存来源后重试。")}</p>}
-      {mobile && source === 'hongguo' && catalogChannel === 'app' && <p className="browse-source-note" role="status">{t("App 快速线路只显示部分片单；需要更完整的目录时请切换到“官网”。")}</p>}
       {source.startsWith('custom:') && <p className="browse-source-note">{t("来自 ")}{mediaSourceLabel(source, mediaSources)}{t(" 的接口目录，按来源顺序显示，不代表热播榜。")}</p>}
       {source === 'xifan' && <p className="browse-source-note">{t("当前提供题材分类，西饭热播榜暂未接入。")}</p>}
       {source === 'reelshort' && <p className="browse-source-note">{t("官网公开片单，按原顺序显示，每类最多 12 部；当前只提供首页快照，无后续分页。受地区限制，付费集请在官方平台确认权限。")}</p>}
 
       {/* 题材 chips */}
-      <FilterContainer className={mobile ? 'mobile-browse-filters' : 'browse-filters'}>
-      {mobile && <summary>{t("筛选题材与状态")}{genre && <> · {t(meta.genres.find(item => item.slug === genre)?.label || '')}</>}{completion !== 'all' && <> · {t(completion === 'completed' ? '已完结' : '更新中')}</>}</summary>}
+      <div className="browse-filters">
       {meta.genres.length > 0 && (
         <div className="browse-genres">
           <button
@@ -689,10 +718,7 @@ function Browse({ onNavigate, active = true }) {
           ))}
         </div>
       )}
-
-      {mobile && completionControl}
-      {mobile && <p className="browse-source-note">{t("再点分类或题材可换一批；热播榜保持来源热度顺序。App与官网片单可能不同。")}</p>}
-      </FilterContainer>
+      </div>
 
       {error && results.length > 0 && <div className="alert alert-error browse-update-error" role="alert">
         <span>{t(error)}</span><button className="btn btn-outline btn-sm" disabled={loading || sourcesLoading} onClick={retryList}>{t("重试")}</button>
@@ -706,16 +732,16 @@ function Browse({ onNavigate, active = true }) {
         {error && results.length === 0 && <div className="browse-error-state" role={unsupported ? 'status' : 'alert'}><Film size={36} /><h3>{t(unsupported ? '这里是图文漫画' : '暂时没能加载剧集')}</h3><p>{t(error)}</p><div className="search-empty-actions">{unsupported ? <button className="btn btn-primary" onClick={() => switchCategory('comic-drama')}>{t("查看漫剧")}</button> : <button className="btn btn-primary" onClick={retryList}><RefreshCw size={15} />{t("重新加载")}</button>}<button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button></div></div>}
 
         {loading && results.length === 0 ? (
-          <div className="browse-loading-state" role="status"><div className="browse-loading"><RefreshCw size={18} className="spin" /><span>{t("正在加载")}{t(categories.find((item) => item.slug === category)?.label || '短剧')}…</span><button className="btn btn-outline btn-sm" onClick={cancelList}>{t("取消加载")}</button></div><div className="poster-skeletons" aria-hidden="true">{t(Array.from({ length: 5 }, (_, i) => <div className="poster-skeleton" key={i}><div /><span /><span /></div>))}</div></div>
+          <div className="browse-loading-state" role="status"><div className="browse-loading"><RefreshCw size={18} className="spin" /><span>{t("正在加载")}{t(categories.find((item) => item.slug === category)?.label || '短剧')}…</span><button className="btn btn-outline btn-sm" onClick={cancelList}>{t("取消加载")}</button></div><div className="poster-skeletons" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div className="poster-skeleton" key={i}><div /><span /><span /></div>)}</div></div>
         ) : (
           <>
-            {skin === 'soft' && !mobile && visibleResults.length > 1 && (
+            {skin === 'soft' && visibleResults.length > 1 && (
               <SoftCardStack
                 compact
                 items={visibleResults}
                 activeIndex={Math.min(stackIndex, visibleResults.length - 1)}
                 onSelectIndex={setStackIndex}
-                onExpandItem={item => openSeries(item, false)}
+                onExpandItem={item => openSeries(item)}
                 ranking={category.startsWith('hot-')}
                 sourceLabel={mediaSourceLabel(source, mediaSources)}
               />
@@ -728,9 +754,8 @@ function Browse({ onNavigate, active = true }) {
                 <button
                   type="button"
                   className="browse-card"
-                  disabled={openingId === item.series_id}
                   onClick={() => openSeries(item)}
-                  title={`${mobile ? t('播放：') : ''}${item.series_title}`}
+                  title={item.series_title}
                 >
                   <div className="browse-cover">
                     {item.rank > 0 && <span className="browse-rank-badge">{t("榜单第 {0} 名", [item.rank])}</span>}
@@ -749,7 +774,7 @@ function Browse({ onNavigate, active = true }) {
                     )}
                     <div className="browse-hover">
                       <span className="browse-hover-play">
-                        <Play size={16} /> {t(mobile || dl && dl.completed > 0 ? '播放' : '查看')}
+                        <Play size={16} /> {t(dl && dl.completed > 0 ? '播放' : '查看')}
                       </span>
                     </div>
                   </div>
@@ -765,7 +790,6 @@ function Browse({ onNavigate, active = true }) {
                     </div>
                   )}
                 </button>
-                {mobile && <button className="mobile-drama-details" aria-label={t(`详情与下载：${item.series_title}`)} onClick={() => openSeries(item, false)}>{t(openingId === item.series_id ? '正在打开…' : '详情与下载')}</button>}
                 </div>
               );
             })}
@@ -795,6 +819,7 @@ function Browse({ onNavigate, active = true }) {
       )}
 
       {!totalPages && (displayedPage > 1 || meta.hasMore) && <div className="browse-pager" role="group" aria-label={t("翻页")}><button className="pager-item" disabled={displayedPage <= 1 || loading || meta.cursorExpired} onClick={() => gotoPage(displayedPage - 1)}>{t("上一页")}</button><span className="pager-status" aria-live="polite">{t("第 {0} 页", [displayedPage])}</span><button className="pager-item" disabled={!meta.hasMore || loading || meta.cursorExpired} onClick={() => gotoPage(displayedPage + 1)}>{t("下一页")}</button></div>}
+      </>}
 
       {/* ===== 剧集详情抽屉 ===== */}
       {(detail || pendingDetail) && (
@@ -833,7 +858,6 @@ function Browse({ onNavigate, active = true }) {
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}
                       {detail.episodes.some((ep) => ep.locked) && <div className="browse-drawer-sub">{t("标记“锁定”的集数需在来源平台解锁，本应用不提供解锁。")}</div>}
-                      {(!mobile || selectingDownloads) && <>
                       <div className="browse-drawer-sub">{t("选中 ")}<RollingNumber value={selectedIdx.size} />{t(" 集待下载")}</div>
                       <div className="browse-range-row">
                         <input
@@ -855,44 +879,40 @@ function Browse({ onNavigate, active = true }) {
                         <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked).map((e) => e.vid_index)))}>{t("全选")}</button>
                         <button className="btn-chip" onClick={() => setSelectedIdx(new Set())}>{t("清空")}</button>
                       </div>
-                      </>}
                     </div>
                   </div>
-
-                  {mobile && detail.description && <details className="mobile-drama-description"><summary>{t("剧情简介")}</summary><p>{detail.description}</p></details>}
-                  {mobile && <p className="browse-drawer-sub">{t(selectingDownloads ? '点选需要下载的集数' : '点选集数直接播放，已下载视频优先从本机播放')}</p>}
 
                   <div className="browse-eps">
                     {detail.episodes.map((ep) => (
                       <button
                         disabled={ep.locked === true}
-                        aria-pressed={(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index)}
+                        aria-pressed={selectedIdx.has(ep.vid_index)}
                         key={ep.vid_index}
-                        className={`ep-chip ep-${ep.status} ${(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index) ? 'ep-picked' : ''}`}
-                        onClick={() => mobile && !selectingDownloads ? playNow(ep.vid_index) : toggleIdx(ep.vid_index)}
+                        className={`ep-chip ep-${ep.status} ${selectedIdx.has(ep.vid_index) ? 'ep-picked' : ''}`}
+                        onClick={() => toggleIdx(ep.vid_index)}
                         title={(ep.locked ? t('需在来源平台解锁') : ep.title || t(`第 ${ep.vid_index} 集`))}
                       >
                         <span className="ep-num">{t(ep.vid_index)}</span>{ep.locked && <span className="ep-lock-label">{t("锁定")}</span>}
                         {ep.status === 'completed' && <Check size={11} className="ep-badge" />}
-                        {(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index) && <span className="ep-pick-dot" />}
+                        {selectedIdx.has(ep.vid_index) && <span className="ep-pick-dot" />}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="browse-drawer-foot">
-                  <button className={`btn ${mobile && !selectingDownloads ? 'btn-primary' : 'btn-outline'}`} disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={mobile && selectingDownloads ? () => setSelectingDownloads(false) : playNow}>
+                  <button className="btn btn-outline" disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={playNow}>
                     <Play size={15} />
-                    {t(mobile && selectingDownloads ? '返回播放' : '立即播放')}
+                    {t('立即播放')}
                   </button>
                   <div className="browse-foot-right">
                     <button
-                      className={`btn ${mobile && !selectingDownloads ? 'btn-outline' : 'btn-primary'}`}
-                      disabled={submitting || (!mobile || selectingDownloads) && selectedIdx.size === 0}
-                      onClick={mobile && !selectingDownloads ? () => { setSelectedIdx(new Set()); setSelectingDownloads(true); } : downloadSelected}
+                      className="btn btn-primary"
+                      disabled={submitting || selectedIdx.size === 0}
+                      onClick={downloadSelected}
                     >
                       <Download size={15} />
-                      {t(mobile && !selectingDownloads ? '选集下载' : `下载选中 (${selectedIdx.size})`)}
+                      {t(`下载选中 (${selectedIdx.size})`)}
                     </button>
                   </div>
                 </div>

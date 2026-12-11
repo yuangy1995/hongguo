@@ -8,7 +8,7 @@
  *   4. 下载管理：进度推送、暂停/取消、重试、删除、打开所在文件夹
  *   5. 设置：下载目录、命名规则、并发数（JSON 文件持久化）
  */
-const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, nativeImage } = require('electron');
+const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, nativeImage, Tray } = require('electron');
 const path = require('path');
 const appPackage = require('./package.json');
 const IS_PREVIEW = appPackage.name === 'hongguo-experience-preview';
@@ -50,6 +50,7 @@ const DOWNLOAD_QUALITY_OPTIONS = QUALITY_OPTIONS.filter(value => value !== 'comp
 const { boundedSignal, throwIfAborted } = require('./src/native/request-signal');
 const { normalizeDownloadQuality, meetsDownloadQuality } = require('./src/native/download-quality');
 const { decryptInWorker } = require('./src/native/decrypt-worker.cjs');
+const { initCencStreamSession } = require('./src/native/cenc-stream');
 const { convertBytevc2 } = require('./src/native/bytevc2');
 const { createCompatQueue } = require('./src/native/compat-queue');
 const hardwareEncoding = require('./src/native/hardware-encoder');
@@ -102,6 +103,7 @@ const APP_TITLE = IS_PREVIEW ? '红果短剧预览' : '红果短剧';
 const { createStealthController } = require('./src/native/stealth-window');
 const { DEFAULT_STEALTH_WAKE_REGION, validateStealthWakeRegion, normalizeStealthWakeRegion } = require('./src/native/stealth-region');
 const { createBossKeyController } = require('./src/native/boss-key');
+const { createTrayController } = require('./src/native/tray-controller');
 
 const casting = require('./src/native/casting').createCastingService();
 const castFileRefs = new Map();
@@ -120,7 +122,7 @@ let quitAccountReady = false;
 let exitAccountSync = null;
 let accountCheckpoint = null;
 let mergeTempCleanup = null;
-const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'download-single-episode', 'download-following-episodes', 'download-series-to-nas', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key']);
+const UPDATE_BLOCKED_CHANNELS = new Set(['hongguo-download-batch', 'download-single-episode', 'download-following-episodes', 'retry-task', 'retry-tasks', 'resume-all', 'merge-series', 'transcode-for-playback', 'prepare-online-play', 'start-casting', 'save-settings', 'set-boss-key']);
 const ipcMain = {
   ...createIpcBoundary({
     rawIpcMain,
@@ -292,14 +294,16 @@ function getDefaultSettings() {
     lights_off_mode: false,
     fast_conversion: false,
     cache_next_episode: true,
+    // 跨季自动连播：播完当前季最后一集后自动查询官方系列剧并续播下一季（默认关闭）
+    auto_next_season: false,
+    // 系统托盘常驻与隐藏暂停（默认关闭常驻；开启后隐藏到托盘默认自动暂停播放）
+    minimize_to_tray: false,
+    tray_pause_on_hide: true,
     picture_in_picture_mode: 'custom',
     stealth_wake_region: { ...DEFAULT_STEALTH_WAKE_REGION },
     app_updates_enabled: !IS_PREVIEW,
     watch_updates_enabled: true,
-    watch_sequels_enabled: true,
     watch_notifications_enabled: false,
-    // 实验：红果 App 搜索优先；失败/空结果自动回退官网 API。
-    search_app_enabled: false,
     // ===== 网络代理 =====
     // proxy_enabled: 是否启用代理（关闭时忽略系统代理，直连）
     // proxy_mode:    system=跟随系统/环境变量 · custom=手动指定 · direct=强制直连
@@ -372,6 +376,9 @@ function getCurrentSettings() {
   merged.fast_conversion = merged.fast_conversion === true;
   merged.lights_off_mode = merged.lights_off_mode === true;
   merged.background_compat_transcode = merged.background_compat_transcode === true;
+  merged.auto_next_season = merged.auto_next_season === true;
+  merged.minimize_to_tray = merged.minimize_to_tray === true;
+  merged.tray_pause_on_hide = merged.tray_pause_on_hide !== false;
   // 保证并发数合法
   const mc = parseInt(merged.max_concurrent, 10);
   MAX_CONCURRENT_DOWNLOADS = Number.isInteger(mc) && mc >= 1 && mc <= 10 ? mc : 3;
@@ -1917,8 +1924,7 @@ async function searchAtSourcePage(keyword, options = {}) {
     }
     throw new Error('该搜索通道不支持加载更多，请重新搜索');
   }
-  const appEnabled = (options?.appSearch === true || (options?.appSearch !== false && getCurrentSettings().search_app_enabled === true))
-    && Date.now() >= appSearchCooldownUntil;
+  const appEnabled = options?.appSearch === true && Date.now() >= appSearchCooldownUntil;
   let appFallbackError = '';
   if (appEnabled) {
     try {
@@ -2125,24 +2131,6 @@ async function loadOfficialSeasons(seriesId) {
   officialSeasonRequests.set(seriesId, request);
   return request;
 }
-
-ipcMain.handle('find-series-sequels', async (_event, seriesId, options = {}) => {
-  const entry = seriesRegistry.find(item => String(item.series_id) === String(seriesId));
-  if (!entry) return { success: false, results: [], error: '未找到该剧档案，请先打开剧集详情。' };
-  if (watchHistory.sourceOf(String(entry.series_id)) === 'hongguo') {
-    try {
-      if (options?.localOnly !== true) await loadOfficialSeasons(String(entry.series_id));
-      const current = seriesRegistry.find(item => item.series_id === entry.series_id);
-      return { success: true, results: watchHistory.findSequels(current, current.officialSeasons || []) };
-    } catch (error) {
-      return { success: false, partial: true, results: [], error: error.message };
-    }
-  }
-  const deadline = Date.now() + 22000;
-  return seriesSearch.findSeriesSequels(entry, seriesRegistry.filter(item => !item.forgotten),
-    (kw, call) => searchAtSource(kw, { source: watchHistory.sourceOf(String(entry.series_id)), deadline, ...(call || {}) }),
-    { localOnly: options?.localOnly === true, deadline });
-});
 
 ipcMain.handle('find-series-seasons', async (_event, seriesId, options = {}) => {
   const sid = typeof seriesId === 'string' || Number.isSafeInteger(seriesId) ? String(seriesId) : '';
@@ -2688,6 +2676,40 @@ ipcMain.handle('open-episode-external', async (_event, seriesId, vidIndex, episo
     return error ? { success: false, error: '无法打开系统播放器，请检查 MP4 的默认打开方式' } : { success: true };
   } catch {
     return { success: false, error: '无法打开系统播放器，请检查文件和默认打开方式' };
+  }
+});
+
+const MAX_SCREENSHOT_BYTES = 24 * 1024 * 1024;
+ipcMain.handle('save-video-screenshot', async (_event, payload) => {
+  try {
+    const dataUrl = typeof payload?.dataUrl === 'string' ? payload.dataUrl : '';
+    const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) return { success: false, error: '截图数据无效，请重试' };
+    const buffer = Buffer.from(match[1], 'base64');
+    if (!buffer.length || buffer.length > MAX_SCREENSHOT_BYTES) {
+      return { success: false, error: '截图体积超出限制' };
+    }
+    const settings = getCurrentSettings();
+    const root = settings.root || app.getPath('downloads');
+    const dir = path.join(root, '红果短剧', '截图');
+    fs.mkdirSync(dir, { recursive: true });
+    const title = sanitizeFolderName(payload?.seriesTitle) || '红果短剧';
+    const epNum = Number(payload?.vidIndex);
+    const epTag = Number.isInteger(epNum) && epNum > 0 ? `第${String(epNum).padStart(2, '0')}集` : '截图';
+    const sec = Math.max(0, Math.floor(Number(payload?.currentTime) || 0));
+    const timeTag = `${String(Math.floor(sec / 60)).padStart(2, '0')}-${String(sec % 60).padStart(2, '0')}`;
+    let fileName = `${title}_${epTag}_${timeTag}.png`;
+    let filePath = path.join(dir, fileName);
+    let seq = 2;
+    while (fs.existsSync(filePath) && seq < 1000) {
+      fileName = `${title}_${epTag}_${timeTag}_${seq}.png`;
+      filePath = path.join(dir, fileName);
+      seq += 1;
+    }
+    fs.writeFileSync(filePath, buffer);
+    return { success: true, filePath, fileName };
+  } catch (error) {
+    return { success: false, error: error?.message || '截图保存失败' };
   }
 });
 
@@ -3724,6 +3746,18 @@ function registerStreamProtocol() {
     request.signal.addEventListener('abort', abort, { once: true });
     if (request.signal.aborted) abort();
     const cleanup = () => { session.requests.delete(controller); request.signal.removeEventListener('abort', abort); };
+    if (entry.cencStream && entry.playInfo) {
+      if (session.mediaStarted && entry.mediaIdentity && session.mediaIdentity !== entry.mediaIdentity) {
+        cleanup();
+        return new Response('media changed', { status: 502 });
+      }
+      const playInfo = entry.playInfo;
+      const fetchRange = (start, end, sig) => requestMedia(playInfo, {
+        method: 'GET', signal: sig, headers: { Range: `bytes=${start}-${end}` },
+        validateStatus: status => [200, 206].includes(status),
+      });
+      return entry.cencStream.serve(request, { signal: controller.signal, fetchRange, onDone: cleanup });
+    }
     try {
       return await withMediaRecovery(session.vid, entry.seriesId,
         { playInfo: entry.playInfo, quality: entry.quality, signal: controller.signal, recover: !session.mediaStarted }, async playInfo => {
@@ -3749,6 +3783,43 @@ function registerStreamProtocol() {
           await entry.hlsJob; checkIdentity();
           session.mediaStarted = true; session.mediaIdentity = identity;
           cleanup(); return diskMediaResponse(request,entry,session);
+        }
+        // spadeA 加密片源优先走流式 CENC 实时解密（首段探测 moov，后续按 Range 边下边解）；不支持 Range 或非标准容器时回退整集解密。
+        if (playInfo.spadeA && !playInfo.contentKey && playInfo.codec !== 'bytevc2') {
+          const fetchRange = (start, end, sig) => requestMedia(playInfo, {
+            method: 'GET', signal: sig, headers: { Range: `bytes=${start}-${end}` },
+            validateStatus: status => [200, 206].includes(status),
+          });
+          if (!entry.cencStream && !entry.cencUnsupported) {
+            if (!entry.cencInitJob || entry.cencInitIdentity !== identity) {
+              entry.cencInitIdentity = identity;
+              entry.cencInitJob = trackOnlineWork(controller, (async () => {
+                const key = hongguo.deriveKey(playInfo.spadeA);
+                if (!key) return null;
+                return await initCencStreamSession({ key, fetchRange, maxBytes: ONLINE_EPISODE_MAX_BYTES, signal: controller.signal });
+              })()).catch(error => {
+                if (controller.signal.aborted) throw error;
+                return null;
+              }).finally(() => {
+                if (entry.cencInitIdentity === identity) delete entry.cencInitJob;
+              });
+            }
+            const cencSession = await entry.cencInitJob;
+            checkIdentity();
+            if (cencSession) {
+              entry.cencStream = cencSession;
+              entry.size = cencSession.size;
+              entry.mediaIdentity = identity;
+              entry.playInfo = playInfo;
+            } else {
+              entry.cencUnsupported = true;
+            }
+          }
+          if (entry.cencStream) {
+            session.mediaStarted = true;
+            session.mediaIdentity = identity;
+            return entry.cencStream.serve(request, { signal: controller.signal, fetchRange, onDone: cleanup });
+          }
         }
         // A fallback can change encryption and size; serve Range only after decoding that candidate.
         if (playInfo.spadeA || playInfo.contentKey) {
@@ -4044,7 +4115,7 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
             content_type:contentType,sdkPriority:true,force,signal:controller.signal},async playInfo => {
             const entry = {vid:sourceVid,quality,codec:playInfo.codec === 'bytevc2' ? 'h264' : playInfo.codec || '',size:0,lastUsed:Date.now(),seriesId:String(seriesId||''),vidIndex:Number(vidIndex)||0};
             if (needsMp4Remux(playInfo)) await prepareHlsEntry(playInfo,entry,controller.signal,received => progress(received,0));
-            else if (!prefetch && !playInfo.spadeA && !playInfo.contentKey && playInfo.codec !== 'bytevc2') return {...entry,playInfo};
+            else if (!prefetch && !playInfo.contentKey && playInfo.codec !== 'bytevc2') return {...entry,playInfo};
             else {
               entry.buffer = await fetchDecryptedEpisodeOnce(sourceVid,progress,seriesId,playInfo,controller.signal);
               entry.size = entry.buffer.length;
@@ -4976,35 +5047,6 @@ ipcMain.handle('download-following-episodes', async (_event, seriesId, vidIndex,
   finally { followingSubmissions.delete(sid); }
 });
 
-const nasSubmissions = new Set();
-ipcMain.handle('download-series-to-nas', async (_event, seriesId, quality, options = {}) => {
-  const sid = String(seriesId || '');
-  if (nasSubmissions.has(sid)) return { success: false, error: '本剧正在整理到 NAS，请等待本次提交完成' };
-  nasSubmissions.add(sid);
-  try {
-    const entry = seriesRegistry.find(item => String(item.series_id) === sid);
-    if (!entry?.episodes?.length) return { success: false, error: '未找到该剧档案，请先打开剧集' };
-    const selection = await dialog.showOpenDialog(mainWindow, {
-      title: options.createFolder === true ? '选择 NAS 保存位置，将自动创建剧名文件夹' : '选择已挂载的 NAS 共享文件夹',
-      buttonLabel: '保存到此目录', properties: ['openDirectory'],
-    });
-    if (selection.canceled || !selection.filePaths?.[0]) return { success: false, canceled: true };
-    const folderName = `${sanitizeFolderName(entry.series_title) || '未命名短剧'}-${createHash('sha256').update(sid).digest('hex').slice(0, 12)}`;
-    const { destination, warnings } = await prepareNasExport({ root: selection.filePaths[0], folderName, series: entry,
-      createFolder: options.createFolder === true });
-    const wanted = entry.episodes.filter(episode => !episode.locked);
-    const locked = entry.episodes.length - wanted.length;
-    if (locked) warnings.push(`${locked} 集已锁定，需在来源平台解锁后再下载`);
-    const count = await enqueueEpisodes({ seriesId: sid, seriesTitle: entry.series_title, episodes: wanted,
-      cover: entry.cover, quality, nasDestination: destination });
-    const copied = wanted.filter(episode => downloadTasks.some(task => String(task.hongguoInfo?.series_id) === sid &&
-      String(task.hongguoInfo?.vid) === String(episode.vid) && task.nasDestination?.directory === destination.directory &&
-      task.status === 'completed' && hasCompleteTaskFile(task))).length;
-    return { success: true, count, copied, warnings, directory: destination.directory };
-  } catch (error) { return { success: false, error: error.message || 'NAS 下载提交失败，请检查共享目录后重试' }; }
-  finally { nasSubmissions.delete(sid); }
-});
-
 ipcMain.handle('hongguo-download-batch', async (event, payload) => {
   try {
     const { seriesId, seriesTitle, episodes, quality, export: exportKinds } = payload || {};
@@ -5098,7 +5140,6 @@ ipcMain.handle('download-single-episode', async (event, seriesId, vidIndex, qual
 const historyService = createHistoryService({
   ipcMain,
   watchHistory,
-  seriesSearch,
   store,
   hongguo,
   Notification,
@@ -5106,8 +5147,6 @@ const historyService = createHistoryService({
   getSeriesRegistry: () => seriesRegistry,
   upsertSeriesRegistry,
   saveSeriesRegistry,
-  searchAtSource,
-  loadOfficialSeasons,
   send: (...args) => sendToRenderer(...args),
   safeErrorText,
   accountHistory: rows => ({
@@ -5123,7 +5162,6 @@ const historyService = createHistoryService({
     sendToRenderer('navigate', { page: 'history' });
   },
 });
-const historySequelCache = historyService.sequelCache;
 
 function historyRows() {
   return historyService.rows();
@@ -5193,7 +5231,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'download_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_notifications_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -5211,6 +5249,9 @@ function applyEditableSettings(current, incoming) {
   if (Object.prototype.hasOwnProperty.call(source, 'fast_conversion') && typeof source.fast_conversion !== 'boolean') throw new Error('显卡加速设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'lights_off_mode') && typeof source.lights_off_mode !== 'boolean') throw new Error('关灯模式设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'background_compat_transcode') && typeof source.background_compat_transcode !== 'boolean') throw new Error('后台预转码设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'auto_next_season') && typeof source.auto_next_season !== 'boolean') throw new Error('跨季自动连播设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'minimize_to_tray') && typeof source.minimize_to_tray !== 'boolean') throw new Error('最小化到系统托盘设置必须为开关值');
+  if (Object.prototype.hasOwnProperty.call(source, 'tray_pause_on_hide') && typeof source.tray_pause_on_hide !== 'boolean') throw new Error('托盘隐藏自动暂停设置必须为开关值');
   if (Object.prototype.hasOwnProperty.call(source, 'picture_in_picture_mode')
     && !['native', 'custom'].includes(source.picture_in_picture_mode)) throw new Error('不支持的画中画小窗模式');
   const merged = { ...current };
@@ -5282,7 +5323,10 @@ async function saveSettings(settings) {
     if (wasCheckingUpdates !== (merged.app_updates_enabled !== false)) {
       sendToRenderer('app-update-preference', merged.app_updates_enabled !== false);
     }
-    getCurrentSettings(); // 刷新并发数
+    const refreshed = getCurrentSettings(); // 刷新并发数
+    if (typeof trayController !== 'undefined') {
+      trayController?.setEnabled(refreshed.minimize_to_tray === true, { pauseOnHide: refreshed.tray_pause_on_hide !== false });
+    }
     const wasFallback = proxyStartupFallback;
     proxyStartupFallback = false;
     if (wasFallback) ensureBackgroundSchedules();
@@ -6091,10 +6135,15 @@ ipcMain.handle('get-episode-danmaku', async (_event, options) => {
   return fetchDanmaku({ seriesId, vid, fresh, limit });
 });
 
+let currentInterfaceLanguage = 'zh-CN';
+let trayController = null;
+
 function applyInterfaceLanguage(language) {
+  currentInterfaceLanguage = language;
   const label = (zhCN, en, zhTW = zhCN) => language === 'en' ? en : language === 'zh-TW' ? zhTW : zhCN;
   const appName = label(APP_TITLE, IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama', IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇');
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle?.(appName);
+  trayController?.refreshMenu();
   if (process.platform !== 'darwin') return;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: appName, submenu: [
@@ -6124,7 +6173,7 @@ function applyInterfaceLanguage(language) {
       { role: 'minimize', label: label('最小化', 'Minimize', '最小化') }, { role: 'close', label: label('关闭窗口', 'Close Window', '關閉視窗') },
       { type: 'separator' },
       { label: label('回到主窗口', 'Return to Main Window', '回到主視窗'), accelerator: 'CmdOrCtrl+1', click: () => app.emit('activate') },
-      { label: label('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗'), click: () => { stealth.setEnabled(false); syncMainWindowScale(); } },
+      { label: label('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗'), click: () => { stealth.setEnabled(false); syncMainWindowScale(); trayController?.refreshMenu(); } },
     ] },
   ]));
 }
@@ -6145,9 +6194,13 @@ function normalizeAppIcon(iconId) {
   return typeof iconId === 'string' && APP_ICON_IDS.has(iconId) ? iconId : DEFAULT_APP_ICON;
 }
 
-function applyAppIcon(iconId) {
+function resolveAppIconPath(iconId) {
   const normalized = normalizeAppIcon(iconId);
-  const iconPath = path.join(__dirname, 'build', 'app-icons', `${normalized}.png`);
+  return path.join(__dirname, 'build', 'app-icons', `${normalized}.png`);
+}
+
+function applyAppIcon(iconId) {
+  const iconPath = resolveAppIconPath(iconId);
   try {
     const img = nativeImage.createFromPath(iconPath);
     if (img.isEmpty()) return false;
@@ -6156,6 +6209,7 @@ function applyAppIcon(iconId) {
     } else if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.setIcon === 'function') {
       mainWindow.setIcon(img);
     }
+    trayController?.updateIcon();
     return true;
   } catch (error) {
     console.warn('[AppIcon] 应用图标切换失败:', error?.message || error);
@@ -6239,14 +6293,32 @@ function suppressLayoutMemory(quietMs = 1500) {
 const stealth = createStealthController({ screen, BaseWindow, View, getWindow: () => mainWindow, getWakeRegion: () => getCurrentSettings().stealth_wake_region });
 const bossKey = createBossKeyController({ globalShortcut, getWindows: () => BaseWindow.getAllWindows(), getMainWindow: () => mainWindow, store,
   dock: process.platform === 'darwin' ? app.dock : undefined });
+trayController = createTrayController({
+  Tray,
+  Menu,
+  nativeImage,
+  platform: process.platform,
+  appTitle: APP_TITLE,
+  getMainWindow: () => mainWindow,
+  createWindow: () => createWindow(),
+  stealth,
+  bossKey,
+  syncScale: () => syncMainWindowScale(),
+  getIconPath: () => resolveAppIconPath(getCurrentSettings().app_icon),
+  getLanguage: () => currentInterfaceLanguage,
+  onQuit: () => app.quit(),
+});
 ipcMain.handle('get-boss-key-state', () => bossKey.getState());
 ipcMain.handle('set-boss-key', (_event, value) => {
-  const result = settingsSaveQueue.then(() => ({ success: true, ...bossKey.set(value) }))
-    .catch(error => ({ success: false, error: error.message }));
+  const result = settingsSaveQueue.then(() => {
+    const next = { success: true, ...bossKey.set(value) };
+    trayController?.refreshMenu();
+    return next;
+  }).catch(error => ({ success: false, error: error.message }));
   settingsSaveQueue = result.then(() => {});
   return result;
 });
-app.on('will-quit', () => { accountController?.stopProgressSync(); bossKey.dispose(); });
+app.on('will-quit', () => { accountController?.stopProgressSync(); bossKey.dispose(); trayController?.dispose(); });
 function syncMainWindowScale() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const scale = getWindowScale(getCurrentSettings().ui_zoom);
@@ -6280,6 +6352,7 @@ ipcMain.handle('set-stealth-mode', async (event, enabled) => {
     episodePanel.close();
     stealth.setEnabled(enabled);
     syncMainWindowScale();
+    trayController?.refreshMenu();
     return { success: true };
   } catch (error) { return { success: false, error: error.message }; }
 });
@@ -6426,6 +6499,12 @@ function createWindow() {
   let closeAfterSync = false;
   let closeSyncPending = false;
   mainWindow.on('close', event => {
+    const currentSettings = getCurrentSettings();
+    if (!quitReady && currentSettings.minimize_to_tray === true && trayController?.isActive()) {
+      event.preventDefault();
+      trayController.hideWindowToTray(closingWindow);
+      return;
+    }
     if (process.platform !== 'darwin' && !quitReady) {
       event.preventDefault();
       app.quit();
@@ -6533,9 +6612,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     }
 
     app.on('activate', () => {
-      if (bossKey.hidden && bossKey.restore()) return;
+      if (bossKey.hidden && bossKey.restore()) { trayController?.refreshMenu(); return; }
       stealth.setEnabled(false);
       syncMainWindowScale();
+      trayController?.refreshMenu();
       // 搜索窗口可能仍在后台，不能用所有窗口数量判断主窗口是否存在。
       if (!mainWindow || mainWindow.isDestroyed()) createWindow();
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -6557,6 +6637,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     startupStage = '创建主窗口';
     createWindow();
     applyAppIcon(settings.app_icon);
+    trayController?.setEnabled(settings.minimize_to_tray === true, { pauseOnHide: settings.tray_pause_on_hide !== false });
     if (proxyStartup.fallback) {
       // 只停自动任务；窗口仍打开，用户可在设置中修复代理或明确关闭代理。
       setTimeout(() => {

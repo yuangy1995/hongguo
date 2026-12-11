@@ -50,6 +50,7 @@ function fixture({ exists = true, dismissed = false, saveError = '', resolveErro
   const module = { exports: {} };
   vm.runInNewContext(appSource, { module, exports: module.exports, window: { electronAPI: api }, navigator: {},
     require: name => name === './i18n' ? i18nStub : name === 'react' ? react : name === './theme' ? { initializeTheme() {} }
+      : name === './appIcons' ? { getAppIcon: () => 'default', getAppIconOption: () => ({ id: 'default' }), setLocalAppIcon() {}, subscribeAppIcon: () => () => {} }
       : ['./components/useStealthWindow', './components/useAccountLibrary'].includes(name) ? { __esModule: true, default: () => ({}) } : component(name),
   });
   const render = () => { cursor = 0; tree = module.exports.default({}); effects.splice(0).forEach(fn => fn()); };
@@ -233,7 +234,11 @@ function mountHistoryNavigation(overrides = {}) {
     }
   };
   const api = {
-    getWatchHistory: async () => ({ success: true, results: [{ series_id: 'A', series_title: '原剧', sequels: [{ series_id: 'B', series_title: '续作' }] }] }),
+    getWatchHistory: async () => ({ success: true, results: [{ series_id: '7500000000000000001', series_title: '原剧第1季' }] }),
+    findSeriesSeasons: async () => ({ official: true, results: [
+      { series_id: '7500000000000000001', series_title: '原剧第1季', playable: true },
+      { series_id: '7500000000000000002', series_title: '原剧第2季', playable: true },
+    ] }),
     playSeries: async payload => { calls.push(['play', payload.seriesId]); return calls.filter(c => c[0] === 'play').length === 1 ? { success: false, code: 'SERIES_NOT_FOUND' } : { success: true }; },
     searchResolve: async () => { calls.push(['resolve']); await pending.promise; return { success: true, data: { episodes: [{ vid_index: 1 }] } }; },
     acknowledgeWatchUpdates: async () => { calls.push(['ack']); return { success: true }; },
@@ -249,7 +254,12 @@ function mountHistoryNavigation(overrides = {}) {
   const find = predicate => { const visit = node => { if (!node || typeof node !== 'object') return; if (predicate(node)) return node; return node.children?.map(visit).find(Boolean); }; return visit(tree); };
   const flush = async () => { for (let i = 0; i < 8; i++) { await Promise.resolve(); render(); } };
   render();
-  return { props, api, calls, pending, find, flush, commit: render, open: () => find(node => node.type === 'button' && node.children.includes('续作')).props.onClick(), unmount: () => cleanups.forEach(fn => fn?.()) };
+  const openSeasons = async () => {
+    await find(node => node.type === 'button' && node.children.includes('系列剧')).props.onClick();
+    await flush();
+  };
+  const open = () => find(node => node.type === 'button' && node.children.includes('原剧第2季')).props.onClick({ currentTarget: { closest: () => null } });
+  return { props, api, calls, pending, find, flush, commit: render, openSeasons, open, unmount: () => cleanups.forEach(fn => fn?.()) };
 }
 
 test('history reads official seasons on demand and opens a confirmed season without clearing the original update', async () => {
@@ -336,35 +346,37 @@ test('history offers a retry on lookup failure, and handles a fresh empty result
 });
 
 for (const change of ['leave', 'return', 'unmount', 'repeat']) test(`history missing-archive resolution respects ${change}`, async () => {
-  const ui = mountHistoryNavigation(); await ui.flush();
+  const ui = mountHistoryNavigation(); await ui.flush(); await ui.openSeasons();
   const opening = ui.open(); await ui.flush();
   let repeated;
   if (change === 'repeat') repeated = ui.open();
   else if (change === 'unmount') ui.unmount();
   else { ui.props.active = false; await ui.flush(); if (change === 'return') { ui.props.active = true; await ui.flush(); } }
-  ui.pending.resolve(); await opening; await repeated;
-  assert.deepEqual(ui.calls, change === 'repeat' ? [['play', 'B'], ['resolve'], ['play', 'B'], ['ack']] : [['play', 'B'], ['resolve']]);
+  ui.pending.resolve(); await opening; await repeated; await ui.flush();
+  assert.deepEqual(ui.calls, change === 'repeat'
+    ? [['play', '7500000000000000002'], ['resolve'], ['play', '7500000000000000002']]
+    : [['play', '7500000000000000002'], ['resolve']]);
 });
 
 for (const returnToHistory of [false, true]) test(`history resolve before passive cleanup cannot retry: return=${returnToHistory}`, async () => {
-  const ui = mountHistoryNavigation(); await ui.flush();
+  const ui = mountHistoryNavigation(); await ui.flush(); await ui.openSeasons();
   const opening = ui.open(); await ui.flush();
   ui.props.active = false; ui.commit(false);
   if (returnToHistory) { ui.props.active = true; ui.commit(false); }
-  ui.pending.resolve(); await opening;
-  assert.deepEqual(ui.calls, [['play', 'B'], ['resolve']], 'a committed page change must invalidate resolution before passive effects run');
-  await ui.flush(); ui.unmount();
+  ui.pending.resolve(); await opening; await ui.flush();
+  assert.deepEqual(ui.calls, [['play', '7500000000000000002'], ['resolve']], 'a committed page change must invalidate resolution before passive effects run');
+  ui.unmount();
 });
 
-test('history acknowledges successful retry even when playback navigation commits immediately', async () => {
-  const ui = mountHistoryNavigation(); await ui.flush();
+test('history completes season retry even when playback navigation commits immediately', async () => {
+  const ui = mountHistoryNavigation(); await ui.flush(); await ui.openSeasons();
   const opening = ui.open(); await ui.flush();
   ui.api.playSeries = async payload => {
     ui.calls.push(['play', payload.seriesId]);
     ui.props.active = false; ui.commit(false);
     return { success: true };
   };
-  ui.pending.resolve(); await opening;
-  assert.deepEqual(ui.calls, [['play', 'B'], ['resolve'], ['play', 'B'], ['ack']]);
-  await ui.flush(); ui.unmount();
+  ui.pending.resolve(); await opening; await ui.flush();
+  assert.deepEqual(ui.calls, [['play', '7500000000000000002'], ['resolve'], ['play', '7500000000000000002']]);
+  ui.unmount();
 });

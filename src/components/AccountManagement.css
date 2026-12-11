@@ -22,7 +22,7 @@
 .account-history-title span { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .account-history-tools {
   display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
-  flex: 0 1 330px; min-width: 0; max-width: 100%;
+  flex: 1 1 360px; min-width: 0; max-width: 100%;
 }
 .account-history-search {
   display: flex; align-items: center; gap: 7px; flex: 1 1 170px; max-width: 210px; min-height: 34px; padding-inline: 9px;
@@ -47,6 +47,7 @@
 .account-history-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
 .account-history-copy strong { overflow-wrap: anywhere; }
 .account-history-copy small { color: var(--text-secondary); }
+.account-history-done { display: inline-block; margin-inline-end: 6px; padding: 1px 6px; border: 1px solid var(--accent-border); border-radius: 5px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; }
 .account-history-action { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 13px; white-space: nowrap; }
 .account-history-list[data-view="cards"] {
   display: grid;

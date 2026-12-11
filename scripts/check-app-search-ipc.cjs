@@ -10,7 +10,7 @@ const source = path.resolve(__dirname, '../main.js'), req = createRequire(source
 
 const unexpectedSearch = async () => { throw new Error('Unexpected search provider call'); };
 
-function load({ appEnabled = true, appSearch = unexpectedSearch, webSearch = unexpectedSearch,
+function load({ appSearch = unexpectedSearch, webSearch = unexpectedSearch,
   newReleaseSearch = async () => [], newReleaseDetailed = null, hemaSearch = unexpectedSearch, xifanSearch = unexpectedSearch,
   customSearch = unexpectedSearch } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-app-search-'));
@@ -22,7 +22,7 @@ function load({ appEnabled = true, appSearch = unexpectedSearch, webSearch = une
   const electron = { app, ipcMain: { handle: (name, fn) => { handlers[name] = fn; } }, protocol: { registerSchemesAsPrivileged() {} } };
   const overrides = {
     electron,
-    './src/store': { getSettings: () => ({ search_app_enabled: appEnabled }) },
+    './src/store': { getSettings: () => ({}) },
     './src/native/hongguo-search': { searchHongguo: webSearch },
     './src/native/hongguo-app-search': { searchApp: appSearch },
     './src/native/hongguo-app-new': {
@@ -54,11 +54,11 @@ function load({ appEnabled = true, appSearch = unexpectedSearch, webSearch = une
   };
   let webCalls = 0;
   const h = load({ appSearch, webSearch: async () => { webCalls++; return { results: [], total: 0, page: 1, totalPages: 1, hasMore: false }; } });
-  const first = await h.handlers['search-series']({}, '测试剧', { source: 'hongguo' });
+  const first = await h.handlers['search-series']({}, '测试剧', { source: 'hongguo', appSearch: true });
   assert.equal(first.success, true);
   assert.equal(first.channel, 'app');
   assert.equal(first.via, 'app');
-  assert.equal(webCalls, 0, 'enabled App search must be tried first');
+  assert.equal(webCalls, 0, 'explicit App search must be tried first');
   const more = await h.handlers['search-series-more']({}, '测试剧', { source: 'hongguo', channel: 'app', page: 2, cursor: first.cursor });
   assert.equal(more.success, true);
   assert.equal(more.results[0].series_id, '2000002');
@@ -70,14 +70,14 @@ function load({ appEnabled = true, appSearch = unexpectedSearch, webSearch = une
     appSearch: async () => { throw Object.assign(new Error('app down'), { code: 'APP_EMPTY' }); },
     webSearch: async () => ({ results: [{ series_id: '3000001', series_title: '官网结果' }], total: 1, page: 1, totalPages: 1, hasMore: true }),
   });
-  const fallback = await h2.handlers['search-series']({}, '测试剧', { source: 'hongguo' });
+  const fallback = await h2.handlers['search-series']({}, '测试剧', { source: 'hongguo', appSearch: true });
   assert.equal(fallback.success, true);
   assert.equal(fallback.channel, 'web');
   assert.equal(fallback.results[0].series_title, '官网结果');
   assert.match(fallback.appError, /app down/);
   h2.cleanup();
 
-  const h3 = load({ appEnabled: false, appSearch: async () => { throw new Error('must not run'); }, webSearch: async () => ({ results: [{ series_id: '4000001', series_title: '官网' }], total: 1, page: 1, totalPages: 1, hasMore: false }) });
+  const h3 = load({ appSearch: async () => { throw new Error('must not run'); }, webSearch: async () => ({ results: [{ series_id: '4000001', series_title: '官网' }], total: 1, page: 1, totalPages: 1, hasMore: false }) });
   const disabled = await h3.handlers['search-series']({}, '测试剧', { source: 'hongguo' });
   assert.equal(disabled.channel, 'web');
   h3.cleanup();
@@ -86,7 +86,6 @@ function load({ appEnabled = true, appSearch = unexpectedSearch, webSearch = une
     let webRequests = 0;
     const appRequests = [];
     const fixture = load({
-      appEnabled: false,
       webSearch: async () => { webRequests++; throw Object.assign(new Error(`搜索服务暂不可用（HTTP ${status}）`), { kind: 'upstream' }); },
       appSearch: async (keyword, options) => {
         appRequests.push(options);
@@ -114,8 +113,8 @@ function load({ appEnabled = true, appSearch = unexpectedSearch, webSearch = une
       webSearch: async keyword => ({ results: [{ series_id: '8000003', series_title: keyword }], page: 1, hasMore: false }),
     });
     try {
-      await fixture.handlers['search-series']({}, '缺席第一季', { source: 'hongguo' });
-      const second = await fixture.handlers['search-series']({}, '接班第一季', { source: 'hongguo' });
+      await fixture.handlers['search-series']({}, '缺席第一季', { source: 'hongguo', appSearch: true });
+      const second = await fixture.handlers['search-series']({}, '接班第一季', { source: 'hongguo', appSearch: true });
       assert.equal(second.channel, 'app', 'a valid empty result must not disable App search for other keywords');
       assert.equal(appRequests, 2);
     } finally { fixture.cleanup(); }

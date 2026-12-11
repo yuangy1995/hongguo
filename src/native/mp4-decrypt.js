@@ -300,6 +300,7 @@ function decryptMp4File(srcPath, dstPath, key) {
 }
 
 module.exports = {
+  parseBoxes,
   decryptSample,
   decryptMp4Buffer,
   decryptMp4File,

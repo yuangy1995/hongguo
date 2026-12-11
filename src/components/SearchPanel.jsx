@@ -17,7 +17,6 @@ const SEARCH_SAFETY_TIMEOUT_MS = 25000;
  */
 function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = true }) {
   useLanguage();
-  const mobile = window.electronAPI?.platform === 'android';
   const [source, setSource] = useState('all');
   const { sources: mediaSources, revision: sourceRevision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
   const requestVersion = useRef(0);
@@ -313,13 +312,10 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   };
 
   const matchedCount = results ? results.filter(item => item.relevance < 2).length : 0;
-  const contentCount = results ? results.filter(item => item.relevance === 2 && !item.fuzzy).length : 0;
-  const fuzzyCount = results ? results.filter(item => item.fuzzy).length : 0;
-  const otherCount = results ? results.filter(item => item.relevance > 2 && !item.fuzzy).length : 0;
 
-  const primaryResults = !mobile && matchedCount ? results.filter(item => item.relevance < 2) : results;
-  const secondaryResults = !mobile && matchedCount ? results.filter(item => item.relevance >= 2) : [];
-  const sourcePicker = <label className="source-control">{mobile && t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}><option value="all">{t("全部来源")}</option>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>;
+  const primaryResults = matchedCount ? results.filter(item => item.relevance < 2) : results;
+  const secondaryResults = matchedCount ? results.filter(item => item.relevance >= 2) : [];
+  const sourcePicker = <label className="source-control"><select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}><option value="all">{t("全部来源")}</option>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>;
   const renderResults = items => <div className="search-grid">
     {items.map((item) => (
       <div className="search-card-item" key={`${item.source}:${item.series_id}`}>
@@ -331,13 +327,11 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
         title={`${t(onViewSeries ? '点击播放' : '点击查看并下载')}: ${item.series_title}`}
       >
         <div className="search-cover">
-          {(!mobile || !item.cover) && (
-            <div className="cover-placeholder">
-              <Film size={22} />
-            </div>
-          )}
+          <div className="cover-placeholder">
+            <Film size={22} />
+          </div>
           {item.cover && <img src={item.cover} alt={item.series_title} loading="lazy" decoding="async"
-            onError={mobile ? undefined : event => { event.currentTarget.hidden = true; }} />}
+            onError={event => { event.currentTarget.hidden = true; }} />}
         </div>
         <div className="search-card-body">
           <div className="search-card-title">{item.series_title}</div>
@@ -346,7 +340,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
               <>
                 <RefreshCw size={13} className="spin" />{t(" 正在拉取分集…")}</>
             ) : (
-              <><span className="badge">{mediaSourceLabel(item.source, mediaSources)}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{mobile && t(item.fuzzy ? '补搜结果 · 查看剧集' : item.relevance === 2 ? '剧情相关 · 查看剧集' : item.relevance > 2 ? '其他结果 · 查看剧集' : '查看剧集')}</>
+              <><span className="badge">{mediaSourceLabel(item.source, mediaSources)}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}</>
             )}
           </div>
         </div>
@@ -361,7 +355,6 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       <div className="card-header-title">
         <Search size={18} />
         <span>{t("搜索短剧")}</span>
-        {mobile && sourcePicker}
       </div>
 
       {sourcesError && <p className="settings-hint" role="status">{t("来源列表更新失败，暂用上次列表；可在设置重新保存来源后重试。")}</p>}
@@ -374,12 +367,12 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
           ref={inputRef}
           list="local-search-suggestions"
           autoComplete="off"
-          placeholder={t(mobile ? "输入剧名，例如：一村人养一个神" : "输入剧名或关键词")}
+          placeholder={t("输入剧名或关键词")}
           value={keyword}
           onChange={(e) => changeKeyword(e.target.value)}
           onKeyDown={(e) => isSubmitKey(e) && doSearch()}
         />
-        {!mobile && mediaSources.length > 1 && sourcePicker}
+        {mediaSources.length > 1 && sourcePicker}
         <button className="btn btn-primary" onClick={doSearch} disabled={loading || sourcesLoading}>
           {loading ? (
             <>
@@ -406,22 +399,9 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
         <div className="search-history-terms">{history.map((term) => <span className="search-history-term" key={term}><button type="button" className="btn-chip" title={term} onClick={() => { changeKeyword(term); inputRef.current?.focus(); }}>{term}</button><button type="button" className="search-history-remove" aria-label={t(`删除搜索历史：${term}`)} title={t("删除这条搜索历史")} onClick={() => removeHistory(term)}>×</button></span>)}</div>
       </div>}
       {historyError && <p className="search-history-error" role="alert">{t(historyError)}</p>}
-      {mobile && <p className="settings-hint" style={{ marginTop: 8 }}>
-        {t(onViewSeries ? '点海报直接播放；详情与下载可单独打开。' : source === 'all' ? '同时搜索所有已启用来源，结果标明来源；选择一部即可查看全部剧集。' : '按剧名查找，选择一部即可查看全部剧集。')}
-      </p>}
 
-      {mobile && results === null && !loading && !error && (
-        <div className="search-welcome"><Search size={36} /><h3>{t("好故事，从一个名字开始")}</h3><p>{t("输入完整剧名或关键词，发现你想看的短剧。")}</p></div>
-      )}
       {error && <div className="alert alert-error" role="alert">{t(error)}</div>}
       {searchWarning && <p className="settings-hint" role="status">{t(searchWarning)}{t(" 已显示本次查到的结果。")}</p>}
-
-      {mobile && loading && (
-        <div className="search-loading">
-          <RefreshCw size={18} className="spin" />
-          <span>{t(mobile ? "正在寻找相关短剧，首次加载可能需要几秒…" : "搜索中...")}</span>
-        </div>
-      )}
 
       {results && results.length === 0 && !loading && !error && (
         <div className="search-empty">
@@ -438,7 +418,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
 
       {results && results.length > 0 && (
         <>
-          {mobile ? <div className="search-count">{t("找到 ")}{t(matchedCount)}{t(" 部标题匹配短剧")}{t(contentCount ? `，另有 ${contentCount} 部剧情提到该词（排在后面）` : '')}{t(fuzzyCount ? `，另有 ${fuzzyCount} 部补搜结果` : '')}{t(otherCount ? `，另有 ${otherCount} 部来源返回的其他结果（排在后面）` : '')}</div> : <h3 className="search-count">{t(matchedCount ? "标题匹配" : "搜索结果")} · {primaryResults.length}</h3>}
+          <h3 className="search-count">{t(matchedCount ? "标题匹配" : "搜索结果")} · {primaryResults.length}</h3>
           {renderResults(primaryResults)}
           {secondaryResults.length > 0 && <details className="search-secondary">
             <summary>{t("其他结果")} · {secondaryResults.length}</summary>

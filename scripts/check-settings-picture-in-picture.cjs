@@ -17,10 +17,6 @@ const text = node => typeof node === 'string' || typeof node === 'number' ? Stri
   const pictureModeIndex = settingsSource.indexOf('aria-label={t("画中画小窗设置")}');
   const builtinIndex = settingsSource.indexOf('<BuiltinSources');
   assert.ok(shortcutIndex >= 0 && shortcutIndex < pictureModeIndex && pictureModeIndex < builtinIndex, 'picture-in-picture setting must sit between shortcuts and built-in sources');
-  assert.match(appSource, /label: '红果账号'/);
-  assert.match(appSource, /id: 'manager'[^\n]+\n\s*\{ id: 'account', label: '红果账号'/, 'account follows download management');
-  const sidebarMenu = appSource.split('<nav className="sidebar-menu">')[1].split('</nav>')[0];
-  assert.match(sidebarMenu, /mobile \|\| item\.id !== 'account'/, 'desktop navigation omits the standalone account page');
   const sidebarFooter = appSource.split('<div className="sidebar-footer">')[1].split('</aside>')[0];
   assert.match(sidebarFooter, /<AccountSidebar/, 'desktop account status is in the footer');
   assert.match(sidebarFooter, /navigate\('settings'\)/, 'settings stays in the footer');

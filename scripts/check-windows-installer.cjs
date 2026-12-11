@@ -150,7 +150,7 @@ async function runInstallerCheck() {
     fs.mkdirSync(profile); fs.mkdirSync(mediaDir);
     const retainedFile = path.join(mediaDir, 'retained-download.txt');
     fs.writeFileSync(retainedFile, 'Existing download must survive installation');
-    const isolatedSettings = { root: mediaDir, watch_updates_enabled: false, watch_sequels_enabled: false, app_updates_enabled: false };
+    const isolatedSettings = { root: mediaDir, watch_updates_enabled: false, app_updates_enabled: false };
     fs.writeFileSync(path.join(profile, 'data.json'), JSON.stringify({ settings: isolatedSettings }));
     install();
     const updateConfig = yaml.load(fs.readFileSync(path.join(installDir, 'resources/app-update.yml'), 'utf8'));

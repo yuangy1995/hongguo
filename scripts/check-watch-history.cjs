@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const modulePath = require('node:path').join(__dirname, '../src/native/watch-history.js');
 assert.ok(fs.existsSync(modulePath), '观看记录模块尚未实现');
-const { listHistory, recordPlayback, applyEpisodeUpdate, findSequels, acknowledge } = require(modulePath);
+const { listHistory, recordPlayback, applyEpisodeUpdate, acknowledge } = require(modulePath);
 const series = [
  { series_id:'hema:1', series_title:'春日来信', total:12, episodes:Array.from({length:12},(_,i)=>({vid_index:i+1})) },
  { series_id:'hema:2', series_title:'春日来信第二季', total:8, episodes:[] },
@@ -21,21 +21,14 @@ updated=recordPlayback(updated, {...series[0],total:14},2,34,400);
 assert.equal(updated.unreadEpisodes,2,'日常保存不能自动吞掉红点');
 assert.equal(updated.knownTotal,14);
 assert.equal(applyEpisodeUpdate(updated,series[0],{total:11,episodes:Array(11).fill({})},500).knownTotal,14);
-const candidates=[{series_id:'hema:2',series_title:'春日来信第二季'},{series_id:'hema:4',series_title:'春日来信第三季'},{series_id:'hema:5',series_title:'春日来信番外'},{series_id:'hema:6',series_title:'春日来信之另一个故事'},{series_id:'xifan:1:7',series_title:'春日来信第二季'},{series_id:'javascript:alert(1)',series_title:'春日来信第二季'}];
-assert.deepEqual(findSequels(series[0],candidates).map(s=>s.series_id),['hema:2','hema:4']);
-assert.deepEqual(findSequels(series[1],candidates).map(s=>s.series_id),['hema:4']);
-assert.deepEqual(findSequels({...series[0],series_title:'春日来信第十二季'},[{series_id:'hema:7',series_title:'春日来信第十三季'}]).map(s=>s.series_id),['hema:7']);
-updated.sequels=findSequels(series[0],candidates);
-updated.seenSequelIds=[];
 assert.equal(listHistory(series,{...map,'hema:1':updated})[0].hasUpdates,true);
 const read=acknowledge(updated);
 assert.equal(read.unreadEpisodes,0);
 assert.equal(read.acknowledgedTotal,14);
-assert.deepEqual(read.seenSequelIds,['hema:2','hema:4']);
 assert.equal(listHistory(series,{'hema:1':read})[0].hasUpdates,false);
 assert.equal(applyEpisodeUpdate(read,series[0],{total:14,episodes:Array(14).fill({})},600).unreadEpisodes,0);
 assert.equal(applyEpisodeUpdate(read,series[0],{total:15,episodes:Array(15).fill({})},700).unreadEpisodes,1);
-console.log('PASS watch history: watched-only, resume metadata, ordering, update baseline, sequel matching, acknowledgement');
+console.log('PASS watch history: watched-only, resume metadata, ordering, update baseline, acknowledgement');
 
 const finalSeries = { series_id: 'last', total: 3, episodes: [] };
 const complete = recordPlayback(null, finalSeries, 3, 100, 1000, { duration: 100, ended: true });
@@ -69,9 +62,16 @@ function mountHistory({ missing = false, playError = '', resolveError = '', lock
   useEffect: (fn, deps) => { const i = cursor++; if (!slots[i] || deps.some((value, j) => !Object.is(value, slots[i][j]))) { slots[i] = deps; effects.push(fn); } },
  };
  react.useLayoutEffect = react.useEffect;
- const row = { series_id: 'A', series_title: '原剧', total: 9, vid_index: 3, hasUpdates: true, unreadEpisodes: 1, sequels: [{ series_id: 'B', series_title: '续作' }] };
+ const row = { series_id: '1000001', series_title: '原剧', total: 9, vid_index: 3, hasUpdates: true, unreadEpisodes: 1 };
  const api = {
   getWatchHistory: async () => ({ success: true, results: [row] }),
+  findSeriesSeasons: async () => ({
+   official: true,
+   results: [
+    { series_id: '1000001', series_title: '原剧', season: 1, playable: true },
+    { series_id: '1000002', series_title: '续作', season: 2, playable: true },
+   ],
+  }),
   playSeries: async payload => {
    calls.push(['play', JSON.parse(JSON.stringify(payload))]);
    if (playError) return { success: false, error: playError };
@@ -105,35 +105,41 @@ function mountHistory({ missing = false, playError = '', resolveError = '', lock
  const flush = async () => { for (let i = 0; i < 8; i++) { await Promise.resolve(); render(); } };
  render();
  return { calls, acknowledgements, refreshCalls, itemChecks, find, flush, render,
-  open: async () => { await flush(); await find(node => node.type === 'button' && node.children.includes('续作')).props.onClick(); await flush(); },
+  open: async () => {
+   await flush();
+   await find(node => node.type === 'button' && node.children.includes('系列剧')).props.onClick();
+   await flush();
+   await find(node => node.type === 'button' && node.children.includes('续作')).props.onClick({ currentTarget: { closest: () => null } });
+   await flush();
+  },
   error: () => find(node => node.props.role === 'alert')?.children[0]?.children[0] };
 }
 
-test('local sequel starts from the first playable episode and preserves the origin episode updates', async () => {
+test('official season starts from the first playable episode and preserves the origin episode updates', async () => {
  const ui = mountHistory({ resolveError: 'offline' }); await ui.open();
- assert.deepEqual(ui.calls, [['play', { seriesId: 'B', vidIndex: 1 }]]);
- assert.deepEqual(ui.acknowledgements, [['A', { total: 0, sequelIds: ['B'] }]]);
+ assert.deepEqual(ui.calls, [['play', { seriesId: '1000002', vidIndex: 1 }]]);
+ assert.deepEqual(ui.acknowledgements, []);
  assert.equal(ui.error(), undefined);
  assert.ok(ui.find(node => node.props['aria-label'] === '有更新'));
 });
 
-test('missing sequel archive resolves once and starts the first unlocked episode', async () => {
+test('missing official season archive resolves once and starts the first unlocked episode', async () => {
  const ui = mountHistory({ missing: true }); await ui.open();
- assert.deepEqual(ui.calls, [['play', { seriesId: 'B', vidIndex: 1 }], ['resolve', 'B'], ['play', { seriesId: 'B', vidIndex: 2 }]]);
- assert.equal(ui.acknowledgements.length, 1); assert.equal(ui.error(), undefined);
+ assert.deepEqual(ui.calls, [['play', { seriesId: '1000002', vidIndex: 1 }], ['resolve', '1000002'], ['play', { seriesId: '1000002', vidIndex: 2 }]]);
+ assert.equal(ui.error(), undefined);
 });
 
-test('sequel playback failure without the missing-archive code never resolves or acknowledges', async () => {
+test('official season playback failure without the missing-archive code never resolves', async () => {
  const ui = mountHistory({ playError: '未找到短剧档案，请重新打开详情' }); await ui.open();
- assert.deepEqual(ui.calls, [['play', { seriesId: 'B', vidIndex: 1 }]]);
+ assert.deepEqual(ui.calls, [['play', { seriesId: '1000002', vidIndex: 1 }]]);
  assert.equal(ui.acknowledgements.length, 0); assert.ok(ui.error());
  assert.ok(ui.find(node => node.props['aria-label'] === '有更新'));
 });
 
-for (const options of [{ missing: true, resolveError: 'offline' }, { missing: true, locked: true }, { acknowledgeError: '保存失败' }]) test(`sequel failure retains unread updates: ${JSON.stringify(options)}`, async () => {
+for (const options of [{ missing: true, resolveError: 'offline' }, { missing: true, locked: true }]) test(`official season failure retains unread updates: ${JSON.stringify(options)}`, async () => {
  const ui = mountHistory(options); await ui.open();
  assert.ok(ui.error()); assert.ok(ui.find(node => node.props['aria-label'] === '有更新'));
- if (!options.acknowledgeError) assert.equal(ui.acknowledgements.length, 0);
+ assert.equal(ui.acknowledgements.length, 0);
 });
 
 test('single-row detection calls the dedicated bridge and refreshes the row', async () => {
@@ -141,7 +147,7 @@ test('single-row detection calls the dedicated bridge and refreshes the row', as
  const button = ui.find(node => node.props['aria-label'] === '检测《原剧》的更新');
  assert.ok(button);
  await button.props.onClick(); await ui.flush();
- assert.deepEqual(ui.itemChecks, ['A']);
+ assert.deepEqual(ui.itemChecks, ['1000001']);
  assert.match(ui.find(node => node.props.role === 'status')?.children?.join('') || '', /已检测完成/);
 });
 

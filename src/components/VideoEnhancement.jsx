@@ -1,10 +1,27 @@
 import { t, useLanguage } from '../i18n';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createAnime4KRenderer, createAnime4KSession, effectiveEnhancementMode, normalizeEnhancement, sharpenKernel } from '../videoEnhancement';
+import {
+  buildVideoFilterCss,
+  createAnime4KRenderer,
+  createAnime4KSession,
+  DEFAULT_COLOR_ADJUSTMENT,
+  effectiveEnhancementMode,
+  isDefaultColorAdjustment,
+  normalizeColorAdjustment,
+  normalizeEnhancement,
+  sharpenKernel,
+} from '../videoEnhancement';
+import {
+  AUDIO_PRESETS,
+  AUDIO_STORAGE_KEY,
+  applyAudioEnhancementToVideo,
+  normalizeAudioEnhancement,
+} from '../audioEnhancement';
 import { SoftKnob, useSkin } from './SoftControls';
 import './VideoEnhancement.css';
 
 const STORAGE_KEY = 'hongguo:video-enhancement';
+const COLOR_STORAGE_KEY = 'hongguo:video-color';
 // The player can remount when its window changes. The previous GPU release
 // still belongs to this app session even if React replaces the canvas.
 const anime4kSession = createAnime4KSession();
@@ -34,6 +51,14 @@ export function useVideoEnhancement(gpuState) {
     try { return normalizeEnhancement(JSON.parse(localStorage.getItem(STORAGE_KEY))); }
     catch { return normalizeEnhancement(null); }
   });
+  const [color, setColor] = useState(() => {
+    try { return normalizeColorAdjustment(JSON.parse(localStorage.getItem(COLOR_STORAGE_KEY))); }
+    catch { return normalizeColorAdjustment(null); }
+  });
+  const [audio, setAudio] = useState(() => {
+    try { return normalizeAudioEnhancement(JSON.parse(localStorage.getItem(AUDIO_STORAGE_KEY))); }
+    catch { return normalizeAudioEnhancement(null); }
+  });
   const [status, setStatus] = useState({ state: 'idle', message: '' });
   const [anime4kOptedIn, setAnime4KOptedIn] = useState(false);
   const anime4kRequiresOptIn = gpuState?.anime4kRequiresOptIn ?? (window.electronAPI.platform === 'darwin');
@@ -45,20 +70,56 @@ export function useVideoEnhancement(gpuState) {
     if (patch.mode !== undefined) setAnime4KOptedIn(patch.mode === 'anime4k');
     setSettings(current => normalizeEnhancement({ ...current, ...patch }));
   }, [anime4kSuspended]);
+  const updateColor = useCallback(patch => {
+    setColor(current => normalizeColorAdjustment({ ...current, ...patch }));
+  }, []);
+  const resetColor = useCallback(() => {
+    setColor({ ...DEFAULT_COLOR_ADJUSTMENT });
+  }, []);
+  const updateAudio = useCallback(patch => {
+    setAudio(current => normalizeAudioEnhancement({ ...current, ...patch }));
+  }, []);
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); setSaveError(false); }
     catch { setSaveError(true); }
   }, [settings]);
+  useEffect(() => {
+    try { localStorage.setItem(COLOR_STORAGE_KEY, JSON.stringify(color)); }
+    catch {}
+  }, [color]);
+  useEffect(() => {
+    try { localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(audio)); }
+    catch {}
+  }, [audio]);
   const mode = effectiveEnhancementMode(settings.mode, {
     requiresOptIn: anime4kRequiresOptIn, optedIn: anime4kOptedIn, suspended: anime4kSuspended,
   });
-  return { ...settings, mode, anime4kRequiresOptIn, anime4kSuspended, update, status, setStatus, saveError };
+  return {
+    ...settings,
+    mode,
+    color,
+    audio,
+    anime4kRequiresOptIn,
+    anime4kSuspended,
+    update,
+    updateColor,
+    resetColor,
+    updateAudio,
+    status,
+    setStatus,
+    saveError,
+  };
 }
 
 export function VideoEnhancementControls({ enhancement, available = true }) {
   useLanguage();
   const skin = useSkin();
-  const { mode, strength, anime4kRequiresOptIn, anime4kSuspended, update, status, saveError } = enhancement;
+  const {
+    mode, strength, anime4kRequiresOptIn, anime4kSuspended, update, status, saveError,
+    color = DEFAULT_COLOR_ADJUSTMENT, updateColor, resetColor,
+    audio = { preset: 'off', gain: 100 }, updateAudio,
+  } = enhancement;
+  const colorCustomized = !isDefaultColorAdjustment(color);
   return <div className="video-enhancement-settings">
     <label>{t("画质增强")}<select aria-label={t("画质增强")} value={mode} disabled={!available} onChange={event => update({ mode: event.target.value })}>
         <option value="original">{t("原画")}</option>
@@ -83,7 +144,26 @@ export function VideoEnhancementControls({ enhancement, available = true }) {
         disabled={!available} onChange={event => update({ strength: Number(event.target.value) })} />
       <output>{strength}%</output>
     </label>)}
-    <p className="video-enhancement-note">{t("只增强播放画面，下载文件保持原画。")}</p>
+    {updateColor && <details className="video-enhancement-section">
+      <summary>{t("色彩微调")}{colorCustomized ? ` · ${t("已调整")}` : ''}</summary>
+      <label className="video-enhancement-strength">{t("亮度")}<input aria-label={t("亮度")} type="range" min="50" max="150" step="5" value={color.brightness}
+        disabled={!available} onChange={event => updateColor({ brightness: Number(event.target.value) })} /><output>{color.brightness}%</output></label>
+      <label className="video-enhancement-strength">{t("对比度")}<input aria-label={t("对比度")} type="range" min="50" max="150" step="5" value={color.contrast}
+        disabled={!available} onChange={event => updateColor({ contrast: Number(event.target.value) })} /><output>{color.contrast}%</output></label>
+      <label className="video-enhancement-strength">{t("饱和度")}<input aria-label={t("饱和度")} type="range" min="0" max="200" step="5" value={color.saturate}
+        disabled={!available} onChange={event => updateColor({ saturate: Number(event.target.value) })} /><output>{color.saturate}%</output></label>
+      <label className="video-enhancement-strength">{t("色温")}<input aria-label={t("色温")} type="range" min="-50" max="50" step="5" value={color.warmth}
+        disabled={!available} onChange={event => updateColor({ warmth: Number(event.target.value) })} /><output>{color.warmth > 0 ? `+${color.warmth}` : color.warmth}</output></label>
+      {colorCustomized && resetColor && <button type="button" className="video-enhancement-reset" onClick={resetColor}>{t("恢复默认色彩")}</button>}
+    </details>}
+    {updateAudio && <div className="video-enhancement-audio">
+      <label>{t("音效增强")}<select aria-label={t("音效增强")} value={audio.preset} disabled={!available} onChange={event => updateAudio({ preset: event.target.value })}>
+        {AUDIO_PRESETS.map(item => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
+      </select></label>
+      <label className="video-enhancement-strength">{t("音量增益")}<input aria-label={t("音量增益")} type="range" min="100" max="300" step="10" value={audio.gain}
+        disabled={!available} onChange={event => updateAudio({ gain: Number(event.target.value) })} /><output>{audio.gain}%</output></label>
+    </div>}
+    <p className="video-enhancement-note">{t("只增强播放画面与音效，下载文件保持原画。")}</p>
     {anime4kSuspended ? (
       <p className="video-enhancement-note enhancement-error" role="status">{t("显卡发生异常，重启应用后可重新开启 Anime4K。")}</p>
     ) : anime4kRequiresOptIn && (
@@ -97,22 +177,51 @@ export function VideoEnhancementControls({ enhancement, available = true }) {
 
 export default function VideoEnhancement({ videoRef, source, available = true, enhancement }) {
   useLanguage();
-  const { mode, strength, setStatus } = enhancement;
+  const { mode, strength, color = DEFAULT_COLOR_ADJUSTMENT, audio, setStatus } = enhancement;
   const canvasRef = useRef(null);
   const filterId = `video-sharpen-${useId().replace(/:/g, '')}`;
+
+  // 应用 Web Audio 音效预设与音量增益（惰性挂载，原声 100% 时零开销）
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !available || !audio) return;
+    try {
+      applyAudioEnhancementToVideo(video, audio);
+    } catch {
+      /* AudioContext unavailable or restricted */
+    }
+  }, [videoRef, source, available, audio?.preset, audio?.gain]);
+
+  // 基础色彩微调（亮度 / 对比度 / 饱和度 / 色温）独立于锐化/Anime4K，支持在所有模式下叠加生效
+  useLayoutEffect(() => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+    if (!available || !source) {
+      video.style.filter = '';
+      canvas.style.filter = '';
+      return;
+    }
+    const videoFilter = buildVideoFilterCss({ sharpenFilterId: mode === 'sharpen' ? filterId : '', color });
+    const canvasFilter = buildVideoFilterCss({ color });
+    video.style.filter = videoFilter;
+    canvas.style.filter = canvasFilter;
+    return () => {
+      video.style.filter = '';
+      canvas.style.filter = '';
+    };
+  }, [videoRef, source, available, mode, filterId, color.brightness, color.contrast, color.saturate, color.warmth]);
 
   useLayoutEffect(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
-    const originalFilter = video.style.filter;
     canvas.style.visibility = 'hidden';
     setStatus(current => current.state === 'idle' && current.message === '' ? current : { state: 'idle', message: '' });
     if (!available || !source || mode === 'original') return;
     if (mode === 'sharpen') {
-      video.style.filter = `url(#${filterId})`;
       setStatus({ state: 'ready', message: '锐化已开启' });
-      return () => { video.style.filter = originalFilter; };
+      return;
     }
 
     const abort = new AbortController();

@@ -52,6 +52,7 @@ function mountApp() {
   const context = { module: { exports: {} }, window: { electronAPI: api }, navigator: { platform: 'Mac' }, require: name => {
     if (name === 'react') return react;
     if (name === './i18n') return i18nStub;
+    if (name === './appIcons') return { getAppIcon: () => 'default', getAppIconOption: () => ({ id: 'default' }), setLocalAppIcon() {}, subscribeAppIcon: () => () => {} };
     if (name.endsWith('useStealthWindow')) return () => ({ stealthMode: false });
     if (name.endsWith('useAccountLibrary')) return () => ({});
     return name;
@@ -96,7 +97,7 @@ function mountApp() {
     app.render(); Object.assign(ui.props, app.player().props); await ui.flush();
     assert.equal(ui.prepares.length, initialPrepares, 'consuming the command must not restart the mounted player');
     ui.episode(2); await ui.flush(); ui.metadata(); ui.media.currentTime = 28;
-    app.render(); app.navigate('feed'); assert.equal(app.player(), undefined); ui.unmount();
+    app.render(); app.navigate('immersive'); assert.equal(app.player(), undefined); ui.unmount();
     app.navigate('player'); ui = await start(f, app.player().props);
     assert.equal(ui.prepares.length, 0, 'returning to library waits for explicit playback');
     ui.button('播放本集').props.onClick(); await ui.flush(); ui.metadata();
@@ -105,7 +106,7 @@ function mountApp() {
     ui.find(n => n.props.className?.includes('series-picker-btn')).props.onClick(); await ui.flush();
     ui.find(n => n.props.className?.includes('series-row') && n.props.key === 'B').props.onClick();
     await ui.flush(); ui.episode(2); await ui.flush(); ui.metadata(); ui.media.currentTime = 41;
-    app.render(); app.navigate('feed'); ui.unmount(); app.navigate('player');
+    app.render(); app.navigate('immersive'); ui.unmount(); app.navigate('player');
     ui = await start(f, app.player().props);
     assert.equal(ui.prepares.length, 0);
     ui.button('播放本集').props.onClick(); await ui.flush(); ui.metadata();

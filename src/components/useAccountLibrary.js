@@ -76,7 +76,12 @@ export default function useAccountLibrary() {
       if (!valid()) return;
       if (!result?.success || !Array.isArray(result.items)) throw new Error(result?.error || '云端列表读取失败，请重试');
       session.updatedAt.set(kind, Date.now());
-      updateList(kind, { items: result.items, loaded: true, busy: false });
+      updateList(kind, {
+        items: result.items,
+        ...(Array.isArray(result.folders) ? { folders: result.folders } : {}),
+        loaded: true,
+        busy: false,
+      });
     } catch (error) {
       if (valid()) updateList(kind, { busy: false, error: error.message || '云端列表读取失败，请重试' });
     } finally {
@@ -103,21 +108,25 @@ export default function useAccountLibrary() {
     };
   }, [refresh]);
 
-  const change = useCallback(async ({ kind, item, value, move = false }) => {
+  const change = useCallback(async ({ kind, item, value, move = false, action = '', targetFolderId = '' }) => {
     const session = current.current;
     if (!session.id || session.writes.has(kind)) return { cancelled: true };
+    const movingFolder = kind === 'favorite' && action === 'moveFolder';
     const updatesPending = kind === 'reservation' && item.online !== true;
     session.writes.add(kind);
     session.requests.delete(kind);
     if (updatesPending) session.requests.delete('pendingReservations');
     updateList(kind, { busy: true, error: '' });
     try {
-      const result = await api.changeAccountLibrary(session.id, {
+      const result = await api.changeAccountLibrary(session.id, movingFolder ? {
+        kind, action: 'moveFolder', seriesId: item.id, targetFolderId: String(targetFolderId || ''),
+      } : {
         kind, value, seriesId: item.id, episodeId: item.episodeId, reservationId: item.reservationId,
         ...(kind === 'reservation' ? { online: item.online === true, reservationSeries: item.reservationSeries === true } : {}),
       });
       if (session !== current.current) return { cancelled: true };
-      if (!result?.success || (value ? !result.entry : result.entry !== null)) throw new Error(result?.error || '红果云端尚未确认该操作，请刷新后重试');
+      const expectEntry = movingFolder ? true : value;
+      if (!result?.success || (expectEntry ? !result.entry : result.entry !== null)) throw new Error(result?.error || '红果云端尚未确认该操作，请刷新后重试');
       const matches = row => kind === 'like' ? row.episodeId === item.episodeId
         : kind === 'reservation' ? row.online === (item.online === true)
           && ((row.reservationId || row.id) === (item.reservationId || item.id)
@@ -125,9 +134,10 @@ export default function useAccountLibrary() {
       setLists(previous => {
         const list = previous[kind] || EMPTY_ACCOUNT_LIST;
         const snapshot = Array.isArray(result.items);
+        const nextFolders = Array.isArray(result.folders) ? { folders: result.folders } : {};
         const updateRows = items => {
           const rows = items.filter(row => !matches(row));
-          if (value) rows.unshift({ ...item, ...result.entry, title: result.entry.title || item.title, cover: result.entry.cover || item.cover });
+          if (expectEntry) rows.unshift({ ...item, ...result.entry, title: result.entry.title || item.title, cover: result.entry.cover || item.cover });
           return rows;
         };
         if (updatesPending) {
@@ -141,8 +151,8 @@ export default function useAccountLibrary() {
             pendingReservations: { ...pending, items: pendingRows, loaded: received || pending.loaded, busy: false, error: '' },
           };
         }
-        const rows = updateRows(snapshot ? result.items : list.items);
-        return { ...previous, [kind]: { ...list, items: rows, loaded: snapshot || list.loaded, busy: false } };
+        const rows = movingFolder && snapshot ? result.items : updateRows(snapshot ? result.items : list.items);
+        return { ...previous, [kind]: { ...list, ...nextFolders, items: rows, loaded: snapshot || list.loaded, busy: false } };
       });
       if (Array.isArray(result.items)) session.updatedAt.set(kind, Date.now());
       if (updatesPending && Array.isArray(result.pendingItems)) session.updatedAt.set('pendingReservations', Date.now());

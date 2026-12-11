@@ -234,7 +234,7 @@ async function realFootage(mediaDir, ffmpeg, ffprobe, dataFile) {
       const configured = await evaluate(`(async () => {
         const settings = await window.electronAPI.getSettings();
         return window.electronAPI.saveSettings({ ...settings, root: ${JSON.stringify(mediaDir)}, max_concurrent: 1,
-          download_metadata: false, cache_next_episode: false, watch_updates_enabled: false, watch_sequels_enabled: false });
+          download_metadata: false, cache_next_episode: false, watch_updates_enabled: false });
       })()`);
       assert.equal(configured.success, true);
       assert.equal((await evaluate('window.electronAPI.getQueueStatus()')).maxConcurrent, 1);
@@ -277,7 +277,7 @@ async function realFootage(mediaDir, ffmpeg, ffprobe, dataFile) {
     });
   }
   // Keep remote notices from covering trusted pointer playback checks in this disposable profile.
-  fs.writeFileSync(path.join(profile, 'data.json'), JSON.stringify({ settings: { root: mediaDir, watch_updates_enabled: false, watch_sequels_enabled: false, cache_next_episode: false }, tasks: fixtureEpisodes, series: skipPlayback ? [] : [{ series_id: sid, series_title: 'Windows verification', episodes: fixtureEpisodes.map(task => ({ ...task.hongguoInfo, title: 'Real Hongguo acceptance footage' })) }] }));
+  fs.writeFileSync(path.join(profile, 'data.json'), JSON.stringify({ settings: { root: mediaDir, watch_updates_enabled: false, cache_next_episode: false }, tasks: fixtureEpisodes, series: skipPlayback ? [] : [{ series_id: sid, series_title: 'Windows verification', episodes: fixtureEpisodes.map(task => ({ ...task.hongguoInfo, title: 'Real Hongguo acceptance footage' })) }] }));
   child = spawn(portable, ['--mute-audio', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--user-data-dir=' + profile, '--remote-debugging-address=127.0.0.1',
     '--remote-debugging-port=9439', '--autoplay-policy=no-user-gesture-required'], { stdio: 'ignore' });

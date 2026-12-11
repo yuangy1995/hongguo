@@ -35,6 +35,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('stealth-state', listener);
     return () => ipcRenderer.removeListener('stealth-state', listener);
   },
+  onTrayWindowHidden: cb => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('tray-window-hidden', listener);
+    return () => ipcRenderer.removeListener('tray-window-hidden', listener);
+  },
   // 应用信息 / 官网链接
   getSourcePackStatus: () => ipcRenderer.invoke('get-source-pack-status'),
   setSourcePackEnabled: enabled => ipcRenderer.invoke('set-source-pack-enabled', enabled),
@@ -84,17 +89,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 红果解析与下载
   hongguoResolve: (input) => ipcRenderer.invoke('hongguo-resolve', input),
   hongguoDownloadBatch: (payload) => ipcRenderer.invoke('hongguo-download-batch', payload),
-  downloadSeriesToNas: (seriesId, quality, options) => ipcRenderer.invoke('download-series-to-nas', seriesId, quality, options),
-  onNasExportDone: cb => {
-    const listener = (_event, data) => cb(data);
-    ipcRenderer.on('nas-export-done', listener);
-    return () => ipcRenderer.removeListener('nas-export-done', listener);
-  },
 
   // 搜索（内嵌浏览器嗅探）
   searchSeries: (keyword, options) => ipcRenderer.invoke('search-series', keyword, options),
   searchSeriesMore: (keyword, options) => ipcRenderer.invoke('search-series-more', keyword, options),
-  findSeriesSequels: (seriesId, options) => ipcRenderer.invoke('find-series-sequels', seriesId, options),
   findSeriesSeasons: (seriesId, options) => ipcRenderer.invoke('find-series-seasons', seriesId, options),
   searchResolve: (seriesId, options) => ipcRenderer.invoke('search-resolve', seriesId, options),
   searchWindowShow: (visible, sourceUrl) => ipcRenderer.invoke('search-window-show', visible, sourceUrl),
@@ -175,6 +173,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   savePlaybackPosition: (seriesId, vidIndex, currentTime, metadata) =>
     ipcRenderer.invoke('save-playback-position', seriesId, vidIndex, currentTime, metadata),
   getPlaybackPosition: (seriesId) => ipcRenderer.invoke('get-playback-position', seriesId),
+  saveVideoScreenshot: (payload) => ipcRenderer.invoke('save-video-screenshot', payload),
 
   // 观看记录
   getWatchHistory: () => ipcRenderer.invoke('get-watch-history'),

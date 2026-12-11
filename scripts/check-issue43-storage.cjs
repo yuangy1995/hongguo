@@ -5,7 +5,7 @@ function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'hongguo-issue43-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const source=path.resolve(__dirname,'../main.js'),req=createRequire(source),handlers={},app=new EventEmitter();
  Object.assign(app,{getVersion:()=> 'test',getPath:()=>root,commandLine:{appendSwitch(){}},requestSingleInstanceLock:()=>true,whenReady:()=>({then(){}})});
- const store=req('./src/store');store.init(path.join(root,'data.json'));store.saveSettings({root,watch_sequels_enabled:false,auto_delete_watched:true});
+ const store=req('./src/store');store.init(path.join(root,'data.json'));store.saveSettings({root,auto_delete_watched:true});
  const native={fetchPlayUrlSingle:async()=>({url:'https://fixture.invalid/media'})};
  const context=vm.createContext({require:n=>n==='electron'?{app,ipcMain:{handle:(n,fn)=>handlers[n]=fn},protocol:{registerSchemesAsPrivileged(){}}}:n==='./src/native/hongguo'?native:req(n),__dirname:path.dirname(source),process,Buffer,URL,Response,Request,Headers,AbortController,setTimeout,clearTimeout,console:{log(){},warn(){},error(){}}});
  vm.runInContext(fs.readFileSync(source,'utf8'),context,{filename:source});req('./scripts/fixtures/trusted-ipc.cjs')(context,handlers);

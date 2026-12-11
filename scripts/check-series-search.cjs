@@ -1,11 +1,10 @@
-// Focused offline checks: bounded source searches and strict sequel identity.
+// Focused offline checks: bounded source searches and season lookup.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { transformSync } = require('esbuild');
 const file = path.join(__dirname, '../src/native/series-search.js');
-const { findTitleSequels } = require('../src/native/watch-history');
 const first = { series_id: '1000001', series_title: '双子房客' };
 const second = { series_id: '1000002', series_title: '双子房客第二季' };
 const third = { series_id: '1000003', series_title: '双子房客第三季' };
@@ -39,33 +38,6 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
     assert.deepEqual(result.results.map(item => item.series_id), ['1000001', '1000002']);
     assert.match(result.error, /补充搜索/);
   });
-  await check('sequel matching is same-source, same-base, explicit and nearest-season-first', () => {
-    const results = findTitleSequels(first, [fourth, { series_id: 'hema:7', series_title: third.series_title }, third, second, second, { series_id: '1999999', series_title: '双子房客番外' }]);
-    assert.deepEqual(results.map(item => item.series_id), ['1000002', '1000003', '1000004']);
-  });
-  await check('bracketed years remain part of the base title while unsafe explicit seasons are rejected', async () => {
-    const original = { ...first, series_title: '年轮（2024）' }, sequel = { ...second, series_title: '年轮（2024）第二季' };
-    assert.deepEqual(findTitleSequels(original, [sequel]).map(item => item.series_id), [second.series_id]);
-    const local = await searchModule().findSeriesSequels(original, [sequel], async () => { throw new Error('localOnly must not search'); }, { localOnly: true });
-    assert.equal(local.success, true); assert.equal(local.results[0].series_id, second.series_id);
-    assert.deepEqual(findTitleSequels({ ...first, series_title: '年轮第999999999999999999999季' }, [sequel]), []);
-  });
-  await check('local sequel candidates survive remote failure and localOnly makes no requests', async () => {
-    const { findSeriesSequels } = searchModule(); let calls = 0;
-    const search = async () => { calls++; throw new Error('offline'); };
-    const local = await findSeriesSequels(first, [fourth, second], search, { localOnly: true });
-    assert.equal(calls, 0); assert.deepEqual(local.results.map(item => item.series_id), ['1000002', '1000004']);
-    const result = await findSeriesSequels(first, [fourth, second], search);
-    assert.ok(calls > 0); assert.equal(result.success, true); assert.equal(result.partial, true);
-    assert.deepEqual(result.results.map(item => item.series_id), ['1000002', '1000004']);
-    assert.match(result.error, /offline/);
-  });
-  await check('sequel search uses the current season even when the source base query omits it', async () => {
-    const calls = [];
-    const result = await searchModule().findSeriesSequels(second, [], async kw => { calls.push(kw); return ok(kw === '双子房客' ? [first] : [third]); });
-    assert.deepEqual(calls, ['双子房客', '双子房客第三季', '双子房客第3季']);
-    assert.equal(result.results[0].series_id, third.series_id);
-  });
   await check('non-contiguous search seasons supplement the first missing season', async () => {
     const calls = [];
     const result = await searchModule().searchSeries('双子房客', async kw => {
@@ -74,14 +46,6 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
     assert.deepEqual(calls, ['双子房客', '双子房客第二季', '双子房客第2季']);
     assert.ok(result.results.some(item => item.series_id === second.series_id));
   });
-  await check('non-contiguous sequel candidates never skip the missing season after the current one', async () => {
-    const calls = [];
-    const result = await searchModule().findSeriesSequels(second, [fourth], async kw => {
-      calls.push(kw); return ok(kw === '双子房客' ? [fourth] : [third]);
-    });
-    assert.deepEqual(calls, ['双子房客', '双子房客第三季', '双子房客第3季']);
-    assert.deepEqual(result.results.map(item => item.series_id), [third.series_id, fourth.series_id]);
-  });
   await check('an expired total budget skips supplements but keeps the primary results', async () => {
     const calls = [];
     const result = await searchModule().searchSeries('双子房客', async kw => { calls.push(kw); return ok([first]); }, [], { deadline: Date.now() - 1 });
@@ -89,14 +53,6 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
     assert.equal(result.success, true);
     assert.equal(result.partial, true);
     assert.match(result.error, /时间预算/);
-  });
-  await check('missing or unsupported identities never trigger remote searches', async () => {
-    const { findSeriesSequels } = searchModule(); let calls = 0;
-    for (const series of [{ ...first, series_title: '' }, { ...first, series_title: '第三季' }, { ...first, series_title: '双子房客第999999999999999999999季' }, { series_id: 'unknown:1', series_title: '双子房客' }]) {
-      const result = await findSeriesSequels(series, [], async () => { calls++; return ok([]); });
-      assert.equal(result.success, false); assert.ok(result.error);
-    }
-    assert.equal(calls, 0);
   });
   await check('merged UI results rank exact and contained titles, dedupe within source and retain other sources', () => {
     const module = { exports: {} };
@@ -151,7 +107,6 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
     const offline = await findSeriesSeasons(seasons[2], seasons.slice(0, 2), async () => { throw new Error('offline'); });
     assert.deepEqual(offline.results.map(item => item.season), [1, 2, 3]);
     assert.equal(offline.partial, true);
-    assert.deepEqual(findTitleSequels(seasons[1], [seasons[2]]), [], 'watch-history matching stays exact');
   });
   await check('season lookup retries the original title if a shorter query misses earlier seasons', async () => {
     const base = '都重生了，谁还装富二代啊';
@@ -168,7 +123,7 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
     assert.ok(calls.some(([keyword, deadline]) => keyword === query && deadline > calls[0][1]));
     assert.deepEqual(result.results.map(item => item.season), [1, 3]);
   });
-  await check('real IPC supplements the selected source and exposes local-first sequel candidates', async () => {
+  await check('real IPC supplements the selected source and exposes find-series-seasons', async () => {
     const mainPath = path.join(__dirname, '../main.js'), req = require('node:module').createRequire(mainPath);
     const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hongguo-sequel-'));
     try {
@@ -187,14 +142,8 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
       context.fixture = hemaSeries;
       vm.runInContext('seriesRegistry = fixture', context);
       calls.length = 0;
-      const local = await handlers['find-series-sequels']({}, 'hema:1', { localOnly: true });
-      assert.equal(local.success, true); assert.deepEqual(local.results.map(item => item.series_id), ['hema:2', 'hema:3']); assert.equal(calls.length, 0);
-      hemaSeries[1].dismissed = true;
-      hemaSeries[2].dismissed = true; hemaSeries[2].forgotten = true;
-      const hidden = await handlers['find-series-sequels']({}, 'hema:1', { localOnly: true });
-      assert.deepEqual(hidden.results.map(item => item.series_id), ['hema:2'], 'hidden archives remain discoverable, permanently forgotten ones do not');
-      const missing = await handlers['find-series-sequels']({}, 'missing');
-      assert.equal(missing.success, false); assert.equal(calls.length, 0);
+      const local = await handlers['find-series-seasons']({}, 'hema:1', { localOnly: true });
+      assert.deepEqual(local.results.map(item => item.series_id), ['hema:1', 'hema:2', 'hema:3']); assert.equal(calls.length, 0);
       const unsupported = await handlers['search-series']({}, '双子房客', { source: 'unknown' });
       assert.equal(unsupported.success, false); assert.equal(calls.length, 0);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }

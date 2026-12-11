@@ -118,111 +118,6 @@ function fixture(t, { cancel = false, failSave = false } = {}) {
   return { root, target, handlers, events, opened, context, run };
 }
 
-test('NAS IPC downloads into the selected directory and opens that same directory', async t => {
-  const h = fixture(t);
-  assert.equal(typeof h.handlers['download-series-to-nas'], 'function');
-  const result = await h.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(result.success, true); assert.equal(result.count, 2);
-  assert.equal(h.run('downloadTasks.length'), 2);
-  assert.equal(result.directory, h.target);
-  assert.equal(h.run('downloadTasks[0].nasDestination.directory'), h.target);
-  assert.equal(h.run('downloadTasks[0].customDir'), h.target);
-  assert.equal(path.dirname(h.run('downloadTasks[0].savePath')), h.target);
-  assert.equal(h.run('downloadTasks[0].nasTargets'), undefined);
-  const task = h.run('downloadTasks[0]');
-  fs.mkdirSync(path.dirname(task.savePath), { recursive: true }); fs.writeFileSync(task.savePath, Buffer.alloc(120000, 3));
-  h.context.fixtureTask = task;
-  h.run('fixtureTask.endTime=Date.now();fixtureTask.fileIdentity=readFileIdentity(fixtureTask.savePath)');
-  await h.run('executeHongguoDownload(downloadTasks[0])');
-  assert.equal(task.status, 'completed', task.error);
-  assert.ok(h.events.some(event => event.channel === 'nas-export-done' && event.data.success));
-  const exported = await nas.inspectNasEpisode(task.nasDestination, task.hongguoInfo);
-  assert.equal(exported.status, 'existing');
-  assert.ok(fs.existsSync(path.join(h.target, 'poster.jpg')));
-  assert.ok(fs.existsSync(path.join(h.target, '简介.txt')));
-  assert.ok(fs.existsSync(path.join(h.target, 'tvshow.nfo')));
-  assert.equal((await h.handlers['open-folder']({}, task.id)).success, true);
-  assert.equal(h.opened.at(-1), h.target);
-  assert.equal((await h.handlers['cleanup-watched-episode']({}, seriesId, task.hongguoInfo.vid_index)).skipped, true);
-  assert.ok(fs.existsSync(exported.path), 'automatic cleanup must not delete a direct NAS download');
-  assert.equal(fs.existsSync(path.join(h.root, '红果短剧')), false, 'new NAS downloads must not create a second ordinary directory');
-});
-
-test('NAS reuses completed local tasks and does not restart video transfer for metadata-only retries', async t => {
-  const h = fixture(t);
-  const source = path.join(h.root, 'old.mp4'); fs.writeFileSync(source, Buffer.alloc(120000, 3));
-  h.context.oldTask = { id: 'old', type: 'hongguo', status: 'completed', savePath: source, customDir: h.root,
-    downloadQuality: 'auto', hongguoInfo: { ...series.episodes[0], series_id: seriesId, series_title: series.series_title } };
-  h.run('oldTask.endTime=Date.now();oldTask.fileIdentity=readFileIdentity(oldTask.savePath);downloadTasks = [oldTask];');
-  let result = await h.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(result.success, true); assert.equal(result.copied, 1); assert.equal(result.count, 1);
-  assert.equal(path.dirname(h.run('downloadTasks.find(task => task.id === "old").savePath')), h.target);
-  assert.ok(fs.existsSync(source), 'retargeting must preserve the original video');
-  const count = h.run('downloadTasks.length');
-  result = await h.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(result.success, true); assert.equal(result.count, 0); assert.equal(h.run('downloadTasks.length'), count);
-  const local = h.run('downloadTasks.find(task => task.id === "old")');
-  const exported = await nas.inspectNasEpisode(local.nasDestination, local.hongguoInfo);
-  const index = path.join(h.target, '.hongguo-nas.json');
-  fs.unlinkSync(index);
-  assert.equal((await h.handlers['download-series-to-nas']({}, seriesId, 'auto')).success, true);
-  assert.ok(fs.existsSync(index), 'missing identity index is restored only after matching the local video');
-  h.run('for (const task of downloadTasks) { task.nasDestination.device = -1; task.nasWarning = "offline"; }');
-  assert.equal((await h.handlers['download-series-to-nas']({}, seriesId, 'auto')).success, true);
-  assert.notEqual(h.run('downloadTasks[0].nasDestination.device'), -1, 'reselecting a remounted share refreshes its identity');
-});
-
-test('NAS cancel and queue persistence failure do not start unregistered export jobs', async t => {
-  const canceled = fixture(t, { cancel: true });
-  const result = await canceled.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(result.canceled, true); assert.equal(canceled.run('downloadTasks.length'), 0);
-  assert.equal(fs.readdirSync(canceled.target).length, 0);
-  const failed = fixture(t, { failSave: true });
-  const failure = await failed.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(failure.success, false); assert.match(failure.error, /disk full/);
-  assert.equal(failed.run('downloadTasks.length'), 0); assert.equal(failed.run('downloadQueue.length'), 0);
-  const retry = fixture(t, { failSave: true });
-  retry.context.stopped = { id: 'stopped', type: 'hongguo', status: 'stopped', savePath: path.join(retry.root, 'old.mp4'),
-    hongguoInfo: { ...series.episodes[0], series_id: seriesId } };
-  retry.run('downloadTasks = [stopped];');
-  assert.equal((await retry.handlers['download-series-to-nas']({}, seriesId, 'auto')).success, false);
-  assert.equal(retry.run('downloadTasks[0].status'), 'stopped');
-  assert.equal(retry.run('downloadTasks[0].nasTargets'), undefined, 'failed persistence must roll back newly attached destinations');
-  assert.equal(retry.run('downloadTasks[0].nasDestination'), undefined);
-});
-
-test('detached NAS fails in place without recreating a mount or falling back to ordinary downloads', async t => {
-  const h = fixture(t);
-  assert.equal((await h.handlers['download-series-to-nas']({}, seriesId, 'auto')).success, true);
-  const task = h.run('downloadTasks[0]');
-  fs.mkdirSync(path.dirname(task.savePath), { recursive: true }); fs.writeFileSync(task.savePath, Buffer.alloc(120000, 4));
-  fs.renameSync(h.target, `${h.target}-detached`);
-  await h.run('executeHongguoDownload(downloadTasks[0])');
-  assert.equal(task.status, 'failed');
-  assert.match(task.error, /NAS|目录/);
-  assert.equal(fs.existsSync(h.target), false);
-  assert.equal(fs.existsSync(path.join(h.root, '红果短剧')), false);
-  fs.renameSync(`${h.target}-detached`, h.target);
-  await h.run('executeHongguoDownload(downloadTasks[0])');
-  assert.equal(task.status, 'completed');
-  assert.ok(fs.existsSync(task.savePath));
-});
-
-test('preload NAS bridge forwards identity/quality/folder option and removes its subscription', async () => {
-  let api;
-  const emitter = new EventEmitter(), calls = [];
-  emitter.invoke = (...args) => { calls.push(args); };
-  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../preload.js'), 'utf8'), {
-    require: () => ({ contextBridge: { exposeInMainWorld: (_key, value) => { api = value; } }, ipcRenderer: emitter }),
-  });
-  const options = { createFolder: true };
-  api.downloadSeriesToNas(seriesId, 'auto', options);
-  assert.deepEqual(calls[0], ['download-series-to-nas', seriesId, 'auto', options]);
-  let count = 0; const off = api.onNasExportDone(() => { count++; });
-  emitter.emit('nas-export-done', {}, {}); off(); emitter.emit('nas-export-done', {}, {});
-  assert.equal(count, 1);
-});
-
 test('ordinary downloads retain their original directory and legacy NAS tasks open their export directory', async t => {
   const h = fixture(t);
   assert.equal((await h.handlers['hongguo-download-batch']({}, { seriesId, seriesTitle: series.series_title, episodes: series.episodes })).success, true);
@@ -242,43 +137,6 @@ test('ordinary downloads retain their original directory and legacy NAS tasks op
   assert.equal((await h.handlers['open-folder']({}, ordinary.id)).success, false, 'a missing NAS export must not silently open the ordinary directory');
 });
 
-test('active downloads cannot be retargeted while their writer is still running', async t => {
-  const h = fixture(t);
-  const source = path.join(h.root, 'active.mp4');
-  h.context.activeTask = { id: 'active', type: 'hongguo', status: 'downloading', savePath: source, downloadQuality: 'auto',
-    customDir: h.root, hongguoInfo: { ...series.episodes[0], series_id: seriesId } };
-  h.run('downloadTasks = [activeTask];');
-  const result = await h.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(result.success, false); assert.match(result.error, /先暂停/);
-  assert.equal(h.run('downloadTasks[0].savePath'), source);
-  assert.equal(h.run('downloadTasks[0].nasDestination'), undefined);
-});
-
-test('an existing NAS video is adopted without another download and another series cannot overwrite its metadata', async t => {
-  const h = fixture(t);
-  const result = await nas.prepareNasExport({ root: h.target, folderName: series.series_title, series }, { metadataFetcher, posterFetcher });
-  const source = path.join(h.root, 'existing.mp4'); fs.writeFileSync(source, Buffer.alloc(120000, 8));
-  const copied = await nas.copyNasEpisode({ savePath: source, hongguoInfo: { ...series.episodes[0], series_id: seriesId } }, result.destination);
-  const input = { ...series, series_id: '7691228619774905370' };
-  await assert.rejects(() => nas.prepareNasExport({ root: h.target, folderName: 'other', series: input }, { metadataFetcher, posterFetcher }), /已有其他|归属/);
-  assert.ok(fs.existsSync(copied.path));
-  const response = await h.handlers['download-series-to-nas']({}, seriesId, 'auto');
-  assert.equal(response.success, true); assert.equal(response.copied, 1); assert.equal(response.count, 1);
-  const task = h.run('downloadTasks.find(task => task.status === "completed")');
-  assert.equal(task.savePath, copied.path); assert.equal(task.customDir, h.target);
-  assert.equal(h.run('downloadQueue.length'), 1);
-});
-
-test('NAS IPC can create a series folder while older callers retain the selected-directory behavior', async t => {
-  const h = fixture(t);
-  const result = await h.handlers['download-series-to-nas']({}, seriesId, 'auto', { createFolder: true });
-  assert.equal(result.success, true, result.error);
-  assert.equal(path.dirname(result.directory), h.target);
-  assert.notEqual(result.directory, h.target);
-  assert.ok(fs.existsSync(path.join(result.directory, 'tvshow.nfo')));
-  assert.equal(h.run('downloadTasks[0].nasDestination.directory'), result.directory);
-});
-
 test('ordinary downloads optionally save series metadata without retargeting videos or writing episode NFO', async t => {
   const h = fixture(t);
   h.context.getCurrentSettings = () => ({ root: h.root, download_metadata: true });
@@ -292,24 +150,4 @@ test('ordinary downloads optionally save series metadata without retargeting vid
   assert.ok(fs.existsSync(path.join(task.customDir, 'poster.jpg')));
   assert.ok(fs.existsSync(path.join(task.customDir, '简介.txt')));
   assert.deepEqual(fs.readdirSync(task.customDir).filter(name => name.endsWith('.nfo')), ['tvshow.nfo']);
-});
-
-test('a copied video recovers its identity after index writing fails, without manual deletion', async t => {
-  const h=fixture(t), prepared=await nas.prepareNasExport({root:h.target,folderName:series.series_title,series},{metadataFetcher,posterFetcher});
-  const source=path.join(h.root,'recover-source.mp4');fs.writeFileSync(source,Buffer.alloc(120000,8));
-  const task={id:'recover',type:'hongguo',status:'completed',savePath:source,customDir:h.root,downloadQuality:'auto',
-    hongguoInfo:{...series.episodes[0],series_id:seriesId,series_title:series.series_title}};
-  h.context.recoverTask=task;h.run('recoverTask.endTime=Date.now();recoverTask.fileIdentity=readFileIdentity(recoverTask.savePath);downloadTasks=[recoverTask]');
-  const rename=fs.renameSync;
-  try {
-    fs.renameSync=(from,to)=>{if(path.basename(to)==='.hongguo-nas.json')throw Object.assign(Error('index write failure'),{code:'ENOSPC'});return rename(from,to);};
-    await assert.rejects(nas.copyNasEpisode(task,prepared.destination),/index write failure/);
-  } finally {fs.renameSync=rename;}
-  const target=path.join(h.target,nas.nasEpisodeFilename(prepared.destination,series.episodes[0]));
-  assert.equal(fs.existsSync(target),true);
-  assert.equal((await nas.inspectNasEpisode(prepared.destination,series.episodes[0])).status,'conflict');
-  const result=await h.handlers['download-series-to-nas']({},seriesId,'auto');
-  assert.equal(result.success,true,result.error);assert.equal(result.copied,1);
-  assert.equal((await nas.inspectNasEpisode(prepared.destination,series.episodes[0])).status,'existing');
-  assert.equal(fs.existsSync(source),true);
 });

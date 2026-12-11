@@ -1,19 +1,14 @@
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 const COMPLETED_LOW_INTERVAL = 24 * 60 * 60 * 1000;
-const SEQUEL_INTERVAL = 24 * 60 * 60 * 1000;
 const BATCH_BUDGET = 90 * 1000;
 const ITEM_TIMEOUT = 10 * 1000;
-const SEQUEL_TIMEOUT = 12 * 1000;
 const GROUP_CONCURRENCY = 2;
 const EPISODE_CONCURRENCY = 2;
-const SEQUEL_CACHE_TTL = 30 * 60 * 1000;
-const SEQUEL_FAILURE_TTL = 5 * 60 * 1000;
 const SCOPES = new Set(['all', 'latest', 'unfinished', 'skip-completed-low']);
 
 function createHistoryService({
   ipcMain,
   watchHistory,
-  seriesSearch,
   store,
   hongguo,
   Notification,
@@ -21,8 +16,6 @@ function createHistoryService({
   getSeriesRegistry,
   upsertSeriesRegistry,
   saveSeriesRegistry,
-  searchAtSource,
-  loadOfficialSeasons,
   send,
   safeErrorText,
   onNotificationClick,
@@ -31,11 +24,9 @@ function createHistoryService({
 }) {
   let refreshPromise = null;
   const itemChecks = new Map();
-  const sequelPending = new Map();
-  const sequelCache = new Map();
 
   function rows() {
-    return watchHistory.listHistory(getSeriesRegistry(), store.getPlayback(), getSettings().watch_sequels_enabled !== false);
+    return watchHistory.listHistory(getSeriesRegistry(), store.getPlayback());
   }
 
   function options(value) {
@@ -51,11 +42,6 @@ function createHistoryService({
       result.get(key).push(row);
     }
     return [...result.values()];
-  }
-
-  function familyRows(allRows, row) {
-    const key = watchHistory.familyKey(row);
-    return key ? allRows.filter(item => watchHistory.familyKey(item) === key) : [row];
   }
 
   function scopeRows(items, scope) {
@@ -98,98 +84,26 @@ function createHistoryService({
     }));
   }
 
-  function sequelResult(series, end, retryFailed = false) {
-    const official = watchHistory.sourceOf(String(series.series_id)) === 'hongguo';
-    const key = watchHistory.familyKey(series) || `series:${series.series_id}`;
-    const now = Date.now();
-    let cached = sequelCache.get(key);
-    if (retryFailed && cached && (cached.result?.success !== true || cached.result?.partial === true)) {
-      sequelCache.delete(key);
-      cached = null;
-    }
-    if (cached && cached.expires > now) return Promise.resolve(cached.result);
-    if (sequelPending.has(key)) return sequelPending.get(key);
-    const task = (async () => {
-      const limit = official ? 19000 : SEQUEL_TIMEOUT;
-      const searchDeadline = Math.min(end || deadline(limit), deadline(limit));
-      const registry = getSeriesRegistry().filter(item => !item.forgotten);
-      const local = watchHistory.findSequels(series, official ? (series.officialSeasons || []) : registry);
-      let result;
-      try {
-        if (official) {
-          const candidates = await timeout(loadOfficialSeasons(String(series.series_id)),
-            Math.max(1, searchDeadline - Date.now()), '官方系列剧查询超时');
-          result = { success: true, candidates };
-        } else result = await timeout(seriesSearch.findSeriesSequels(series, registry,
-          (keyword, call) => searchAtSource(keyword, {
-            source: watchHistory.sourceOf(String(series.series_id)), deadline: searchDeadline, ...(call || {}),
-          }), { deadline: searchDeadline }), Math.max(1000, searchDeadline - Date.now()), '续作搜索超时');
-      } catch (error) {
-        result = { success: false, results: local, candidates: local, partial: true, error: error.message };
-      }
-      const ok = result?.success === true && result?.partial !== true;
-      sequelCache.set(key, { result, expires: Date.now() + (ok ? SEQUEL_CACHE_TTL : SEQUEL_FAILURE_TTL) });
-      if (sequelCache.size > 64) sequelCache.delete(sequelCache.keys().next().value);
-      return result;
-    })().finally(() => sequelPending.delete(key));
-    sequelPending.set(key, task);
-    return task;
-  }
-
-  function context(items, allRows, force, end, retryFailed = false, notifiedSequelIds = new Set()) {
-    const family = familyRows(allRows, items[0]);
-    const latest = family.reduce((best, row) => watchHistory.seasonOf(row) > watchHistory.seasonOf(best) ? row : best, family[0]);
-    const sequelDue = new Set();
-    if (getSettings().watch_sequels_enabled !== false) {
-      const fallbackMap = typeof store.getPlaybackItem === 'function' ? null : store.getPlayback();
-      for (const row of items) {
-        const previous = fallbackMap ? fallbackMap[String(row.series_id)] : store.getPlaybackItem(row.series_id);
-        if (force || Date.now() - (previous?.lastSequelCheckAt || 0) >= SEQUEL_INTERVAL) sequelDue.add(String(row.series_id));
-      }
-    }
-    const latestSeries = getSeriesRegistry().find(item => String(item.series_id) === String(latest.series_id));
-    const sequelPromise = sequelDue.size && latestSeries && watchHistory.sourceOf(String(latestSeries.series_id))
-      ? sequelResult(latestSeries, end, retryFailed) : null;
-    return { sequelDue, sequelPromise, deadline: end, notifiedSequelIds };
-  }
-
-  async function checkRow(row, runContext) {
+  async function checkRow(row, runDeadline) {
     const sid = String(row.series_id);
     if (itemChecks.has(sid)) return itemChecks.get(sid);
     const task = (async () => {
-      const itemDeadline = Math.min(runContext.deadline, deadline(ITEM_TIMEOUT));
+      const itemDeadline = Math.min(runDeadline, deadline(ITEM_TIMEOUT));
       try {
         const fresh = await timeout(hongguo.fetchEpisodeList(sid, { force: true, deadline: itemDeadline }),
           Math.max(1, itemDeadline - Date.now()), '分集更新检查超时');
         if (!Array.isArray(fresh?.episodes) || !fresh.episodes.length) throw new Error('来源没有返回分集，请稍后重试');
-        let sequelResponse = null;
-        if (runContext.sequelPromise && runContext.sequelDue.has(sid)) sequelResponse = await runContext.sequelPromise;
 
-        let currentSeries, next, newEpisodes = false, rowCandidates = [], unseenSequels = [], knownSequels = new Set();
+        let currentSeries, next, newEpisodes = false;
         const updated = store.updatePlayback(map => {
           if (!map[sid]) return false;
           currentSeries = getSeriesRegistry().find(item => String(item.series_id) === sid);
           if (!currentSeries) return false;
           const previousRecord = map[sid];
           next = watchHistory.applyEpisodeUpdate(previousRecord, currentSeries, fresh);
-          const latestSeason = sequelResponse ? familyRows(watchHistory.listHistory(getSeriesRegistry(), map, false), currentSeries)
-            .reduce((latest, item) => Math.max(latest, item.season), 0) : 0;
-          if (sequelResponse) {
-            const candidates = watchHistory.findSequels(currentSeries, sequelResponse.candidates || sequelResponse.results || [], latestSeason);
-            const combined = new Map(watchHistory.findSequels(currentSeries, previousRecord.sequels || [], latestSeason).map(item => [item.series_id, item]));
-            for (const item of candidates) combined.set(item.series_id, item);
-            next.sequels = [...combined.values()].slice(-20);
-            next.similarSeries = watchHistory.findSimilarSeries(currentSeries,
-              [...(Array.isArray(previousRecord.similarSeries) ? previousRecord.similarSeries : []), ...(sequelResponse.candidates || sequelResponse.results || [])]);
-            next.lastSequelCheckError = sequelResponse.partial ? (sequelResponse.error || '请稍后重试') : '';
-            if (sequelResponse.success === true && sequelResponse.partial !== true) next.lastSequelCheckAt = Date.now();
-          }
-          next.lastCheckError = next.lastSequelCheckError ? `续作检查未完成：${next.lastSequelCheckError}` : '';
+          next.lastSequelCheckError = '';
+          next.lastCheckError = '';
           newEpisodes = next.knownTotal > (previousRecord.knownTotal ?? currentSeries.total ?? currentSeries.episodes?.length ?? 0);
-          knownSequels = new Set((previousRecord.sequels || []).filter(item => watchHistory.sourceOf(sid) !== 'hongguo' || item.playable === true).map(item => item.series_id));
-          rowCandidates = sequelResponse
-            ? watchHistory.findSequels(currentSeries, sequelResponse.candidates || sequelResponse.results || [], latestSeason)
-            : [];
           if (fresh.episodes.length >= (currentSeries.episodes?.length || 0)) {
             const wasDismissed = currentSeries.dismissed === true;
             const wasForgotten = currentSeries.forgotten === true;
@@ -203,28 +117,31 @@ function createHistoryService({
           return true;
         });
         if (!updated) return { status: 'skipped' };
-        const newSequel = sequelResponse?.success === true && rowCandidates.some(item => !knownSequels.has(item.series_id));
         const settings = getSettings();
-        unseenSequels = rowCandidates.filter(item => !knownSequels.has(item.series_id) && !runContext.notifiedSequelIds.has(item.series_id));
-        for (const item of unseenSequels) runContext.notifiedSequelIds.add(item.series_id);
-        if ((newEpisodes || unseenSequels.length) && settings.watch_notifications_enabled === true && Notification?.isSupported()) {
+        if (newEpisodes && settings.watch_notifications_enabled === true && Notification?.isSupported()) {
           try {
             const title = currentSeries.series_title || fresh.series_title || '短剧';
-            const notification = new Notification({ title: `${title} 有更新`,
-              body: newEpisodes ? `已更新至 ${next.knownTotal} 集，打开观看记录继续看。` : watchHistory.sourceOf(sid) === 'hongguo' ? '官方系列剧有新一季，打开观看记录查看。' : '发现疑似新一季，打开观看记录查看。' });
+            const notification = new Notification({
+              title: `${title} 有更新`,
+              body: `已更新至 ${next.knownTotal} 集，打开观看记录继续看。`,
+            });
             notification.on('click', onNotificationClick);
             notification.show();
           } catch (error) { console.warn('[History] 系统通知不可用:', error.message); }
         }
-        return { status: 'checked', hasUpdates: newEpisodes || newSequel,
-          error: next.lastEpisodeCheckError || next.lastSequelCheckError || '' };
+        return { status: 'checked', hasUpdates: newEpisodes, error: next.lastEpisodeCheckError || '' };
       } catch (error) {
         const message = safeErrorText(error.message);
         try {
           store.updatePlayback(map => {
             if (!map[sid]) return;
-            map[sid] = { ...map[sid], lastCheckedAt: Date.now(), lastEpisodeCheckError: message,
-              lastSequelCheckError: map[sid].lastSequelCheckError || '', lastCheckError: message };
+            map[sid] = {
+              ...map[sid],
+              lastCheckedAt: Date.now(),
+              lastEpisodeCheckError: message,
+              lastSequelCheckError: '',
+              lastCheckError: message,
+            };
           });
         } catch {}
         return { status: 'failed', error: error.message };
@@ -251,14 +168,12 @@ function createHistoryService({
       });
       const end = deadline(BATCH_BUDGET);
       const processed = new Set();
-      const notifiedSequelIds = new Set();
       let checked = 0, failed = 0, skipped = 0;
       send('watch-history-progress', { phase: 'start', total: eligible.length, checked, failed, current: '', remaining: eligible.length });
       await runPool(grouped, GROUP_CONCURRENCY, async group => {
         if (Date.now() >= end) return;
-        const groupContext = context(group, allRows, selected.force, end, selected.force, notifiedSequelIds);
         await runPool(group, EPISODE_CONCURRENCY, async row => {
-          const result = await checkRow(row, groupContext);
+          const result = await checkRow(row, end);
           processed.add(String(row.series_id));
           if (result.status === 'checked') { checked++; if (result.error) failed++; }
           else if (result.status === 'failed') failed++;
@@ -298,7 +213,7 @@ function createHistoryService({
     const allRows = rows();
     const row = allRows.find(item => String(item.series_id) === sid);
     if (!row) return { success: false, error: '未找到这条观看记录，请刷新后重试。' };
-    const result = await checkRow(row, context([row], allRows, true, deadline(ITEM_TIMEOUT + SEQUEL_TIMEOUT), true));
+    const result = await checkRow(row, deadline(ITEM_TIMEOUT));
     send('watch-history-updated', {});
     return { success: result.status !== 'failed', checked: result.status === 'checked' ? 1 : 0,
       failed: result.status === 'failed' || result.error ? 1 : 0, status: result.status, error: result.error || '' };
@@ -308,16 +223,14 @@ function createHistoryService({
       const sid = String(seriesId);
       store.updatePlayback(map => {
         if (!map[sid]) return;
-        const series = getSeriesRegistry().find(item => String(item.series_id) === sid);
-        const sequels = watchHistory.sourceOf(sid) === 'hongguo' ? (series?.officialSeasons || []) : undefined;
-        map[sid] = watchHistory.acknowledge(map[sid], snapshot, sequels);
+        map[sid] = watchHistory.acknowledge(map[sid], snapshot);
       });
       send('watch-history-updated', {});
       return { success: true };
     } catch (error) { return { success: false, error: error.message }; }
   });
 
-  return { rows, refresh, sequelCache };
+  return { rows, refresh };
 }
 
 module.exports = { createHistoryService };

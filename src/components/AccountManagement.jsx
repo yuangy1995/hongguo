@@ -4,12 +4,15 @@ import { AlertCircle, Check, Play, RefreshCw, Search, User, X } from './icons';
 import './AccountManagement.css';
 
 const HISTORY_VIEW_KEY = 'hongguo:account-history-view';
+const COMPLETION_FILTERS = [['all', '全部'], ['watching', '未看完'], ['completed', '已看完']];
+const isHistoryCompleted = row => row?.completed === true || (Number(row?.total) > 0 && Number(row?.vid_index) >= Number(row?.total));
 
 export default function AccountManagement({ active = true, loginDialog = false }) {
   useLanguage();
   const [account, setAccount] = useState(null);
   const [rows, setRows] = useState([]);
   const [query, setQuery] = useState('');
+  const [completionFilter, setCompletionFilter] = useState('all');
   const [historyView, setHistoryView] = useState(() => {
     try { return window.localStorage.getItem(HISTORY_VIEW_KEY) === 'list' ? 'list' : 'cards'; }
     catch { return 'cards'; }
@@ -29,7 +32,12 @@ export default function AccountManagement({ active = true, loginDialog = false }
   const qrActive = useRef(false);
   const qrIdRef = useRef('');
   const visibleQr = qr && (!loginDialog || secondsLeft > 0);
-  const visibleRows = rows.filter(row => !query.trim() || row.series_title.includes(query.trim()));
+  const visibleRows = rows.filter(row => {
+    if (query.trim() && !row.series_title.includes(query.trim())) return false;
+    if (completionFilter === 'completed') return isHistoryCompleted(row);
+    if (completionFilter === 'watching') return !isHistoryCompleted(row);
+    return true;
+  });
   const showHistory = !loginDialog;
 
   const loadHistory = async (refresh = false) => {
@@ -265,6 +273,11 @@ export default function AccountManagement({ active = true, loginDialog = false }
             {(!historyLoading || !!rows.length) && <span>{t("共 {0} 条观看记录", [rows.length])}</span>}
           </div>
           <div className="account-history-tools">
+            <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
+              {COMPLETION_FILTERS.map(([id, label]) => (
+                <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>
+              ))}
+            </div>
             <label className="account-history-search">
               <Search size={15} aria-hidden="true" />
               <input type="search" value={query} onChange={event => setQuery(event.target.value)}
@@ -287,7 +300,7 @@ export default function AccountManagement({ active = true, loginDialog = false }
               </span>
               <span className="account-history-copy">
                 <strong title={row.series_title}>{row.series_title}</strong>
-                <small>{t("看到第 ")}{t(row.vid_index || '?')}{t(" 集")}{t(row.total ? ` / 共 ${row.total} 集` : '')} · {Math.floor((row.currentTime || 0) / 60)}:{String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0')}</small>
+                <small>{isHistoryCompleted(row) && <span className="account-history-done">{t("已看完")}</span>}{t("看到第 ")}{t(row.vid_index || '?')}{t(" 集")}{t(row.total ? ` / 共 ${row.total} 集` : '')} · {Math.floor((row.currentTime || 0) / 60)}:{String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0')}</small>
                 <small>{t(row.updatedAt ? new Date(row.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '时间未知')}</small>
               </span>
               <span className="account-history-action"><Play size={14} />{t("继续观看")}</span>

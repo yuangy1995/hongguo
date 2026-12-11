@@ -42,6 +42,9 @@
 
 .player-controls-menu .player-picture-mode { margin-top: 12px; }
 .player-controls-menu .player-picture-mode select { width: 100px; }
+.player-controls-menu .player-sleep-timer { margin-top: 10px; }
+.player-controls-menu .player-sleep-timer select { width: 104px; }
+.player-controls button.player-sleep-badge { padding-inline: 8px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .player-controls-menu { max-height: min(70vh, 480px); overflow-y: auto; overscroll-behavior: contain; }
 

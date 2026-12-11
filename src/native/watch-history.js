@@ -9,7 +9,7 @@ function isWatched(record) {
     && Number.isFinite(record.updatedAt) && Number.isInteger(record.vid_index) && record.vid_index > 0;
 }
 
-function listHistory(series, playback, showSequels = true) {
+function listHistory(series, playback) {
   const watched = series.filter(item => isWatched(playback[item.series_id]));
   const latestByFamily = new Map();
   for (const item of watched) {
@@ -18,12 +18,6 @@ function listHistory(series, playback, showSequels = true) {
   }
   return watched.map(item => {
     const record = playback[item.series_id];
-    const candidates = record.sequels;
-    const sequels = showSequels && Array.isArray(candidates)
-      ? findSequels(item, candidates, latestByFamily.get(familyKey(item)) || 0) : [];
-    const confirmedIds = new Set(sequels.map(candidate => String(candidate.series_id)));
-    const seen = new Set(record.seenSequelIds || []);
-    const unreadSequelIds = sequels.filter(candidate => !seen.has(candidate.series_id)).map(candidate => candidate.series_id);
     const total = Math.max(totalEpisodes(item), record.knownTotal || 0);
     const family = familyKey(item), season = seasonOf(item);
     const episode = playbackEpisode(item, record);
@@ -35,14 +29,12 @@ function listHistory(series, playback, showSequels = true) {
         : record.completedEpisode === total),
       vid_index: episode?.vid_index || record.vid_index, episode_id: record.episode_id || episode?.vid || '',
       currentTime: record.currentTime, updatedAt: record.updatedAt,
-      unreadEpisodes: record.unreadEpisodes || 0, sequels, unreadSequelIds,
-      similarSeries: showSequels ? findSimilarSeries(item, [...(record.similarSeries || []), ...(record.sequels || []), ...watched])
-        .filter(candidate => !confirmedIds.has(candidate.series_id)) : [],
-      hasUpdates: record.unreadEpisodes > 0 || unreadSequelIds.length > 0,
+      unreadEpisodes: record.unreadEpisodes || 0, sequels: [], unreadSequelIds: [], similarSeries: [],
+      hasUpdates: (record.unreadEpisodes || 0) > 0,
       family, season, isLatestSeason: !family || season === latestByFamily.get(family),
       hasHigherSeason: !!family && season < latestByFamily.get(family),
       lastCheckedAt: record.lastCheckedAt || 0, lastCheckError: record.lastCheckError || '',
-      lastEpisodeCheckError: record.lastEpisodeCheckError || '', lastSequelCheckError: record.lastSequelCheckError || '',
+      lastEpisodeCheckError: record.lastEpisodeCheckError || '', lastSequelCheckError: '',
     };
   }).sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -84,7 +76,7 @@ function applyEpisodeUpdate(record, oldSeries, freshSeries, now = Date.now()) {
   const acknowledgedTotal = record.acknowledgedTotal ?? baseline;
   return { ...bindPlaybackEpisodes(record, oldSeries), knownTotal, acknowledgedTotal,
     unreadEpisodes: Math.max(0, knownTotal - acknowledgedTotal), lastCheckedAt: now,
-    lastEpisodeCheckError: '', lastCheckError: record.lastSequelCheckError || '' };
+    lastEpisodeCheckError: '', lastCheckError: '' };
 }
 
 const SEASON_TITLE_CACHE = new Map();
@@ -165,77 +157,11 @@ function seasonOf(series) {
   return parsed.invalid ? 0 : parsed.season;
 }
 
-function findSequels(series, candidates, afterSeason = 0) {
-  if (sourceOf(String(series.series_id)) !== 'hongguo') return findTitleSequels(series, candidates, afterSeason);
-  const current = officialMember(series);
-  if (!current?.season) return [];
-  const candidateIds = new Set(candidates.map(item => String(item.series_id)));
-  return series.officialSeasons.filter(member => member.playable && candidateIds.has(member.series_id)
-    && member.season > Math.max(current.season, afterSeason))
-    .sort((a, b) => a.season - b.season).slice(0, 10);
-}
-
-function findTitleSequels(series, candidates, afterSeason = 0) {
-  const current = seasonTitle(series.series_title);
-  const source = sourceOf(String(series.series_id));
-  if (!current.base || current.invalid || !source) return [];
-  const seen = new Set([String(series.series_id)]);
-  return candidates.filter(candidate => {
-    const id = String(candidate.series_id || '');
-    const next = seasonTitle(candidate.series_title);
-    if (seen.has(id) || sourceOf(id) !== source || !next.explicit || next.invalid || next.base !== current.base || next.season <= Math.max(current.season, afterSeason)) return false;
-    seen.add(id);
-    return true;
-  }).sort((a, b) => seasonTitle(a.series_title).season - seasonTitle(b.series_title).season)
-    .slice(0, 10).map(candidate => ({ series_id: String(candidate.series_id), series_title: String(candidate.series_title) }));
-}
-
-function sequelKeyword(series) { return seasonTitle(series.series_title).base; }
-
-function similarTitles(left, right) {
-  const a = Array.from(left), b = Array.from(right), length = Math.max(a.length, b.length);
-  // shortcut: at most two edits and 20% of the title; broader renames need source metadata.
-  const limit = Math.min(2, Math.floor(length / 5));
-  if (Math.min(a.length, b.length) < 4 || length > 200 || Math.abs(a.length - b.length) > limit) return false;
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    if (Math.min(...current) > limit) return false;
-    previous = current;
-  }
-  return previous[b.length] <= limit;
-}
-
-function findSimilarSeries(series, candidates) {
-  const current = seasonTitle(series?.series_title), family = familyKey(series);
-  const source = sourceOf(String(series?.series_id || ''));
-  if (!source || !current.base || current.invalid) return [];
-  const normalize = title => title.replace(/[\p{P}\p{S}]/gu, '').replace(/[零〇一二三四五六七八九十百两\d]+/g, '#');
-  const title = normalize(current.base);
-  const seen = new Set([String(series.series_id)]), results = [];
-  const latest = new Map(candidates.map(candidate => [String(candidate?.series_id || ''), candidate]));
-  for (const candidate of latest.values()) {
-    const id = String(candidate?.series_id || ''), next = seasonTitle(candidate?.series_title);
-    if (seen.has(id) || sourceOf(id) !== source || next.invalid || (family && familyKey(candidate) === family) || series.officialSeasons?.some(member => member.series_id === id)) continue;
-    if (title !== normalize(next.base) && !similarTitles(title, normalize(next.base))) continue;
-    seen.add(id);
-    results.push({ series_id: id, series_title: String(candidate.series_title) });
-    if (results.length === 5) break;
-  }
-  return results;
-}
-
-function acknowledge(record, snapshot, sequels = record.sequels || []) {
+function acknowledge(record, snapshot) {
   const knownTotal = record.knownTotal || 0;
   const visibleTotal = snapshot ? Number(snapshot.total) || 0 : knownTotal;
   const acknowledgedTotal = Math.max(record.acknowledgedTotal || 0, Math.min(knownTotal, visibleTotal));
-  const knownIds = new Set(sequels.map(item => item.series_id));
-  const visibleIds = snapshot ? (Array.isArray(snapshot.sequelIds) ? snapshot.sequelIds : []) : [...knownIds];
-  return { ...record, acknowledgedTotal, unreadEpisodes: Math.max(0, knownTotal - acknowledgedTotal),
-    seenSequelIds: [...new Set([...(record.seenSequelIds || []), ...visibleIds.filter(id => knownIds.has(id))])] };
+  return { ...record, acknowledgedTotal, unreadEpisodes: Math.max(0, knownTotal - acknowledgedTotal) };
 }
 
-module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, bindPlaybackEpisodes, playbackEpisode, seasonTitle, sourceOf, familyKey, seasonOf, setOfficialSeasons, findSequels, findTitleSequels, findSimilarSeries, sequelKeyword, acknowledge };
+module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, bindPlaybackEpisodes, playbackEpisode, seasonTitle, sourceOf, familyKey, seasonOf, setOfficialSeasons, acknowledge };

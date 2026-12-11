@@ -1,4 +1,5 @@
 export const ENHANCEMENT_MODES = ['original', 'sharpen', 'anime4k'];
+export const DEFAULT_COLOR_ADJUSTMENT = Object.freeze({ brightness: 100, contrast: 100, saturate: 100, warmth: 0 });
 
 export function normalizeEnhancement(value) {
   const strength = Number(value?.strength);
@@ -6,6 +7,39 @@ export function normalizeEnhancement(value) {
     mode: ENHANCEMENT_MODES.includes(value?.mode) ? value.mode : 'original',
     strength: Number.isFinite(strength) ? Math.max(0, Math.min(100, strength)) : 50,
   };
+}
+
+export function normalizeColorAdjustment(value) {
+  const clamp = (raw, min, max, fallback) => {
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.round(Math.max(min, Math.min(max, n))) : fallback;
+  };
+  return {
+    brightness: clamp(value?.brightness, 50, 150, 100),
+    contrast: clamp(value?.contrast, 50, 150, 100),
+    saturate: clamp(value?.saturate, 0, 200, 100),
+    warmth: clamp(value?.warmth, -50, 50, 0),
+  };
+}
+
+export function isDefaultColorAdjustment(value) {
+  const c = normalizeColorAdjustment(value);
+  return c.brightness === 100 && c.contrast === 100 && c.saturate === 100 && c.warmth === 0;
+}
+
+export function buildVideoFilterCss({ sharpenFilterId = '', color } = {}) {
+  const parts = [];
+  if (sharpenFilterId) parts.push(`url(#${sharpenFilterId})`);
+  const c = normalizeColorAdjustment(color);
+  if (c.brightness !== 100) parts.push(`brightness(${(c.brightness / 100).toFixed(2)})`);
+  if (c.contrast !== 100) parts.push(`contrast(${(c.contrast / 100).toFixed(2)})`);
+  if (c.saturate !== 100) parts.push(`saturate(${(c.saturate / 100).toFixed(2)})`);
+  if (c.warmth > 0) {
+    parts.push(`sepia(${(c.warmth / 100 * 0.45).toFixed(3)})`);
+  } else if (c.warmth < 0) {
+    parts.push(`hue-rotate(${Math.round(c.warmth * 0.35)}deg)`);
+  }
+  return parts.join(' ');
 }
 
 export function effectiveEnhancementMode(mode, { requiresOptIn, optedIn, suspended }) {

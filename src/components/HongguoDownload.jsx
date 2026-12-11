@@ -11,7 +11,6 @@ import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 
 function HongguoDownload({ onNavigate, active = true }) {
   useLanguage();
-  const mobile = window.electronAPI.platform === 'android';
   const { sources: mediaSources, revision: sourceRevision } = useMediaSources();
   const [tab, setTab] = useState('search'); // 'search' | 'input'
   const [inputUrl, setInputUrl] = useState('');
@@ -39,7 +38,6 @@ function HongguoDownload({ onNavigate, active = true }) {
   const [downloadQuality, setDownloadQuality] = useState('auto');
   const [qualityLoading, setQualityLoading] = useState(true);
   const [openingPlayer, setOpeningPlayer] = useState(false);
-  const playPending = useRef(false);
   const firstPlayable = seriesData?.episodes.find((ep) => !ep.locked);
   // 评论/弹幕/剧评仅红果来源可取（取数函数都以纯数字 ID 为前置校验）；其它来源隐藏导出勾选。
   const isHongguoSource = /^\d{6,30}$/.test(String(seriesData?.series_id || ''));
@@ -65,7 +63,7 @@ function HongguoDownload({ onNavigate, active = true }) {
   }, [seriesData, seriesDescription]);
 
   useEffect(() => () => { resolveRequest.current++; }, []);
-  useEffect(() => { if (!active) { resolveRequest.current++; playPending.current = false; setLoading(false); pendingResolve.current = null; } }, [active]);
+  useEffect(() => { if (!active) { resolveRequest.current++; setLoading(false); pendingResolve.current = null; } }, [active]);
   useEffect(() => {
     resolveRequest.current++; pendingResolve.current = null; setLoading(false);
     setSeriesData(current => current?.series_id?.startsWith('custom:') ? null : current);
@@ -122,19 +120,8 @@ function HongguoDownload({ onNavigate, active = true }) {
   };
 
   // 搜索选中一部剧后：复用既有的选集下载界面
-  const handleSeriesFromSearch = async (data, viewDetails = false) => {
+  const handleSeriesFromSearch = async (data) => {
     if (searchVersion !== resolveRequest.current) return;
-    if (mobile && !viewDetails) {
-      if (playPending.current) return;
-      const first = data.episodes.find(ep => !ep.locked);
-      if (!first) throw new Error('来源尚未开放可播放集数');
-      playPending.current = true;
-      try {
-        const result = await window.electronAPI.playSeries({ seriesId: data.series_id, resume: true });
-        if (!result?.success) throw new Error(result?.error || '打开播放器失败，请重试');
-      } finally { playPending.current = false; }
-      return;
-    }
     resolveRequest.current++;
     setLoading(false);
     setRangeInput('');
@@ -323,8 +310,7 @@ function HongguoDownload({ onNavigate, active = true }) {
             <Film size={32} />
           </div>
           <div className="hero-text">
-            <h2>{t(mobile ? "找到下一部好剧" : "搜索与下载")}</h2>
-            {mobile && <p>{t("搜到就能看，也可单独查看详情、选择下载。")}</p>}
+            <h2>{t("搜索与下载")}</h2>
           </div>
         </div>
 
@@ -353,7 +339,6 @@ function HongguoDownload({ onNavigate, active = true }) {
         <SearchPanel
           active={active && tab === 'search'}
           onSelectSeries={handleSeriesFromSearch}
-          onViewSeries={mobile ? data => handleSeriesFromSearch(data, true) : undefined}
           onSwitchToInput={() => switchTab('input')}
         />
       </div>

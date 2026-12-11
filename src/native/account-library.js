@@ -139,6 +139,8 @@ function mergeFavoriteRows(shelfRows, folderRows) {
 }
 
 function createAccountLibrary({ request, cleanText, cleanCover, now, signal, userId = () => '' }) {
+  let latestFavoriteFolders = [];
+
   function parseShelfRows(payload) {
     const data = checkResponse(payload);
     // 官方新版接口在空书架或旧 info/v1 停用时返回 code:0 + data:null，按空书架处理。
@@ -208,6 +210,7 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
       if (!Number.isSafeInteger(next) || next <= offset) break;
       offset = next;
     }
+    latestFavoriteFolders = folders;
     const items = [];
     for (const folder of folders) {
       let itemOffset = 0;
@@ -377,14 +380,112 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
   const writes = new Set();
 
   return {
+    favoriteFolders() {
+      return latestFavoriteFolders.map(folder => ({ ...folder }));
+    },
     async read(kind) {
       if (!readers.has(kind)) throw new Error('无效的账号列表');
       return readers.get(kind)();
     },
-    async change({ kind, seriesId, episodeId, reservationId, value, online = false, reservationSeries = false }) {
+    async change({ kind, seriesId, episodeId, reservationId, value, online = false, reservationSeries = false, action = '', targetFolderId = '' }) {
+      const movingFolder = kind === 'favorite' && action === 'moveFolder';
       const fromSeries = kind === 'reservation' && reservationSeries === true;
       const removeReleased = kind === 'reservation' && online === true;
       const reservationKey = removeReleased ? reservationId || seriesId : reservationId;
+      if (movingFolder) {
+        const normalizedFolderId = String(targetFolderId || '').trim();
+        if (!isId(seriesId) || (normalizedFolderId && !isId(normalizedFolderId))) {
+          throw new Error('收藏夹移动参数无效');
+        }
+        if (writes.has('favorite')) throw new Error('账号操作正在处理或类型无效');
+        writes.add('favorite');
+        try {
+          const previousItems = await readFavorites();
+          const row = previousItems.find(item => item.id === seriesId) || null;
+          if (!row) throw new Error('该剧尚未加入云端收藏，无法移动收藏夹');
+          if (normalizedFolderId && !latestFavoriteFolders.some(folder => folder.id === normalizedFolderId)) {
+            throw new Error('目标收藏夹不存在，请刷新后重试');
+          }
+          const currentMemberships = Array.isArray(row.folderMemberships) ? row.folderMemberships : [];
+          const currentFolderIds = [...new Set(currentMemberships.map(m => String(m.folderId || '')).filter(isId))];
+          const toRemove = currentMemberships.filter(m => isId(String(m.folderId || '')) && String(m.folderId) !== normalizedFolderId);
+          const needAdd = !!normalizedFolderId && !currentFolderIds.includes(normalizedFolderId);
+          const needEnsureShelf = !normalizedFolderId && row.onShelf !== true;
+          if (!toRemove.length && !needAdd && !needEnsureShelf) {
+            return { entry: row, items: previousItems };
+          }
+          let writeError = null;
+          const runFolderWrite = async (targetPath, payloadBody) => {
+            try {
+              checkResponse(await request(targetPath, {}, payloadBody), ['0']);
+            } catch (error) {
+              if (error?.status === 401) throw error;
+              writeError ||= error;
+            }
+          };
+          if (needEnsureShelf) {
+            await runFolderWrite(FAVORITE_WRITE, {
+              is_cancelled: false,
+              update_bookshelf_video_list: [{
+                book_id: seriesId, book_type: Math.max(1, Math.floor(Number(row.bookType) || 2)), modify_time: now(), video_shelf_operate_type: 0,
+              }],
+              shark_extra: {
+                enter_from: 'MainFragmentActivity', previous_page: '',
+                page_list: 'MainFragmentActivity', is_active_behavior: 'true', inactive_type: '0',
+              },
+            });
+          }
+          if (needAdd) {
+            const targetItemId = String(row.itemId || seriesId);
+            await runFolderWrite(FAVORITE_FOLDER_ITEM_WRITE, {
+              operators: [{
+                operate_type: 1,
+                item_id: targetItemId,
+                folder_id: JSON.rawJSON(normalizedFolderId),
+                book_type: Math.max(1, Math.floor(Number(row.bookType) || 2)),
+                content_type: Math.max(1, Math.floor(Number(row.contentType) || 1)),
+              }],
+            });
+          }
+          if (toRemove.length) {
+            const grouped = new Map();
+            for (const membership of toRemove) {
+              const targetItemId = String(membership.itemId || row.itemId || seriesId);
+              const fid = String(membership.folderId || '');
+              if (!isId(targetItemId) || !isId(fid)) continue;
+              const bucket = grouped.get(targetItemId) || { ids: [], meta: membership };
+              if (!bucket.ids.includes(fid)) bucket.ids.push(fid);
+              grouped.set(targetItemId, bucket);
+            }
+            for (const [targetItemId, { ids, meta }] of grouped) {
+              await runFolderWrite(FAVORITE_FOLDER_ITEM_WRITE, {
+                operators: ids.map(fid => ({
+                  operate_type: 2,
+                  item_id: targetItemId,
+                  folder_id: JSON.rawJSON(fid),
+                  book_type: Math.max(1, Math.floor(Number(meta.bookType ?? row.bookType) || 2)),
+                  content_type: Math.max(1, Math.floor(Number(meta.contentType ?? row.contentType) || 1)),
+                })),
+              });
+            }
+          }
+          const removedIds = new Set(toRemove.map(m => String(m.folderId || '')).filter(isId));
+          for (const wait of [0, 700, 1600]) {
+            if (wait) await delay(wait, undefined, { signal });
+            const confirmedItems = await readFavorites();
+            const confirmedRow = confirmedItems.find(item => item.id === seriesId) || null;
+            const confirmedFolderIds = Array.isArray(confirmedRow?.folderIds) ? confirmedRow.folderIds.map(String) : [];
+            const confirmed = normalizedFolderId
+              ? (!!confirmedRow && confirmedFolderIds.includes(normalizedFolderId)
+                && [...removedIds].every(fid => !confirmedFolderIds.includes(fid)))
+              : (confirmedRow?.onShelf === true && confirmedFolderIds.length === 0);
+            if (confirmed) return { entry: confirmedRow, items: confirmedItems };
+          }
+          throw writeError || new Error('红果云端尚未确认收藏夹移动，请刷新后重试');
+        } finally {
+          writes.delete('favorite');
+        }
+      }
       if (typeof value !== 'boolean' || (kind === 'reservation'
         ? typeof online !== 'boolean' || (removeReleased && value) || !isId(reservationKey)
           || (fromSeries && (online || !isId(seriesId)))

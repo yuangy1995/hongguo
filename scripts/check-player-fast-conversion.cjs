@@ -16,7 +16,7 @@ const ready = async options => {
     try { await run(); console.log('PASS ' + name); }
     catch (error) { failures++; console.error('FAIL ' + name + ': ' + error.stack); }
   };
-  await test('desktop menu explains GPU conversion and Android keeps its two modes', async () => {
+  await test('desktop menu explains GPU conversion without stale Android decoder branch', async () => {
     const ui = await ready();
     try {
       assert.equal(decoder(ui).props.value, 'auto');
@@ -33,10 +33,7 @@ const ready = async options => {
         '视频输入或存储不可用，转换已停止，原视频已保留']) assert.ok(english[message]);
     } finally { ui.unmount(); }
     const controls = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/components/PlayerControls.jsx'), 'utf8');
-    const androidDecoder = controls.slice(controls.indexOf('{onDecoderChange &&'), controls.indexOf('</label>', controls.indexOf('{onDecoderChange &&')) + 8);
-    assert.match(androidDecoder, /<option value="auto">/);
-    assert.match(androidDecoder, /<option value="software">/);
-    assert.doesNotMatch(androidDecoder, /value="hardware"/, 'Android must keep only system and software decoder modes');
+    assert.equal(controls.includes('onDecoderChange'), false, 'Desktop PlayerControls should not retain Android-only decoder selector');
   });
   await test('auto and GPU conversion save only the backend preference without interrupting playback', async () => {
     const storage = new Map();

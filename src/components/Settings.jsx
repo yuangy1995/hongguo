@@ -91,6 +91,9 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     background_compat_transcode: false,
+    auto_next_season: false,
+    minimize_to_tray: false,
+    tray_pause_on_hide: true,
     ...value,
   });
 
@@ -136,7 +139,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     void refreshSettings();
   }, [active]);
 
-  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_sequels_enabled', 'watch_notifications_enabled', 'search_app_enabled', 'app_updates_enabled'];
+  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
 
   const flushPendingSave = async () => {
     clearTimeout(debounceTimer.current);
@@ -356,9 +359,9 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
           {pictureModeError && <p className="appearance-error" role="alert">{t(pictureModeError)}</p>}
         </div>
       </section>
-      {window.electronAPI.platform !== 'android' && <section className="settings-card" aria-label={t('小窗模式')} hidden={section !== 'playback'}>
+      <section className="settings-card" aria-label={t('小窗模式')} hidden={section !== 'playback'}>
         <StealthWakeRegion active={active && section === 'playback'} focusRequest={wakeRegionFocus} />
-      </section>}
+      </section>
       <div className="settings-source-cards" hidden={section !== 'network'}>
         <BuiltinSources />
         <SourcePackSettings />
@@ -369,17 +372,18 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
           <span className="settings-label">{t("播放与缓存")}</span>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.cache_next_episode !== false} onChange={event => update('cache_next_episode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存后续 2 集")}<em>{t("开始播放后最多预取接下来两集可在线播放的分集，减少连续切集等待；会使用网络流量。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.compat_mode !== false} onChange={event => update('compat_mode', event.target.checked)} /><span className="proxy-switch-text">{t("自动兼容模式")}<em>{t("无法解码时尝试转码播放，解决部分黑屏有声问题。")}</em></span></label>
-          {window.electronAPI.platform !== 'android' && (
-            <>
-              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播放页关灯模式")} checked={settings.lights_off_mode === true} onChange={event => update('lights_off_mode', event.target.checked)} /><span className="proxy-switch-text">{t("播放页关灯模式")}<em>{t("默认关闭。勾选立即生效：在播放页显示关灯／开灯按钮，可一键压暗周围界面、聚焦视频画面；取消勾选即隐藏该按钮。")}</em></span></label>
-              <label className="proxy-switch-row"><input type="checkbox" aria-label={t("缓存时后台预转码")} checked={settings.background_compat_transcode === true} onChange={event => update('background_compat_transcode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存时后台预转码")}<em>{t("默认关闭。勾选立即生效：配合“缓存后续 2 集”，播放当前集时在后台把后续分集提前转为 H.264 兼容格式，切集直接播放（单任务低占用，不抢当前集）。")}</em></span></label>
-            </>
-          )}
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("跨季自动连播")} checked={settings.auto_next_season === true} onChange={event => update('auto_next_season', event.target.checked)} /><span className="proxy-switch-text">{t("跨季自动连播")}<em>{t("默认关闭。播完当前季最后一集时，自动查询官方系列剧并续播下一季；下一季待上线时会弹出提示。")}</em></span></label>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("播放页关灯模式")} checked={settings.lights_off_mode === true} onChange={event => update('lights_off_mode', event.target.checked)} /><span className="proxy-switch-text">{t("播放页关灯模式")}<em>{t("默认关闭。勾选立即生效：在播放页显示关灯／开灯按钮，可一键压暗周围界面、聚焦视频画面；取消勾选即隐藏该按钮。")}</em></span></label>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("缓存时后台预转码")} checked={settings.background_compat_transcode === true} onChange={event => update('background_compat_transcode', event.target.checked)} /><span className="proxy-switch-text">{t("缓存时后台预转码")}<em>{t("默认关闭。勾选立即生效：配合“缓存后续 2 集”，播放当前集时在后台把后续分集提前转为 H.264 兼容格式，切集直接播放（单任务低占用，不抢当前集）。")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("看完自动删除")} checked={settings.auto_delete_watched === true} onChange={event => {
             if (event.target.checked) setConfirmAutoDelete(true);
             else update('auto_delete_watched', false);
           }} /><span className="proxy-switch-text">{t("看完自动删除")}<em>{t("看完一集后，将永久删除该集已下载的视频、在线播放缓存和转码缓存。需要时可重新下载。")}</em></span></label>
-          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("优先使用红果 App 搜索")} checked={settings.search_app_enabled === true} onChange={event => update('search_app_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("优先使用红果 App 搜索")}<em>{t("失败或空结果自动回退官网；关闭此项时，官网无匹配或不可用仍会尝试 App 备用搜索。")}</em></span></label>
+        </div>
+        <div className="settings-group" hidden={section !== 'playback'}>
+          <span className="settings-label">{t("系统托盘与后台常驻")}</span>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("关闭主窗口时最小化到系统托盘")} checked={settings.minimize_to_tray === true} onChange={event => update('minimize_to_tray', event.target.checked)} /><span className="proxy-switch-text">{t("关闭主窗口时最小化到系统托盘")}<em>{t("默认关闭。开启后在系统托盘常驻图标，点击关闭按钮将隐藏到托盘并支持快速切换隐身小窗与老板键；可在托盘菜单彻底退出。")}</em></span></label>
+          <label className="proxy-switch-row"><input type="checkbox" aria-label={t("隐藏到托盘时自动暂停播放")} checked={settings.tray_pause_on_hide !== false} disabled={settings.minimize_to_tray !== true} onChange={event => update('tray_pause_on_hide', event.target.checked)} /><span className="proxy-switch-text">{t("隐藏到托盘时自动暂停播放")}<em>{t("默认开启。窗口隐藏到系统托盘时自动暂停视频播放，避免后台继续出声。")}</em></span></label>
         </div>
         <div className="settings-group" hidden={section !== 'playback'}>
           <span className="settings-label">{t("弹幕按钮设置")}</span>
@@ -416,7 +420,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
           </div>
           <p className="settings-hint">{t("文件将保存到 ")}<code>{t("下载目录/红果短剧/剧名/")}</code>{t(" 下")}</p>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("普通下载保存整剧资料")} checked={settings.download_metadata === true}
-            onChange={event => update('download_metadata', event.target.checked)} /><span className="proxy-switch-text">{t("普通下载保存整剧资料")}<em>{t("自动随视频保存封面、简介和 tvshow.nfo，不生成分集 NFO。可将下载目录设为已挂载的 NAS，程序会自动建剧名文件夹，无需再使用“下载到 NAS”。普通下载仍遵循看完自动删除设置。")}</em></span></label>
+            onChange={event => update('download_metadata', event.target.checked)} /><span className="proxy-switch-text">{t("普通下载保存整剧资料")}<em>{t("自动随视频保存封面、简介和 tvshow.nfo，不生成分集 NFO。可将下载目录设为已挂载的 NAS，程序会自动建剧名文件夹。普通下载仍遵循看完自动删除设置。")}</em></span></label>
         </div>
 
         <div className="settings-group" hidden={section !== 'downloads'}>
@@ -484,7 +488,6 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
         <div className="settings-group" hidden={section !== 'updates'}>
           <span className="settings-label">{t("追剧提醒")}</span>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.watch_updates_enabled !== false} onChange={event => update('watch_updates_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("自动检查新集")}<em>{t("应用运行期间，每部剧约 6 小时检查一次；列表较多时分批检查")}</em></span></label>
-          <label className="proxy-switch-row"><input type="checkbox" checked={settings.watch_sequels_enabled !== false} onChange={event => update('watch_sequels_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("查找疑似新一季")}<em>{t("约每天按剧名搜索一次，仅提示同名且季数更高的剧；可能遗漏或误报")}</em></span></label>
           <label className="proxy-switch-row"><input type="checkbox" checked={settings.watch_notifications_enabled === true} onChange={event => update('watch_notifications_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("发送系统通知")}<em>{t("默认关闭。开启后还需允许 macOS 通知；关闭不影响观看记录红点")}</em></span></label>
           <SoftStatusBars active={settings.watch_updates_enabled !== false} values={[36, 58, 72, 64, 88, 78, 90]} />
         </div>

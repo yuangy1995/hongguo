@@ -55,11 +55,10 @@ context.runSearchSniff = keyword => search(keyword);
 const ipc = (name, ...args) => handlers[name]({}, ...args);
 const rows = async () => (await ipc('get-watch-history')).results;
 function reset(settings = {}) {
-  store.saveSettings({ root, watch_sequels_enabled: false, ...settings });
+  store.saveSettings({ root, ...settings });
   store.saveSeries([series(), { ...series(), series_id: '1000003', series_title: '仅打开' }]);
   store.savePlayback({});
   context.loadSeriesRegistry();
-  vm.runInContext('historySequelCache.clear()', context);
   fetchDetail = async id => { assert.equal(id, sid); return series(); };
   search = async () => ({ success: true, results: [] });
   events.length = notifications.length = 0;
@@ -144,17 +143,18 @@ async function check(name, fn) {
     assert.equal((await rows())[0].completed, false);
   });
   await check('manual refresh updates stored episodes and preserves acknowledged updates', async () => {
-    store.saveSettings({ root, watch_updates_enabled: false, watch_sequels_enabled: true });
+    store.saveSettings({ root, watch_updates_enabled: false });
     await ipc('save-playback-position', sid, 2, 12);
     fetchDetail = async () => series(5);
-    search = async () => ({ success: true, results: [sequel] });
+    let searched = false;
+    search = async () => { searched = true; return { success: true, results: [sequel] }; };
     const result = await ipc('refresh-watch-history');
     assert.equal(result.success, true);
     assert.equal(result.checked, 1, 'manual refresh must work when background checks are disabled');
     assert.equal(result.failed, 0);
+    assert.equal(searched, false, 'background refresh no longer performs heuristic sequel searches');
     assert.equal(store.getSeries().find(item => item.series_id === sid).episodes.length, 5);
     assert.equal((await rows())[0].unreadEpisodes, 2);
-    assert.equal((await rows())[0].sequels[0].series_id, sequel.series_id);
     assert.equal((await rows())[0].hasUpdates, true);
     await ipc('save-playback-position', sid, 3, 24);
     assert.equal((await rows())[0].hasUpdates, true, 'regular position saves must retain the red dot');
@@ -169,27 +169,20 @@ async function check(name, fn) {
     assert.ok(events.some(event => event.name === 'watch-history-updated'));
   });
   await check('refresh never rolls back a save or acknowledgement during network waits', async () => {
-    store.saveSettings({ root, watch_sequels_enabled: true });
     await ipc('save-playback-position', sid, 1, 10);
-    const detail = deferred(), searching = deferred(), candidates = deferred();
+    const detail = deferred();
     fetchDetail = () => detail.promise;
-    search = () => { searching.resolve(); return candidates.promise; };
     const refreshing = ipc('refresh-watch-history');
     await ipc('save-playback-position', sid, 2, 22);
-    detail.resolve(series(5));
-    await searching.promise;
     await ipc('save-playback-position', sid, 3, 39);
-    await ipc('acknowledge-watch-updates', sid);
     const latest = clone(store.getPlayback()[sid]);
-    candidates.resolve({ success: true, results: [sequel] });
+    detail.resolve(series(5));
     assert.equal((await refreshing).checked, 1);
     const position = await ipc('get-playback-position', sid);
     assert.equal(position.vid_index, latest.vid_index);
     assert.equal(position.currentTime, latest.currentTime);
     assert.equal(position.updatedAt, latest.updatedAt);
-    assert.equal(position.acknowledgedTotal, latest.acknowledgedTotal);
     assert.equal(position.unreadEpisodes, 2);
-    assert.equal(position.sequels[0].series_id, sequel.series_id);
   });
   await check('refresh preserves a longer episode list registered during the network wait', async () => {
     assert.equal((await ipc('save-playback-position', sid, 1, 10)).success, true);
@@ -207,26 +200,19 @@ async function check(name, fn) {
     assert.equal(store.getPlayback()[sid].knownTotal, 5, 'slower refresh must not roll back the known total');
   });
   await check('acknowledging an older snapshot leaves later discoveries unread', async () => {
-    store.saveSettings({ root, watch_sequels_enabled: true });
     await ipc('save-playback-position', sid, 1, 10);
     fetchDetail = async () => series(5);
-    search = async () => ({ success: true, results: [sequel] });
     await ipc('refresh-watch-history');
     const viewed = (await rows())[0];
-    const laterSequel = { series_id: '1000004', series_title: '春日来信第三季' };
     fetchDetail = async () => series(6);
-    search = async () => ({ success: true, results: [sequel, laterSequel] });
-    vm.runInContext('historySequelCache.clear()', context);
     await ipc('refresh-watch-history');
     await ipc('acknowledge-watch-updates', sid, {
-      total: viewed.total, sequelIds: viewed.sequels.map(item => item.series_id),
+      total: viewed.total, sequelIds: [],
     });
     store.init(dataFile);
     const record = await ipc('get-playback-position', sid);
     assert.equal(record.acknowledgedTotal, 5);
     assert.equal(record.unreadEpisodes, 1);
-    assert.ok(record.seenSequelIds.includes(sequel.series_id));
-    assert.ok(!record.seenSequelIds.includes(laterSequel.series_id));
     assert.equal((await rows())[0].hasUpdates, true);
   });
   await check('background refresh preserves a longer dismissed registry until explicit resume', async () => {
@@ -259,30 +245,12 @@ async function check(name, fn) {
       assert.ok(history[0].lastCheckError);
     }
   });
-  await check('failed sequel search retains known sequels and still applies new episodes', async () => {
-    store.saveSettings({ root, watch_sequels_enabled: true });
-    await ipc('save-playback-position', sid, 1, 10);
-    search = async () => ({ success: true, results: [sequel] });
-    await ipc('refresh-watch-history');
-    await ipc('acknowledge-watch-updates', sid);
-    fetchDetail = async () => series(4);
-    search = async () => ({ success: false, error: 'search unavailable' });
-    vm.runInContext('historySequelCache.clear()', context);
-    const result = await ipc('refresh-watch-history');
-    assert.equal(result.checked, 1);
-    assert.equal(result.failed, 1);
-    const record = await ipc('get-playback-position', sid);
-    assert.equal(record.unreadEpisodes, 1);
-    assert.equal(record.sequels[0].series_id, sequel.series_id);
-    assert.ok(record.seenSequelIds.includes(sequel.series_id));
-    assert.match(record.lastCheckError, /search unavailable/);
-  });
-  await check('notifications are opt-in and deduplicated for episodes and sequels', async () => {
+  await check('notifications are opt-in and deduplicated for episodes', async () => {
     await ipc('save-playback-position', sid, 1, 10);
     fetchDetail = async () => series(4);
     await ipc('refresh-watch-history');
     assert.equal(notifications.length, 0, 'default must not notify');
-    store.saveSettings({ root, watch_notifications_enabled: true, watch_sequels_enabled: true });
+    store.saveSettings({ root, watch_notifications_enabled: true });
     await ipc('refresh-watch-history');
     assert.equal(notifications.length, 0, 'enabling notifications must not replay old discoveries');
     fetchDetail = async () => series(5);
@@ -291,18 +259,13 @@ async function check(name, fn) {
     assert.match(notifications[0].options.body, /5/);
     await ipc('refresh-watch-history');
     assert.equal(notifications.length, 1);
-    search = async () => ({ success: true, results: [sequel] });
-    vm.runInContext('historySequelCache.clear()', context);
-    await ipc('refresh-watch-history');
-    assert.equal(notifications.length, 2);
     await ipc('acknowledge-watch-updates', sid);
     await ipc('refresh-watch-history');
-    assert.equal(notifications.length, 2);
-    store.saveSettings({ root, watch_notifications_enabled: false, watch_sequels_enabled: false });
+    assert.equal(notifications.length, 1);
+    store.saveSettings({ root, watch_notifications_enabled: false });
     fetchDetail = async () => series(6);
     await ipc('refresh-watch-history');
-    assert.equal(notifications.length, 2);
-    assert.equal((await rows())[0].sequels.length, 0);
+    assert.equal(notifications.length, 1);
   });
   await check('play-series IPC forwards an explicit resume payload', async () => {
     assert.equal((await ipc('play-series', { seriesId: sid, vidIndex: 2, resume: true })).success, true);

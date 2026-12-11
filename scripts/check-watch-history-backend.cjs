@@ -43,30 +43,18 @@ function load(sid, { partial = false } = {}) {
   return { queries, run: () => handlers['refresh-watch-history']({}), record: () => playback[sid], cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-for (const [sourceName, sid] of [['xifan', 'xifan:1:2'], ['hema', 'hema:2']]) test(`background ${sourceName} refresh fills next missing season with bounded same-source searches`, async () => {
+for (const [sourceName, sid] of [['xifan', 'xifan:1:2'], ['hema', 'hema:2']]) test(`background ${sourceName} refresh checks episodes without heuristic sequel searches`, async () => {
   const h = load(sid);
   try {
     const result = await h.run();
     assert.equal(result.checked, 1); assert.equal(result.failed, 0);
-    assert.equal(h.queries.length, 3, 'base plus at most two supplemental queries');
-    assert.ok(h.queries.every(([source]) => source === sourceName));
-    assert.ok(h.queries.some(([, keyword]) => keyword === '春日来信第三季'));
-    assert.deepEqual(h.record().sequels.map(row => row.series_title), ['春日来信第三季', '春日来信第四季']);
+    assert.deepEqual(h.queries, [], 'background refresh must not perform heuristic title sequel searches');
+    assert.equal(h.record().lastCheckError, '');
   } finally { h.cleanup(); }
 });
 
-for (const sid of ['custom:fixture:2', 'unknown:2']) test(`background refresh skips unsupported sequel sources: ${sid}`, async () => {
+for (const sid of ['custom:fixture:2', 'unknown:2']) test(`background refresh handles non-official sources cleanly: ${sid}`, async () => {
   const h = load(sid);
   try { const result = await h.run(); assert.equal(result.checked, 1); assert.deepEqual(h.queries, []); assert.equal(h.record().lastCheckError, ''); }
   finally { h.cleanup(); }
-});
-
-test('partial background sequel lookup keeps local candidates and exposes incomplete check', async () => {
-  const h = load('hema:2', { partial: true });
-  try {
-    const result = await h.run(); assert.equal(result.checked, 1); assert.equal(result.failed, 1);
-    assert.match(h.record().lastCheckError, /续作检查.*未完成/);
-    assert.equal(h.record().lastSequelCheckAt, 1, 'partial result must not become a successful 24-hour checkpoint');
-    assert.deepEqual(h.record().sequels.map(row => row.series_title), ['春日来信第四季']);
-  } finally { h.cleanup(); }
 });

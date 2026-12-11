@@ -458,6 +458,10 @@ function createAccountService({
     librarySessionId() { return librarySession?.id || ''; },
     readLibrary(id, kind) { return libraryAction(id, library => library.read(kind)); },
     changeLibrary(id, change) { return libraryAction(id, library => library.change(change)); },
+    favoriteFolders(id) {
+      if (!librarySession || !id || librarySession.id !== id) return [];
+      return librarySession.library.favoriteFolders?.() || [];
+    },
 
     async completeWebLogin(cookie) {
       const attempt = ++loginGeneration;

@@ -20,8 +20,11 @@
 .release-title strong { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .release-title span { color: var(--text-secondary); font-size: 12px; }
 .release-source { display: inline-block; margin-inline-end: 8px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; font-size: 11px; }
+.release-badge { display: inline-block; margin-inline-end: 8px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; font-size: 11px; color: var(--text-secondary); }
+.release-badge-done { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.release-folder-select { min-height: 28px; max-width: 130px; padding: 3px 7px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg-input); color: var(--text-primary); font-size: 12px; }
 .release-library-heading { margin-top: 28px; font-size: 16px; font-weight: 600; }
-.release-row-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.release-row-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .release-row-actions button[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); }
 .release-undated { margin-top: 32px; }
 .release-undated h3 { font-size: 16px; font-weight: 600; }

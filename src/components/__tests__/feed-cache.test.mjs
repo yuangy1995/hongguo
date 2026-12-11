@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEED_CACHE_LIMIT, clearFeedCache, feedCacheKey, readFeedCache, writeFeedCache } from '../feedCache.mjs';
+import {
+  FEED_CACHE_LIMIT,
+  FEED_SNAPSHOT_KEY,
+  FEED_SNAPSHOT_MAX_AGE_MS,
+  clearFeedCache,
+  feedCacheKey,
+  readFeedCache,
+  readPersistedFeedSnapshot,
+  writeFeedCache,
+} from '../feedCache.mjs';
 
 const item = id => ({ series_id: String(id), series_title: `剧${id}` });
 
@@ -48,4 +57,28 @@ test('clearFeedCache drops every revision and source', () => {
   clearFeedCache();
   assert.equal(readFeedCache(feedCacheKey(1, 'hongguo', 'hot-drama')), null);
   assert.equal(readFeedCache(feedCacheKey(1, 'xifan', 'hot-drama')), null);
+});
+
+test('persisted feed snapshot hydrates cold starts, enforces TTL, and skips custom sources', () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, val) => store.set(key, String(val)),
+    removeItem: key => store.delete(key),
+  };
+  try {
+    clearFeedCache();
+    const now = 1_700_000_000_000;
+    writeFeedCache(feedCacheKey(1, 'hongguo', 'hot-drama', 'app'), [item(42)], now);
+    writeFeedCache(feedCacheKey(1, 'custom:11111111-2222-3333-4444-555555555555', 'hot-drama', 'app'), [item(99)], now);
+    assert.ok(store.has(FEED_SNAPSHOT_KEY));
+    const snap = readPersistedFeedSnapshot('hongguo', 'hot-drama', 'app', now + 1000);
+    assert.deepEqual(snap, { items: [item(42)], savedAt: now });
+    assert.equal(readPersistedFeedSnapshot('hongguo', 'hot-drama', 'app', now + FEED_SNAPSHOT_MAX_AGE_MS + 1), null);
+    assert.equal(readPersistedFeedSnapshot('custom:11111111-2222-3333-4444-555555555555', 'hot-drama', 'app', now), null);
+    clearFeedCache();
+    assert.equal(store.has(FEED_SNAPSHOT_KEY), false);
+  } finally {
+    delete globalThis.localStorage;
+  }
 });

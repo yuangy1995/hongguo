@@ -41,30 +41,29 @@ const players = () => nodes().filter(node => node.type === './components/Player'
 const immersiveFeeds = () => nodes().filter(node => node.type === './components/ImmersiveFeed');
 render();
 navigate('player'); assert.equal(players().length, 1);
-navigate('feed'); assert.equal(players().length, 0);
-navigate('settings'); assert.equal(players().length, 0, 'leaving feed must not remount a hidden player');
-navigate('player'); assert.equal(players().length, 1, 'returning to library explicitly mounts its player');
-navigate('settings'); assert.equal(players().length, 1, 'ordinary navigation preserves the existing retained-player behavior');
-assert.equal(players()[0].props.active, false);
-navigate('immersive'); assert.equal(immersiveFeeds().length, 1);
-navigate('settings'); assert.equal(immersiveFeeds().length, 1, 'ordinary navigation must retain immersive playback state');
+navigate('immersive'); assert.equal(players().length, 0); assert.equal(immersiveFeeds().length, 1);
+navigate('settings'); assert.equal(players().length, 0, 'leaving immersive must not remount a hidden player');
+assert.equal(immersiveFeeds().length, 1, 'ordinary navigation must retain immersive playback state');
 assert.equal(immersiveFeeds()[0].props.active, false);
 navigate('immersive'); assert.equal(immersiveFeeds().length, 1);
 assert.equal(immersiveFeeds()[0].props.active, true);
-console.log('PASS navigation: feed/library exclusivity without hidden playback remount');
+navigate('player'); assert.equal(players().length, 1, 'returning to library explicitly mounts its player');
+navigate('settings'); assert.equal(players().length, 1, 'ordinary navigation preserves the existing retained-player behavior');
+assert.equal(players()[0].props.active, false);
+console.log('PASS navigation: immersive/library exclusivity without hidden playback remount');
 
 (async () => {
   const { mount } = require('./check-player-resume.cjs');
   navigate('player');
   players()[0].props.onFloatingChange(true); render();
-  for (const page of ['download', 'manager', 'history', 'settings', 'feed']) {
+  for (const page of ['browse', 'download', 'calendar', 'manager', 'history', 'settings']) {
     navigate(page);
     assert.equal(players().length, 1, `${page} must retain the picture-in-picture player`);
     assert.equal(players()[0].props.active, false, 'background player must not capture page shortcuts');
   }
   players()[0].props.onFloatingChange(false); render();
-  navigate('player'); navigate('feed');
-  assert.equal(players().length, 0, 'ordinary feed navigation must retain its existing cleanup');
+  navigate('player'); navigate('immersive');
+  assert.equal(players().length, 0, 'immersive navigation must unmount the background player');
 
   for (const local of [true, false]) {
     const ui = mount({ local, episodeCount: 2, settings: { cache_next_episode: false },

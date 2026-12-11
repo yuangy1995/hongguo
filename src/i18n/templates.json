@@ -215,5 +215,13 @@
   "已取消收藏《{0}》": "Removed “{0}” from official favorites",
   "确定将《{0}》移动到“{1}”吗？": "Move “{0}” to “{1}”?",
   "已将《{0}》移动到“{1}”": "Moved “{0}” to “{1}”",
-  "已隐藏《{0}》": "Hidden “{0}”"
+  "已隐藏《{0}》": "Hidden “{0}”",
+  "余 {0} 集": "{0} ep left",
+  "看到第 {0} 集": "Ep {0}",
+  "已开启定时停止：{0}": "Sleep timer set: {0}",
+  "截图已保存：{0}": "Screenshot saved: {0}",
+  "截图失败：{0}": "Screenshot failed: {0}",
+  "播放卡顿，正在自动刷新续播（第 {0}/{1} 次）…": "Playback stalled; auto-retrying ({0}/{1})…",
+  "本季已播完，自动续播下一季：{0}": "Season finished; playing next season: {0}",
+  "本季已播完，下一季《{0}》待上线": "Season finished; next season “{0}” is upcoming"
 }

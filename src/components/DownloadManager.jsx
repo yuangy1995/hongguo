@@ -80,7 +80,6 @@ const EPISODE_STATUS_TEXT = {
 };
 
 function DownloadManager({ onNavigate, active = true }) {
-  const mobile = window.electronAPI?.platform === 'android';
   useLanguage();
   const skin = useSkin();
   const [colorView, setColorView] = useState(true);
@@ -131,33 +130,11 @@ function DownloadManager({ onNavigate, active = true }) {
   }, [active]);
 
   useEffect(() => {
-    const menu = moreActionsRef.current;
-    if (!mobile) {
-      if (!active) {
-        menu?.hidePopover?.();
-        usageNoticeRef.current?.hidePopover?.();
-      }
-      return;
+    if (!active) {
+      moreActionsRef.current?.hidePopover?.();
+      usageNoticeRef.current?.hidePopover?.();
     }
-    const close = () => { if (menu) menu.open = false; };
-    if (!active) { close(); return; }
-    const outside = event => { if (!menu?.contains(event.target)) close(); };
-    const escape = event => {
-      if (event.key !== 'Escape' || !menu?.open) return;
-      event.preventDefault(); event.stopPropagation();
-      close(); menu.querySelector('summary')?.focus();
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    document.addEventListener('keydown', escape);
-    window.addEventListener('blur', close);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', outside);
-      document.removeEventListener('keydown', escape);
-      window.removeEventListener('blur', close);
-    };
-  }, [active, mobile]);
+  }, [active]);
 
   const refresh = useCallback(async (verifyFiles = false) => {
     const request = ++requests.current.tasks;
@@ -697,7 +674,7 @@ function DownloadManager({ onNavigate, active = true }) {
   }, [scopedIds, taskById]);
   const allSelected = scopedTasks.length > 0 && scopedTasks.every(task => selected.has(task.id));
   const selectAll = () => setSelected(new Set(scopedTasks.map(task => task.id)));
-  const pageCount = Math.max(1, Math.ceil(mobile ? scopedIds.length / PAGE_SIZE : seriesGroups.length / SERIES_PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(seriesGroups.length / SERIES_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visibleGroups = seriesGroups.slice((currentPage - 1) * SERIES_PAGE_SIZE, currentPage * SERIES_PAGE_SIZE);
 
@@ -955,8 +932,6 @@ function DownloadManager({ onNavigate, active = true }) {
     );
   };
 
-  const MoreActions = mobile ? 'details' : 'div';
-  const StatusPill = mobile ? 'span' : 'button';
   const statusCounts = [
     ['active', '进行中', activeCount, Download],
     ['done', '已完成', completedCount, Check],
@@ -971,22 +946,22 @@ function DownloadManager({ onNavigate, active = true }) {
           <div className="dm-soft-overview-head">
             <div className="dm-stats">
               {statusCounts.map(([status, label, count, Icon]) =>
-                <StatusPill
-                  type={mobile ? undefined : 'button'}
+                <button
+                  type="button"
                   className={`dm-stat dm-stat-${status}`}
                   data-empty={count === 0}
                   key={status}
-                  onClick={mobile ? undefined : () => openStatusModal(status)}
-                  title={mobile ? undefined : t(`查看${label}任务列表`)}
+                  onClick={() => openStatusModal(status)}
+                  title={t(`查看${label}任务列表`)}
                 >
                   <Icon size={14} aria-hidden="true" />
                   <span>{t(label)}{' '}</span><strong><RollingNumber value={count} /></strong>
-                </StatusPill>)}
+                </button>)}
             </div>
             <div className="dm-soft-overview-actions">
-              {!mobile && <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
+              <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
                 <AlertCircle size={15} />{t("下载说明")}
-              </button>}
+              </button>
               <SoftVerticalSwitch
                 checked={colorView}
                 onChange={setColorView}
@@ -1011,33 +986,33 @@ function DownloadManager({ onNavigate, active = true }) {
           </div>
           <div className="dm-stats">
             {statusCounts.map(([status, label, count, Icon]) =>
-              <StatusPill
-                type={mobile ? undefined : 'button'}
+              <button
+                type="button"
                 className={`dm-stat dm-stat-${status}`}
                 data-empty={count === 0}
                 key={status}
-                onClick={mobile ? undefined : () => openStatusModal(status)}
-                title={mobile ? undefined : t(`查看${label}任务列表`)}
+                onClick={() => openStatusModal(status)}
+                title={t(`查看${label}任务列表`)}
               >
                 <Icon size={14} aria-hidden="true" />
                 <span>{t(label)}{' '}</span><strong>{t(count)}</strong>
-              </StatusPill>)}
+              </button>)}
           </div>
-          {!mobile && <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
+          <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
             <AlertCircle size={15} />{t("下载说明")}
-          </button>}
+          </button>
         </div>
       )}
 
-      <div id="dm-usage-notice" className={`dm-usage-notice${mobile ? '' : ' desktop-popover'}`}
-        ref={usageNoticeRef} popover={mobile ? undefined : 'auto'} role={mobile ? 'note' : 'dialog'}
-        aria-label={t(mobile ? "下载风险与使用倡议" : "下载说明")}>
-        {!mobile && <header className="dm-usage-heading">
+      <div id="dm-usage-notice" className="dm-usage-notice desktop-popover"
+        ref={usageNoticeRef} popover="auto" role="dialog"
+        aria-label={t("下载说明")}>
+        <header className="dm-usage-heading">
           <strong>{t("下载说明")}</strong>
           <button type="button" className="icon-btn" popovertarget="dm-usage-notice" popovertargetaction="hide" aria-label={t("关闭")}>
             <X size={16} />
           </button>
-        </header>}
+        </header>
         <p><strong>{t("临时故障会自动重试。")}</strong>{t("红果片源下载遇到断网、超时或传输不完整时，普通故障最多追加 3 次重试，分别等待 10、30、60 秒；注册拒绝或空响应最多追加 6 轮重试，分别等待 15、30、60、120、300、600 秒；来源暂不可用时等待 3、8、15 分钟。等待期间可停止或手动重试，但共享冷却可能让手动重试延后开始。权限限制、磁盘错误等需手动处理；重试后仍失败的任务会保留。")}</p>
         <p>{t("本软件用于学习研究，建议体验后 24 小时内自行删除；请勿冒充官方或以虚假授权名义收费。开源权利义务以 GPLv3 为准。上述倡议不代表获得平台或版权方授权，也不构成免责承诺。")}</p>
       </div>
@@ -1066,14 +1041,13 @@ function DownloadManager({ onNavigate, active = true }) {
           <Zap size={15} />
           {t(failedCount > 0 ? `重试失败 (${failedCount})` : '重试失败')}
         </button>
-        <MoreActions className="dm-more-actions" ref={mobile ? moreActionsRef : undefined}>
-          {mobile ? <summary>{t("更多操作")}</summary> : <button type="button" className="btn btn-outline" popovertarget="dm-more-menu">{t("更多操作")}<ChevronDown size={15} /></button>}
-          <div className={`dm-more-menu${mobile ? '' : ' desktop-popover'}`} id="dm-more-menu" popover={mobile ? undefined : 'auto'}
-            ref={!mobile ? moreActionsRef : undefined} onClick={event => {
+        <div className="dm-more-actions">
+          <button type="button" className="btn btn-outline" popovertarget="dm-more-menu">{t("更多操作")}<ChevronDown size={15} /></button>
+          <div className="dm-more-menu desktop-popover" id="dm-more-menu" popover="auto"
+            ref={moreActionsRef} onClick={event => {
               const button = event.target.closest('button');
               if (!button || button.disabled) return;
-              if (mobile) moreActionsRef.current.open = false;
-              else moreActionsRef.current.hidePopover?.();
+              moreActionsRef.current?.hidePopover?.();
             }}>
         <button
           className="btn btn-outline"
@@ -1103,7 +1077,7 @@ function DownloadManager({ onNavigate, active = true }) {
           title={t("扫描下载目录，把磁盘上已有但列表里没有的文件补登记回来")}
         >
           <RefreshCw size={15} />{t("扫描下载目录")}</button>
-        </div></MoreActions>
+        </div></div>
         {seriesList.length > 0 && (
           <div className="merge-inline">
             <select
@@ -1244,10 +1218,9 @@ function DownloadManager({ onNavigate, active = true }) {
           <button className="btn btn-outline btn-sm" onClick={deleteSelected} disabled={selected.size === 0}
             title={t("删除所有分页中已选的任务，确认时可选择是否同时删除本地文件")}>
             <Trash2 size={15} />{t("删除已选（")}{t(selected.size)}{t("项）")}</button>
-        <span>{mobile ? t("共 {0} 项 · 当前 {1}-{2}", [scopedIds.length, (currentPage - 1) * PAGE_SIZE + 1, Math.min(currentPage * PAGE_SIZE, scopedIds.length)])
-          : t("共 {0} 部剧 · {1} 个任务", [seriesGroups.length, scopedIds.length])}{t(selected.size > 0 ? ` · 已选 ${selected.size} 项（跨页保留）` : '')}</span>
+        <span>{t("共 {0} 部剧 · {1} 个任务", [seriesGroups.length, scopedIds.length])}{t(selected.size > 0 ? ` · 已选 ${selected.size} 项（跨页保留）` : '')}</span>
         </div>
-        {pageCount > 1 && <nav className="pagination-controls" aria-label={t(mobile ? "下载任务分页" : "下载剧集分页")}>
+        {pageCount > 1 && <nav className="pagination-controls" aria-label={t("下载剧集分页")}>
           <button className="btn btn-outline btn-sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>{t("上一页")}</button>
           <span className="pager-status" aria-live="polite">{t("第 {0} / {1} 页", [currentPage, pageCount])}</span>
           <button className="btn btn-outline btn-sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>{t("下一页")}</button>
@@ -1260,11 +1233,6 @@ function DownloadManager({ onNavigate, active = true }) {
           <p>{t("暂无下载任务")}</p>
           <p className="dm-empty-sub">{t("搜索剧名或粘贴分享链接，选择想保存的集数。")}</p>
           {onNavigate && <button className="btn btn-primary" onClick={() => onNavigate('download')}>{t("添加第一部短剧")}</button>}
-        </div>
-      ) : mobile ? (
-        <div className="dm-list">
-          {scopedIds.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(id => taskById.get(id)).filter(Boolean)
-            .map(task => renderTaskRow(task, { selectable: true }))}
         </div>
       ) : (
         <div className="dm-series-grid">

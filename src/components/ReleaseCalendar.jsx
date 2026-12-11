@@ -8,6 +8,8 @@ const VIEWS = [
   ['recent', '全部已浏览'], ['favorites', '收藏'], ['like', '我的点赞'],
   ['reservation', '我的预约'], ['upcoming', '预约新剧'],
 ];
+const COMPLETION_FILTERS = [['all', '全部'], ['watching', '未看完'], ['completed', '已看完']];
+const UNGROUPED_FOLDER = '__ungrouped__';
 const DISPLAY_KEY = 'hongguo:release-calendar-display';
 const DISPLAY_MODES = [['cards', '卡片'], ['list', '列表']];
 
@@ -16,6 +18,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const [library, setLibrary] = useState(readLocalLibrary);
   const [chosenView, setChosenView] = useState('recent');
   const [chosenFolder, setChosenFolder] = useState('');
+  const [completionFilter, setCompletionFilter] = useState('all');
   const [reservationOnline, setReservationOnline] = useState(true);
   const [display, setDisplay] = useState(() => {
     try { return window.localStorage.getItem(DISPLAY_KEY) === 'list' ? 'list' : 'cards'; }
@@ -23,6 +26,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   });
   const [chosenMonth, setChosenMonth] = useState('');
   const [catalogCovers, setCatalogCovers] = useState(() => new Map());
+  const [progressById, setProgressById] = useState(() => new Map());
   const [feedback, setFeedback] = useState('');
   const signedIn = accountLibrary?.signedIn === true;
   const ready = accountLibrary?.ready !== false;
@@ -48,6 +52,19 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     }
   }, [active, kind, sessionId, watch]);
   useEffect(() => {
+    if (!active || !window.electronAPI?.getWatchHistory) return;
+    let cancelled = false;
+    const loadProgress = () => {
+      window.electronAPI.getWatchHistory().then(result => {
+        if (cancelled || !Array.isArray(result?.results)) return;
+        setProgressById(new Map(result.results.map(item => [String(item.series_id), item])));
+      }).catch(() => {});
+    };
+    loadProgress();
+    const unsubscribe = window.electronAPI.onWatchHistoryUpdated?.(() => loadProgress());
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, [active]);
+  useEffect(() => {
     if (!library.items.some(item => !item.cover) || !window.electronAPI?.getSeriesList) return;
     let cancelled = false;
     window.electronAPI.getSeriesList().then(items => {
@@ -55,10 +72,16 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     }).catch(() => {}); // Missing local metadata leaves the poster placeholder available.
     return () => { cancelled = true; };
   }, []);
+  const matchesCompletion = item => {
+    if (!localView || completionFilter === 'all') return true;
+    const progress = progressById.get(String(item.id));
+    const completed = progress?.completed === true;
+    return completionFilter === 'completed' ? completed : !completed;
+  };
   const rows = useMemo(() => library.items.map(item => ({ ...item, cover: item.cover || catalogCovers.get(item.id) || '', date: publicDateKey(item.published_at) })), [library.items, catalogCovers]);
   const localById = useMemo(() => new Map(rows.map(item => [item.id, item])), [rows]);
   const dated = rows.filter(item => item.date).sort((a, b) => b.date.localeCompare(a.date));
-  const filtered = rows.filter(item => !favoritesOnly || item.favorite);
+  const filtered = rows.filter(item => (!favoritesOnly || item.favorite) && matchesCompletion(item));
   const months = [...new Set(filtered.filter(item => item.date).map(item => item.date.slice(0, 7)))].sort().reverse();
   const month = months.includes(chosenMonth) ? chosenMonth : months[0] || '';
   const monthItems = filtered.filter(item => item.date.startsWith(`${month}-`)).sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title, 'zh-CN'));
@@ -67,19 +90,50 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const favoritesCount = rows.filter(item => item.favorite).length;
   const cloudIds = new Set(cloud.items.map(item => item.id));
 
+  const folderCatalog = useMemo(() => {
+    if (!favoritesOnly) return [];
+    const byId = new Map();
+    for (const folder of cloud.folders || []) {
+      if (folder?.id && folder?.name && !byId.has(String(folder.id))) {
+        byId.set(String(folder.id), { id: String(folder.id), name: folder.name });
+      }
+    }
+    for (const item of cloud.items) {
+      for (const membership of item.folderMemberships || []) {
+        const fid = String(membership?.folderId || '');
+        if (fid && membership?.folderName && !byId.has(fid)) {
+          byId.set(fid, { id: fid, name: membership.folderName });
+        }
+      }
+    }
+    return [...byId.values()];
+  }, [favoritesOnly, cloud.folders, cloud.items]);
+
   const change = async (type, item, value, move = false) => {
     setFeedback('');
     const result = await accountLibrary.change({ kind: type, item, value, move });
     if (!result.success && !result.cancelled) setFeedback(result.error);
   };
 
+  const moveFavoriteFolder = async (item, targetFolderId) => {
+    setFeedback('');
+    const result = await accountLibrary.change({ kind: 'favorite', item, action: 'moveFolder', targetFolderId });
+    if (!result.success && !result.cancelled) setFeedback(result.error);
+  };
+
   const renderRow = (item, { key = item.id, label, info, canPlay = true, actions }) => {
     const title = item.title || t('剧集信息暂未加载');
+    const progress = localView && item.id ? progressById.get(String(item.id)) : null;
+    const progressBadge = progress?.completed
+      ? <small className="release-badge release-badge-done">{t('已看完')}</small>
+      : progress?.vid_index > 0
+        ? <small className="release-badge">{t('看到第 {0} 集', [progress.vid_index])}</small>
+        : null;
     return <li key={key} className="release-row">
       <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
       <div className="release-title">
         <strong title={title}>{title}</strong>
-        {(label || info) && <span>{label && <small className="release-source">{t(label)}</small>}{info}</span>}
+        {(label || progressBadge || info) && <span>{label && <small className="release-source">{t(label)}</small>}{progressBadge}{info}</span>}
       </div>
       <div className="release-row-actions">
         {actions}
@@ -117,6 +171,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       : isReservation ? (reserved ? '取消预约' : '预约')
         : kind === 'like' ? '取消本集点赞' : '取消云端收藏';
     const actionId = item.reservationId || (completedReservation ? item.id : '');
+    const currentFolderId = String(item.folderIds?.[0] || item.folderId || '');
     return renderRow({ ...item, title: item.title || local?.title, cover: item.cover || local?.cover }, {
       key: item.reservationId || item.episodeId || item.id,
       label: upcoming ? '' : '云端',
@@ -125,26 +180,54 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
           : kind === 'favorite' && (item.folderNames?.length || item.folderName)
             ? `${t('收藏夹')} · ${(item.folderNames?.length ? item.folderNames : [item.folderName]).join(' / ')}` : null,
       canPlay: !isReservation || completedReservation,
-      actions: <button type="button" className="btn btn-sm btn-outline"
-        disabled={isReservation ? !actionId || !reservations.loaded || reservations.busy : cloud.busy}
-        onClick={() => change(isReservation ? 'reservation' : kind, item, isReservation && !reserved)}>{t(action)}</button>,
+      actions: <>
+        {kind === 'favorite' && folderCatalog.length > 0 && (
+          <select className="release-folder-select" aria-label={t('移至收藏夹')} title={t('移至收藏夹')}
+            value={folderCatalog.some(folder => folder.id === currentFolderId) ? currentFolderId : ''}
+            disabled={cloud.busy}
+            onChange={event => void moveFavoriteFolder(item, event.target.value)}>
+            <option value="">{t('未分组')}</option>
+            {folderCatalog.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+          </select>
+        )}
+        <button type="button" className="btn btn-sm btn-outline"
+          disabled={isReservation ? !actionId || !reservations.loaded || reservations.busy : cloud.busy}
+          onClick={() => change(isReservation ? 'reservation' : kind, item, isReservation && !reserved)}>{t(action)}</button>
+      </>,
     });
   };
 
   const showCloudList = signedIn && (favoritesOnly || !localView);
   const showLocalList = localView && (!favoritesOnly || !signedIn || favoritesCount > 0);
   const cloudError = cloud.error || (view === 'upcoming' ? reservations.error : '');
-  const favoriteFolders = useMemo(() => (favoritesOnly
-    ? [...new Set(cloud.items.flatMap(item => (item.folderNames?.length ? item.folderNames : (item.folderName ? [item.folderName] : []))))]
-    : []), [favoritesOnly, cloud.items]);
-  const activeFolder = favoriteFolders.includes(chosenFolder) ? chosenFolder : '';
+  const favoriteFolders = useMemo(() => {
+    if (!favoritesOnly) return [];
+    const names = new Set(folderCatalog.map(folder => folder.name));
+    for (const item of cloud.items) {
+      for (const name of (item.folderNames?.length ? item.folderNames : (item.folderName ? [item.folderName] : []))) {
+        names.add(name);
+      }
+    }
+    return [...names];
+  }, [favoritesOnly, folderCatalog, cloud.items]);
+  const hasUngroupedFavorites = favoritesOnly && favoriteFolders.length > 0 && cloud.items.some(item => !(item.folderNames?.length || item.folderName));
+  const activeFolder = chosenFolder === UNGROUPED_FOLDER && hasUngroupedFavorites
+    ? UNGROUPED_FOLDER
+    : favoriteFolders.includes(chosenFolder) ? chosenFolder : '';
   const cloudItems = view === 'reservation'
     ? (reservationOnline ? releasedReservations : pendingReservations)
-    : favoritesOnly && activeFolder
-      ? cloud.items.filter(item => (item.folderNames?.length ? item.folderNames.includes(activeFolder) : item.folderName === activeFolder))
+    : favoritesOnly
+      ? cloud.items.filter(item => {
+        if (!matchesCompletion(item)) return false;
+        if (activeFolder === UNGROUPED_FOLDER) return !(item.folderNames?.length || item.folderName);
+        if (activeFolder) return item.folderNames?.length ? item.folderNames.includes(activeFolder) : item.folderName === activeFolder;
+        return true;
+      })
       : cloud.items;
   const cloudEmpty = view === 'reservation' ? (reservationOnline ? '暂无已上线的预约' : '暂无待上线的预约')
-    : view === 'upcoming' ? '暂无可预约的新剧' : '暂无云端记录';
+    : view === 'upcoming' ? '暂无可预约的新剧'
+      : favoritesOnly && completionFilter !== 'all' ? (completionFilter === 'completed' ? '暂无已看完的收藏' : '暂无未看完的收藏')
+        : '暂无云端记录';
 
   return <section className="release-calendar" data-view={display}>
     <header className="duplicate-page-title"><h2>{t("收藏与上新")}</h2></header>
@@ -155,6 +238,9 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
           aria-pressed={view === id} onClick={() => setChosenView(id)}>{t(!signedIn && id === 'favorites' ? '本机收藏' : label)}{!signedIn && id === 'favorites' && ` ${favoritesCount}`}</button>)}
       </div>
       <div className="release-toolbar-actions">
+        {localView && <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
+          {COMPLETION_FILTERS.map(([id, label]) => <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>)}
+        </div>}
         {localView && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
         <div className="account-history-views" role="group" aria-label={t("显示方式")}>
           {DISPLAY_MODES.map(([mode, label]) => <button type="button" key={mode} aria-pressed={display === mode} onClick={() => {
@@ -175,6 +261,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       {favoritesOnly && favoriteFolders.length > 0 && <div className="account-history-views release-reservation-views" role="group" aria-label={t('按收藏夹筛选')}>
         <button type="button" aria-pressed={!activeFolder} onClick={() => setChosenFolder('')}>{t('全部收藏夹')}</button>
         {favoriteFolders.map(folder => <button type="button" key={folder} aria-pressed={activeFolder === folder} onClick={() => setChosenFolder(folder)}>{folder}</button>)}
+        {hasUngroupedFavorites && <button type="button" aria-pressed={activeFolder === UNGROUPED_FOLDER} onClick={() => setChosenFolder(UNGROUPED_FOLDER)}>{t('未分组')}</button>}
       </div>}
       {view === 'reservation' && <div className="account-history-views release-reservation-views" role="group" aria-label={t('预约状态')}>
         {[[true, '已上线', releasedReservations.length], [false, '待上线', pendingReservations.length]].map(([online, label, count]) =>
@@ -188,7 +275,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     </section>}
     {showLocalList && <>
       {signedIn && favoritesOnly && <h3 className="release-library-heading">{t('本机收藏')}</h3>}
-      {!library.error && !filtered.length && <div className="release-empty"><h3>{t(favoritesOnly ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t(favoritesOnly ? '在剧集详情点「收藏到本机」。' : '打开剧集的「公开剧评」可记录首次公开日期。')}</p></div>}
+      {!library.error && !filtered.length && <div className="release-empty"><h3>{t(completionFilter !== 'all' ? (completionFilter === 'completed' ? '还没有已看完的剧集' : '还没有未看完的剧集') : favoritesOnly ? '还没有本机收藏' : '还没有可展示的剧集')}</h3><p>{t(completionFilter !== 'all' ? '可切换“全部”查看所有记录。' : favoritesOnly ? '在剧集详情点「收藏到本机」。' : '打开剧集的「公开剧评」可记录首次公开日期。')}</p></div>}
       {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul className="release-items">{monthItems.filter(item => item.date === day).map(localRow)}</ul></section>)}
       {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><ul className="release-items">{undated.map(localRow)}</ul></section>}
     </>}
