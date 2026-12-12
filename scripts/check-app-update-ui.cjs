@@ -8,8 +8,11 @@ const release = { version: '9.0', url: 'https://github.com/jackotom/hongguo-dram
 function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
   const slots = [], effects = [], cleanups = [], effectFns = [], events = new Map(), timers = new Map(), timeouts = new Map();
   let cursor = 0, tree, timerId = 0;
+  const softControls = { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}`, SoftKnob: () => null, SoftStatusBars: () => null, SoftVerticalSwitch: () => null, useSkin: () => 'default', useSoftCheckboxDrag() {} };
+  const qualityOptions = require('../src/native/quality-options.json').filter(v => v !== 'compat');
+  const qualityModel = { DOWNLOAD_QUALITY_OPTIONS: qualityOptions, normalizeSavedDownloadQuality: v => qualityOptions.includes(v) ? v : 'auto', downloadQualityLabel: v => v === 'auto' ? '自动（兼容优先）' : String(v).toUpperCase() };
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    createElement: (type, props, ...children) => type === softControls.RollingNumber ? softControls.RollingNumber(props || {}) : ({ type, props: props || {}, children: children.flat(Infinity) }),
     useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], v => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }]; },
     useRef: initial => { const i = cursor++; return slots[i] ||= { current: initial }; },
     useEffect: (fn, deps) => { const i = cursor++; if (!slots[i] || deps.some((d, j) => !Object.is(d, slots[i][j]))) { slots[i] = deps; effects.push(() => { cleanups[i]?.(); effectFns[i] = fn; cleanups[i] = fn(); }); } },
@@ -19,8 +22,8 @@ function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
     addEventListener: (name, cb) => events.set(name, cb), removeEventListener: name => events.delete(name), dispatchEvent: event => events.get(event.type)?.(event) };
   const module = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(`${__dirname}/../src/components/${component}.jsx`, 'utf8'), { loader: 'jsx', format: 'cjs' }).code, {
-    module, exports: module.exports, require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {} } : name === 'react' ? react : name === './useDialogKeyboard' ? () => {}
-      : name === './danmakuSource.mjs' ? { useDanmakuSource: () => 'official', writeDanmakuSource() {} } : {}, window, console,
+    module, exports: module.exports, require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === 'react' ? react : name === './useDialogKeyboard' ? () => {}
+      : name === './danmakuSource.mjs' ? { useDanmakuSource: () => 'official', writeDanmakuSource() {} } : name === './SoftControls' ? softControls : name === './qualityModel.mjs' ? qualityModel : {}, window, console,
     CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
     setInterval: fn => { timers.set(++timerId, fn); return timerId; }, clearInterval: id => timers.delete(id),
     setTimeout: fn => { timeouts.set(++timerId, fn); return timerId; }, clearTimeout: id => timeouts.delete(id),

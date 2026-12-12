@@ -14,17 +14,18 @@ function fixture() {
     addEventListener: (name, fn) => events.set(name, fn), removeEventListener: name => events.delete(name),
     dispatchEvent: event => events.get(event.type)?.(event), electronAPI: {},
   };
+  const RollingNumber = ({ value, suffix = '' }) => `${value ?? ''}${suffix}`;
   const load = (file, imports = {}) => {
     const module = { exports: {} };
     const code = transformSync(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), { loader: file.endsWith('.jsx') ? 'jsx' : 'js', format: 'cjs' }).code;
-    vm.runInNewContext(code, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : imports[name] || {}, window, Event, setTimeout, clearTimeout });
+    vm.runInNewContext(code, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './SoftControls' ? { RollingNumber, useSkin: () => 'default' } : imports[name] || {}, window, Event, setTimeout, clearTimeout });
     return module.exports;
   };
   const mount = (file, imports = {}, props = {}) => {
     let cursor = 0, tree;
     const slots = [], effects = [], cleanups = [];
     const react = {
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+      createElement: (type, props, ...children) => type === RollingNumber ? RollingNumber(props || {}) : ({ type, props: props || {}, children: children.flat(Infinity) }),
       useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; },
       useRef: initial => { const i = cursor++; return slots[i] ||= { current: initial }; },
       useMemo: fn => { cursor++; return fn(); },
@@ -129,7 +130,8 @@ test('watch filters require completion evidence and retain resume, removal, coun
     removeWatchHistory: async id => { removed = id; rows = rows.filter(row => row.series_id !== id); return { success: true }; },
   };
   const ui = h.mount('components/WatchHistory.jsx'); await ui.flush();
-  const filter = label => ui.find(n => n.type === 'button' && n.children.join('') === label);
+  const text = n => typeof n === 'string' || typeof n === 'number' ? String(n) : n?.children?.map(text).join('') || '';
+  const filter = label => ui.find(n => n.type === 'button' && text(n) === label);
   const visible = () => ui.nodes().filter(n => n.props.className === 'history-name').map(n => n.children.filter(c => typeof c === 'string').join(''));
   assert.ok(filter('全部 3'), 'all filter and its total must be visible');
   assert.equal(filter('全部 3').props['aria-pressed'], true);

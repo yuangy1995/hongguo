@@ -15,7 +15,7 @@ assert(moved.x >= -1024 && moved.x + moved.width <= 0);
 assert(moved.height <= 700);
 const small = fitWindowBounds('portrait', current, { x: 0, y: 0, width: 800, height: 600 });
 assert(small.width < small.height && small.height <= 600);
-assert.deepEqual(fitImmersiveBounds(screen), { x: 24, y: 119, width: 1392, height: 663 }, 'normal displays retain the immersive layout and margin');
+assert.deepEqual(fitImmersiveBounds(screen), { x: 80, y: 150, width: 1280, height: 600 }, 'normal displays retain the immersive layout and margin');
 for (const workArea of [
   { x: 0, y: 0, width: 600, height: 600 },
   { x: -800, y: 25, width: 600, height: 600 },

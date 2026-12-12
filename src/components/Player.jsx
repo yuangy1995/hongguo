@@ -192,6 +192,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const pendingSeekRef = useRef(0); // 切集后要跳转的秒数
   const automaticTransitionRef = useRef(false);
   const completionHandledRef = useRef('');
+  const endedFallbackTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(endedFallbackTimerRef.current), []);
   const pendingAutoplayRef = useRef(false);
   const bossHiddenRef = useRef(false);
   useEffect(() => window.electronAPI.onBossKeyState?.(state => {
@@ -413,6 +415,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   }, []);
 
   const resetPlayback = useCallback((autoplay = true, preservePrefetch = false) => {
+    clearTimeout(endedFallbackTimerRef.current);
+    endedFallbackTimerRef.current = null;
     fallbackRef.current = null;
     completionHandledRef.current = '';
     grantedLocalRef.current = null;
@@ -1332,6 +1336,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       const ep = episodes.find((e) => e.vid_index === vidIndex);
       if (!ep || ep.locked) return;
       automaticTransitionRef.current = automatic;
+      clearTimeout(endedFallbackTimerRef.current);
+      endedFallbackTimerRef.current = null;
       completionHandledRef.current = '';
       grantedLocalRef.current = null;
       prefetchRejectedRef.current = false;
@@ -1650,6 +1656,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
 
   // 先交接下一集或释放当前媒体，再清理刚看完的文件和缓存。
   const handleEnded = useCallback(async () => {
+    clearTimeout(endedFallbackTimerRef.current);
+    endedFallbackTimerRef.current = null;
     const endedIdentity = `${String(stateRef.current.activeSeriesId)}:${stateRef.current.currentIndex}`;
     if (completionHandledRef.current === endedIdentity) return;
     completionHandledRef.current = endedIdentity;
@@ -2042,6 +2050,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   }, [active, floatingPlayer.floating, confirmAsk, mergeAsk, pickerOpen, findNext, findPrev, goToEpisode, changePlaybackRate, showToast, shortcuts, toggleFullscreen, reserveVerticalNavigation]);
 
   const switchSeries = useCallback(async (sid, requestedIndex = 0, resume = false, autoplay = true, episodeId = '') => {
+    clearTimeout(endedFallbackTimerRef.current);
+    endedFallbackTimerRef.current = null;
     automaticTransitionRef.current = false;
     completionHandledRef.current = '';
     stallMonitorRef.current?.resetEpisode('');
@@ -2768,7 +2778,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                 const version = loaded.version;
                 const sid = String(loaded.seriesId);
                 const idx = loaded.vidIndex;
-                setTimeout(() => {
+                clearTimeout(endedFallbackTimerRef.current);
+                endedFallbackTimerRef.current = setTimeout(() => {
+                  endedFallbackTimerRef.current = null;
                   const cur = loadedMediaRef.current;
                   if (activeRef.current && video.ended && cur?.element === video
                     && cur.version === version && mediaVersion.current === version
@@ -2781,6 +2793,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               onPlaybackPausedChange?.(true, { automatic: automaticTransitionRef.current });
             }}
             onPlaying={(event) => {
+              clearTimeout(endedFallbackTimerRef.current);
+              endedFallbackTimerRef.current = null;
               onPlaybackPausedChange?.(false);
               if (activeRef.current && !event.currentTarget.paused) setMediaPlaying(true);
               handlePlaying(event);

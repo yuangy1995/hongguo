@@ -65,6 +65,8 @@ function mount(file, props, api) {
     './episodeRange': {},
     '../searchHistory': { readSearchHistory: () => [], saveSearchTerm: () => [], rememberCatalogTitles() {}, getSearchSuggestions: () => [] },
     './qualityModel.mjs': qualityModel,
+    './SoftControls': { RollingNumber: 'RollingNumber', SoftCardStack: 'SoftCardStack', useSkin: () => 'default' },
+    './RandomDrama': 'RandomDrama',
   };
   const module = { exports: {} };
   const code = transformSync(fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;

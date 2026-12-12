@@ -581,6 +581,10 @@ const source = transformSync(fs.readFileSync(path.join(__dirname, '../src/compon
     pausedEnd.media.ended = true;
     pausedEnd.find(node => node.type === 'video').props.onPause({ currentTarget: pausedEnd.media });
     await pausedEnd.flush();
+    assert.equal(pausedEnd.find(node => node.type === 'video').props.src, 'file:///mock-1.mp4',
+      'pause at end yields briefly so native ended is not swallowed by an immediate src swap');
+    for (const [id, timer] of [...pausedEnd.timers]) if (timer.delay <= 80) { pausedEnd.timers.delete(id); timer.fn(); }
+    await pausedEnd.flush();
     assert.equal(pausedEnd.find(node => node.type === 'video').props.src, 'file:///mock-2.mp4',
       'a native pause carrying ended must recover when the ended event is missing');
   } finally { pausedEnd.unmount(); }

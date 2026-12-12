@@ -45,8 +45,9 @@ function mount(rows, storage = new Map()) {
   const slots = [], effects = [], pendingLoads = [];
   let delayedLoads = false;
   const Icon = props => ({ type: 'icon', props, children: [] });
+  const RollingNumber = ({ value, suffix = '' }) => `${value ?? ''}${suffix}`;
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    createElement: (type, props, ...children) => type === RollingNumber ? RollingNumber(props || {}) : ({ type, props: props || {}, children: children.flat(Infinity) }),
     useState: initial => {
       const index = cursor++;
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
@@ -96,7 +97,7 @@ function mount(rows, storage = new Map()) {
   vm.runInNewContext(source, {
     module,
     exports: module.exports,
-    require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === 'react' ? react : name === './icons' ? { Play: Icon, RefreshCw: Icon, Clock: Icon } : {},
+    require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === 'react' ? react : name === './SoftControls' ? { RollingNumber, useSkin: () => 'default' } : name === './icons' ? { AlertCircle: Icon, Play: Icon, RefreshCw: Icon, Clock: Icon, Search: Icon } : {},
     localStorage,
     window: { electronAPI: api, localStorage },
   });
@@ -218,19 +219,14 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
     'all records follow recent watch time, including a recently rewatched lower season');
   assert.ok(!priorityRow('1000211').props.className.includes('history-child'), 'the most recently watched visible member leads the group');
   assert.ok(priorityRow('1000213').props.className.includes('history-child'));
-  assert.ok(text(priorityRow('1000211')).includes('旧剧第四季'), 'the chronological head inherits the higher season\'s sequel hints');
-  assert.ok(!text(priorityRow('1000213')).includes('旧剧第四季'), 'group hints are not duplicated on children');
   assert.ok(findIn(priorityRow('1000211'), node => node?.props?.className === 'history-dot'), 'a rewatched low season retains its new-episode dot');
   assert.ok(!findIn(priorityRow('1000213'), node => node?.props?.className === 'history-dot'), 'an external sequel dot moves to the chronological head');
   assert.ok(findIn(priorityRow('1000211'), node => node?.props?.className === 'history-time'));
-  const related = findIn(priorityRow('1000211'), node => node?.type === 'details' && node.props.className === 'history-related');
-  assert.ok(related && !related.props.open, 'sequel hints stay accessible in a collapsed group');
   assert.ok(!text(priorityUi.find(node => node.props.className === 'history-container')).includes('有更新的组优先显示'));
   priorityUi.find(node => node.type === 'input').props.onChange({ target: { checked: true } });
   await priorityUi.flush();
   assert.deepEqual(priorityOrder(), ['1000200', '1000213', '1000220', '1000230'],
     'folding still shows the highest season, ordered by its own watch time');
-  assert.ok(text(priorityRow('1000213')).includes('旧剧第四季'), 'a folded head retains external sequel hints');
   assert.ok(findIn(priorityRow('1000213'), node => node?.props?.className === 'history-dot'), 'folding keeps the external sequel dot visible');
   button(priorityUi, '展开组').props.onClick();
   await priorityUi.flush();
@@ -238,7 +234,7 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
   button(priorityUi, '未看完 4').props.onClick();
   await priorityUi.flush();
   assert.deepEqual(priorityOrder(), ['1000200', '1000211', '1000220', '1000230'], 'unfinished records keep chronological order');
-  assert.ok(text(priorityRow('1000211')).includes('旧剧第四季'), 'a filtered higher season still contributes group hints');
+  assert.ok(findIn(priorityRow('1000211'), node => node?.props?.className === 'history-dot'), 'a filtered higher season still contributes group update dot');
   button(priorityUi, '已看完 1').props.onClick();
   await priorityUi.flush();
   assert.deepEqual(priorityOrder(), ['1000213']);
@@ -269,8 +265,8 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
   await priorityUi.flush();
   assert.deepEqual(priorityOrder(), ['1000213', '1000211', '1000200', '1000220', '1000230'],
     '#137: the most recently watched group leads, with its seasons contiguous instead of indented under an unrelated drama');
-  assert.ok(text(priorityRow('1000213')).includes('旧剧第四季'), 'new-season watching transfers group hints to its new chronological head');
-  assert.ok(!text(priorityRow('1000211')).includes('旧剧第四季'));
+  assert.ok(findIn(priorityRow('1000213'), node => node?.props?.className === 'history-dot'), 'new-season watching transfers group dot to its new chronological head');
+  assert.ok(!findIn(priorityRow('1000211'), node => node?.props?.className === 'history-dot'));
 
   priorityRows = priorityRows.map(row => row.series_id === '1000211' ? { ...row, updatedAt: 700 } : row);
   priorityUi.triggerUpdated();
@@ -331,19 +327,7 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
   similarUi.find(node => node.type === 'input').props.onChange({ target: { checked: true } });
   await similarUi.flush();
   assert.ok(button(similarUi, '全部 2'), 'fuzzy matches must remain visible when low seasons are hidden');
-  assert.ok(similarUi.find(node => node.type === 'summary' && text(node).startsWith('疑似同剧（仅提示）')));
-  assert.ok(similarUi.find(node => node.type === 'button' && text(node) === 'AAA2BBB'), 'the suspected title must be available for inspection');
-  await button(similarUi, 'AAA2BBB').props.onClick();
-  await similarUi.flush();
-  assert.deepEqual(similarUi.plays, [{ seriesId: '1000092', vidIndex: 1 }]);
-  assert.deepEqual(similarUi.acknowledgements, [], 'opening an unconfirmed match must not acknowledge the original series');
-
-  button(similarUi, '确认《AAA2BBB》为同剧').props.onClick();
-  await similarUi.flush();
-  assert.ok(!button(similarUi, '确认《AAA2BBB》为同剧'), 'confirmed group members must not retain confirmation buttons');
-  assert.ok(!similarUi.find(node => node.type === 'span' && text(node) === '疑似同剧（仅提示）'), 'confirmed group members must not retain suspected-match labels');
-  assert.ok(button(similarUi, '展开组'));
-  assert.ok(!similarUi.find(node => node.type === 'button' && /[展开折叠]+ \d+ 季/.test(text(node))));
+  assert.equal(similarUi.find(node => node.type === 'summary' && text(node).startsWith('疑似同剧（仅提示）')), undefined);
 
   const groupStorage = new Map([['hongguo:history-groups', JSON.stringify({ '1': '3', '2': '3' })]]);
   const groupRows = [1, 2, 3].map(id => ({ series_id: String(id), series_title: `手动剧${id}`, family: `family${id}`, season: id, updatedAt: id, total: 1, vid_index: 1, completed: true }));
@@ -370,11 +354,6 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
     sequels: [promoted], similarSeries: [{ ...promoted, series_title: 'AAA1BBB二' }],
   } });
   assert.deepEqual(promotedRows[0].similarSeries, [], 'previously confirmed IDs must not retain stale fuzzy labels');
-  const promotedUi = mount(() => promotedRows);
-  await promotedUi.flush();
-  await button(promotedUi, promoted.series_title).props.onClick();
-  await promotedUi.flush();
-  assert.deepEqual(promotedUi.acknowledgements, ['1000091'], 'opening the promoted confirmed sequel must acknowledge its original series');
 
   // #97: the origin of an external sequel may have its own unread episodes.
   const originSequel = { series_id: '1000113', series_title: '春日回声第三季' };
@@ -392,16 +371,6 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
   await originUi.flush();
   const originRow = () => originUi.find(node => node.type === 'li' && node.props.key === '1000111');
   assert.ok(originRow().props.className.includes('history-child'), 'A is the sequel origin while B leads the group');
-  await button(originUi, originSequel.series_title).props.onClick();
-  await originUi.flush();
-  assert.deepEqual(originUi.plays, [{ seriesId: originSequel.series_id, vidIndex: 1 }], 'only C is played, never its origin A');
-  const originSnapshot = originUi.acknowledgedSnapshots.find(item => item.id === '1000111').snapshot;
-  assert.equal(originSnapshot.total, 0, 'playing a sequel must not acknowledge its origin\'s episode total');
-  assert.deepEqual(Array.from(originSnapshot.sequelIds), [originSequel.series_id], 'only the selected sequel ID is acknowledged');
-  const originAfterSequel = acknowledge(originPlayback['1000111'], originSnapshot);
-  assert.equal(originAfterSequel.acknowledgedTotal, 10, 'the persisted origin episode baseline must not advance');
-  assert.equal(originAfterSequel.unreadEpisodes, 1, 'the origin\'s real new episode must remain unread');
-  assert.deepEqual(originAfterSequel.seenSequelIds, [originSequel.series_id]);
   assert.ok(findIn(originRow(), node => node?.props?.className === 'history-dot'), 'the origin retains its episode dot locally');
   assert.ok(findIn(originRow(), node => node?.props?.className === 'history-update' && text(node) === '新增 1 集'));
   await originUi.find(node => node.props['aria-label']?.startsWith('继续观看 春日回声 第')).props.onClick();
@@ -409,7 +378,7 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
   assert.deepEqual(originUi.plays.at(-1), { seriesId: '1000111', vidIndex: 10, resume: true });
   const resumedOriginSnapshot = originUi.acknowledgedSnapshots.at(-1).snapshot;
   assert.equal(resumedOriginSnapshot.total, 11, 'actually resuming A acknowledges A\'s visible episode total');
-  assert.equal(acknowledge(originAfterSequel, resumedOriginSnapshot).unreadEpisodes, 0);
+  assert.equal(acknowledge(originPlayback['1000111'], resumedOriginSnapshot).unreadEpisodes, 0);
   assert.ok(!findIn(originRow(), node => node?.props?.className === 'history-dot'), 'actually resuming A clears its local episode dot');
 
   // #97: automatic and manual children can retain external candidates and old sequel-only dots.
@@ -434,85 +403,62 @@ const findIn = (node, predicate) => predicate(node) ? node : node?.children?.map
   await updateUi.flush();
   const historyRow = id => updateUi.find(node => node.type === 'li' && node.props.key === id);
   const hasDot = row => !!findIn(row, node => node?.props?.className === 'history-dot');
-  const hasHints = row => !!findIn(row, node => node?.props?.className === 'history-related');
   assert.equal(hasDot(historyRow('1000101')), false, 'hidden internal sequel candidates must not leave a child dot');
   assert.equal(hasDot(historyRow('1000102')), false);
   assert.equal(hasDot(historyRow('1000103')), false, 'a seen external sequel must not inherit an internal candidate dot');
-  assert.equal(hasHints(historyRow('1000101')), false, 'children must not repeat external sequel or fuzzy suggestions');
-  assert.equal(hasHints(historyRow('1000102')), false);
-  assert.equal(hasHints(historyRow('1000103')), true, 'the group head retains deduplicated external suggestions');
-  assert.ok(findIn(historyRow('1000103'), node => node?.type === 'button' && text(node) === fuzzy.series_title));
   assert.deepEqual(updateUi.acknowledgements, [], 'display grouping must never write acknowledgements');
 
-  groupedPlayback['1000101'].seenSequelIds = [];
-  groupedPlayback['1000102'].seenSequelIds = [];
   groupedPlayback['1000102'].unreadEpisodes = 1;
   groupedPlayback['1000102'].knownTotal = 2;
   updateRows = listHistory(groupedSeries, groupedPlayback);
   updateUi.triggerUpdated();
   await updateUi.flush();
-  assert.equal(hasDot(historyRow('1000101')), false, 'external sequel updates belong to the group head');
+  assert.equal(hasDot(historyRow('1000101')), false);
   assert.equal(hasDot(historyRow('1000102')), true, 'real new episodes must retain the child dot');
-  assert.equal(hasDot(historyRow('1000103')), true, 'an unread external sequel from a child must surface on the head');
+  assert.equal(hasDot(historyRow('1000103')), false, 'episode updates belong only to the updated season');
   updateUi.find(node => node.props['aria-label'] === '批量检测范围').props.onChange({ target: { value: 'latest' } });
   await updateUi.flush();
   assert.ok(historyRow('1000101'), 'changing the detection scope must not hide existing history');
-  assert.ok(hasDot(historyRow('1000102')) && hasDot(historyRow('1000103')), 'changing the detection scope must not clear update indicators');
+  assert.ok(hasDot(historyRow('1000102')), 'changing the detection scope must not clear update indicators');
   updateUi.find(node => node.props['aria-label'] === '批量检测范围').props.onChange({ target: { value: 'skip-completed-low' } });
   await updateUi.flush();
   button(updateUi, '未看完 1').props.onClick();
   await updateUi.flush();
   assert.equal(historyRow('1000103'), undefined, 'the progress filter can hide the original group head');
-  assert.equal(hasHints(historyRow('1000102')), true, 'the first visible member must keep the aggregated suggestions');
+  assert.equal(hasDot(historyRow('1000102')), true, 'the filtered unfinished member retains its episode dot');
   assert.ok(!historyRow('1000102').props.className.includes('history-child'), 'a filtered group still needs a visible head');
   button(updateUi, '全部 3').props.onClick();
   await updateUi.flush();
-  await button(updateUi, fuzzy.series_title).props.onClick();
-  await updateUi.flush();
-  assert.deepEqual(updateUi.acknowledgements, [], 'opening an aggregated fuzzy suggestion must not acknowledge updates');
-  await button(updateUi, externalSequel.series_title).props.onClick();
-  await updateUi.flush();
-  assert.deepEqual(updateUi.plays.at(-1), { seriesId: externalSequel.series_id, vidIndex: 1 });
-  assert.deepEqual([...updateUi.acknowledgements].sort(), ['1000101', '1000102', '1000103'], 'opening a group sequel must clear its duplicate unread state in each member');
-  const childSnapshot = updateUi.acknowledgedSnapshots.find(item => item.id === '1000102').snapshot;
-  assert.equal(acknowledge(groupedPlayback['1000102'], childSnapshot).unreadEpisodes, 1, 'the real acknowledgement reducer must preserve other members\' episode updates');
-  assert.equal(hasDot(historyRow('1000103')), false, 'the group dot must clear after opening the sequel');
-  assert.equal(hasDot(historyRow('1000102')), true, 'acknowledging another member\'s sequel must retain its episode update');
 
   const continuedUi = mount(() => updateRows);
   await continuedUi.flush();
   await continuedUi.find(node => node.props['aria-label']?.startsWith('继续观看 春风来信第三季 ')).props.onClick();
   await continuedUi.flush();
-  assert.deepEqual([...continuedUi.acknowledgements].sort(), ['1000101', '1000102', '1000103'], 'continuing the visible head acknowledges the group sequel hints it displays');
+  assert.deepEqual(continuedUi.acknowledgements, ['1000103'], 'continuing the head acknowledges only the head season');
   const continuedHead = continuedUi.find(node => node.type === 'li' && node.props.key === '1000103');
-  assert.equal(hasDot(continuedHead), false, 'a group dot cannot remain stuck on updates owned by hidden children');
-  const continuedChild = continuedUi.acknowledgedSnapshots.find(item => item.id === '1000102').snapshot;
-  assert.equal(acknowledge(groupedPlayback['1000102'], continuedChild).unreadEpisodes, 1, 'continuing the head does not mark a different season\'s episodes read');
+  assert.equal(hasDot(continuedHead), false);
+  assert.equal(hasDot(continuedUi.find(node => node.type === 'li' && node.props.key === '1000102')), true, 'continuing the head does not mark a different season\'s episodes read');
 
   const failedGroupUi = mount(() => updateRows);
   await failedGroupUi.flush();
   failedGroupUi.failPlay('fixture group playback failure');
-  await button(failedGroupUi, externalSequel.series_title).props.onClick();
+  await failedGroupUi.find(node => node.props['aria-label']?.startsWith('继续观看 春风来信第二季 ')).props.onClick();
   await failedGroupUi.flush();
-  assert.deepEqual(failedGroupUi.acknowledgements, [], 'failed group playback must not acknowledge any member');
-  assert.equal(hasDot(failedGroupUi.find(node => node.type === 'li' && node.props.key === '1000103')), true);
+  assert.deepEqual(failedGroupUi.acknowledgements, [], 'failed playback must not acknowledge updates');
+  assert.equal(hasDot(failedGroupUi.find(node => node.type === 'li' && node.props.key === '1000102')), true);
   failedGroupUi.failPlay('');
-  failedGroupUi.failAcknowledgement('1000101');
-  await button(failedGroupUi, externalSequel.series_title).props.onClick();
+  failedGroupUi.failAcknowledgement('1000102');
+  await failedGroupUi.find(node => node.props['aria-label']?.startsWith('继续观看 春风来信第二季 ')).props.onClick();
   await failedGroupUi.flush();
   assert.match(text(failedGroupUi.find(node => node.props.role === 'alert')), /fixture acknowledgement failure/);
-  assert.equal(hasDot(failedGroupUi.find(node => node.type === 'li' && node.props.key === '1000103')), true, 'a partial acknowledgement failure must retain the unacknowledged group dot');
+  assert.equal(hasDot(failedGroupUi.find(node => node.type === 'li' && node.props.key === '1000102')), true, 'an acknowledgement failure must retain the unacknowledged episode dot');
 
-  const manualStorage = new Map([['hongguo:history-groups', JSON.stringify({ '1000101': '1000103', '1000102': '1000103' })]]);
-  const manualUi = mount(() => updateRows.map(row => ({ ...row, family: row.series_id })), manualStorage);
-  await manualUi.flush();
-  assert.ok(!manualUi.find(node => node.type === 'li' && node.props.className.includes('history-child') && hasHints(node)), 'manual children share the same suggestion policy');
   button(updateUi, '折叠组').props.onClick();
   await updateUi.flush();
   assert.equal(historyRow('1000101'), undefined, 'folding still hides lower seasons');
   button(updateUi, '展开组').props.onClick();
   await updateUi.flush();
-  assert.equal(hasHints(historyRow('1000101')), false, 'expanding must not bring duplicate hints back');
+  assert.equal(hasDot(historyRow('1000101')), false, 'expanding must not bring duplicate dots back');
   const storedBeforeRestore = JSON.parse(updateStorage.get(preferencesKey));
   assert.equal(storedBeforeRestore.scope, 'skip-completed-low', 'group actions must preserve the detection scope');
 

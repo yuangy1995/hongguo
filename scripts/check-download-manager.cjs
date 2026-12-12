@@ -8,8 +8,9 @@ function mount(api = {}, props = {}) {
   const slots = [], effects = [], cleanups = [], events = new Map(), timers = new Map(), domEvents = new Map();
   let cursor = 0, tree, timerId = 0, writes = 0, dialogOpen;
   const changed = (old, deps) => !old || deps.some((d, i) => !Object.is(d, old[i]));
+  const softControls = { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}`, SoftVerticalSwitch: () => null, useSkin: () => 'default' };
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    createElement: (type, props, ...children) => type === softControls.RollingNumber ? softControls.RollingNumber(props || {}) : ({ type, props: props || {}, children: children.flat(Infinity) }),
     useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], value => { writes++; slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; },
     useRef: initial => { const i = cursor++; return slots[i] ||= { current: initial }; },
     useMemo: (fn, deps) => { const i = cursor++; if (!slots[i] || changed(slots[i].deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
@@ -18,15 +19,15 @@ function mount(api = {}, props = {}) {
   };
   const defaults = { getDownloadTasks: async () => [], getSeriesList: async () => [], getMergeTasks: async () => [], getQueueStatus: async () => ({ active: 0, queued: 0, maxConcurrent: 3 }) };
   const domTarget = scope => ({ addEventListener: (name, fn) => domEvents.set(`${scope}:${name}`, fn), removeEventListener: name => domEvents.delete(`${scope}:${name}`) });
-  const moreActions = { open: false, contains: target => target?.insideMenu === true, querySelector: () => ({ focus() { moreActions.focused = true; } }) };
+  const moreActions = { open: false, hidePopover() { moreActions.open = false; }, contains: target => target?.insideMenu === true, querySelector: () => ({ focus() { moreActions.focused = true; } }) };
   const window = { ...domTarget('window'), electronAPI: new Proxy({ ...defaults, ...api }, { get: (obj, key) => obj[key] || (key.startsWith('on') ? fn => { events.set(key, fn); return () => events.delete(key); } : async () => ({ success: true })) }) };
   const setTimer = (fn, delay, interval = false) => { const id = ++timerId; timers.set(id, { fn, delay, interval }); return id; };
   const module = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(`${__dirname}/../src/components/DownloadManager.jsx`, 'utf8'), { loader: 'jsx', format: 'cjs' }).code, {
-    module, exports: module.exports, require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === 'react' ? react : name === './useDialogKeyboard' ? open => { dialogOpen = open; } : {}, window,
+    module, exports: module.exports, require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === 'react' ? react : name === './useDialogKeyboard' ? open => { dialogOpen = open; } : name === './SoftControls' ? softControls : {}, window,
     document: { ...domTarget('document'), querySelector: () => null }, console, setTimeout: (fn, delay) => setTimer(fn, delay), clearTimeout: id => timers.delete(id), setInterval: (fn, delay) => setTimer(fn, delay, true), clearInterval: id => timers.delete(id),
   });
-  const render = () => { cursor = 0; tree = module.exports.default(props); const visit = node => { if (!node || typeof node !== 'object') return; if (node.props?.className === 'dm-more-actions' && node.props.ref) node.props.ref.current = moreActions; node.children?.forEach(visit); }; visit(tree); effects.splice(0).forEach(fn => fn()); };
+  const render = () => { cursor = 0; tree = module.exports.default(props); const visit = node => { if (!node || typeof node !== 'object') return; if ((node.props?.className === 'dm-more-actions' || node.props?.id === 'dm-more-menu') && node.props.ref) node.props.ref.current = moreActions; node.children?.forEach(visit); }; visit(tree); effects.splice(0).forEach(fn => fn()); };
   const nodes = () => { const out = []; const walk = n => { if (!n || typeof n !== 'object') return; out.push(n); n.children?.forEach(walk); }; walk(tree); return out; };
   const textOf = n => typeof n === 'string' || typeof n === 'number' ? String(n) : n?.children?.map(textOf).join('') || '';
   const find = predicate => nodes().find(predicate);
@@ -42,31 +43,23 @@ function mount(api = {}, props = {}) {
 }
 const task = (i, status = 'downloading') => ({ id: `t${i}`, title: `第${i}集`, status, progress: 0, startTime: i, hongguoInfo: { series_id: 'A', vid_index: i } });
 const cards = ui => ui.nodes().filter(n => /^dm-series-card(?: selected)?$/.test((n.props.className || '').trim()));
-const rows = ui => ui.nodes().filter(n => /^dm-task(?: selected)?$/.test((n.props.className || '').trim()));
+const rows = ui => ui.nodes().filter(n => /^(?:dm-task(?: selected)?|dm-ep-tile\b.*)$/.test((n.props.className || '').trim()));
 const selectGroup = ui => ui.find(n => n.type === 'input' && (n.props.className || '').includes('dm-series-select')).props.onChange();
 const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, progress: 0, seriesTitle: 'A', startTime: Date.now() });
 
 (async () => {
   let failures = 0, passed = 0;
   const test = async (name, fn) => { if (process.argv[2] && !new RegExp(process.argv[2]).test(name)) return; try { await fn(); passed++; } catch (error) { failures++; console.error(`FAIL ${name}: ${error.stack}`); } };
-  await test('more menu dismisses outside, focus exit, Escape, window blur, actions and page exit', async () => {
-    const ui = mount({ platform: 'android' }); await ui.flush();
-    for (const [scope, name] of [['document', 'pointerdown'], ['document', 'focusin'], ['window', 'blur']]) {
-      ui.moreActions.open = true;
-      if (scope === 'document') {
-        ui.dispatch(scope, name, { target: { insideMenu: true } });
-        assert.equal(ui.moreActions.open, true, 'interacting inside must keep the menu open');
-      }
-      ui.dispatch(scope, name, { target: {} });
-      assert.equal(ui.moreActions.open, false, `${name} outside must close the menu`);
-    }
+  await test('more menu dismisses on enabled actions and page exit via native popover', async () => {
+    const ui = mount(); await ui.flush();
+    assert.equal(ui.button('更多操作').props.popovertarget, 'dm-more-menu');
+    const menu = ui.find(n => n.props.id === 'dm-more-menu');
+    assert.equal(menu.props.popover, 'auto');
     ui.moreActions.open = true;
-    ui.dispatch('document', 'keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} });
-    assert.equal(ui.moreActions.open, false, 'Escape must close the menu');
-    assert.equal(ui.moreActions.focused, true, 'Escape returns focus to the summary');
-    ui.moreActions.open = true;
-    ui.find(n => n.props.className === 'dm-more-menu').props.onClick({ target: { closest: () => ({ disabled: false }) } });
-    assert.equal(ui.moreActions.open, false, 'choosing an action closes the menu');
+    menu.props.onClick({ target: { closest: () => ({ disabled: true }) } });
+    assert.equal(ui.moreActions.open, true, 'disabled action must keep the popover open');
+    menu.props.onClick({ target: { closest: () => ({ disabled: false }) } });
+    assert.equal(ui.moreActions.open, false, 'choosing an enabled action closes the menu');
     ui.moreActions.open = true; ui.setProps({ active: false });
     assert.equal(ui.moreActions.open, false, 'leaving the download page closes the menu');
     ui.unmount(); assert.equal(ui.domListeners(), 0);
@@ -82,8 +75,11 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     assert.ok(ui.text().includes('等待重试 1'));
     assert.ok(ui.text().includes('失败/停止 0'));
     assert.equal(ui.button('重试失败').props.disabled, true);
-    cards(ui)[0].props.onClick(); await ui.flush();
+    ui.button('等待重试').props.onClick(); await ui.flush();
     assert.ok(ui.text().includes('自动重试 1/3'));
+    ui.find(n => n.type === 'button' && n.props['aria-label'] === '关闭' && typeof n.props.onClick === 'function').props.onClick(); ui.render();
+    cards(ui)[0].props.onClick(); await ui.flush();
+    assert.ok(ui.text().includes('1/3'));
     const guidance = ui.text();
     assert.match(guidance, /普通故障最多追加 3 次重试，分别等待 10、30、60 秒/);
     assert.match(guidance, /注册拒绝或空响应最多追加 6 轮重试，分别等待 15、30、60、120、300、600 秒/);
@@ -499,7 +495,7 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     assert.ok(ui.text().includes('未下载 (1)'));
     ui.button('未下载 (1)').props.onClick(); ui.render();
     assert.ok(ui.text().includes('第 4 集'));
-    await ui.find(n => n.type === 'button' && n.children?.includes('下载')).props.onClick(); await ui.flush();
+    await ui.find(n => n.type === 'button' && (n.children?.includes('下载') || n.props['aria-label'] === '下载')).props.onClick(); await ui.flush();
     assert.deepEqual(queued, [['A', 4]]);
     ui.unmount();
   });
@@ -520,7 +516,7 @@ const runningMerge = () => ({ id: 'm', status: 'running', total: 2, done: 0, pro
     await ui.flush();
     const open = title => cards(ui).find(card => JSON.stringify(card).includes(`"${title}"`)).props.onClick();
     open('A'); await ui.flush();
-    const pending = ui.find(n => n.type === 'button' && n.children?.includes('下载')).props.onClick();
+    const pending = ui.find(n => n.type === 'button' && (n.children?.includes('下载') || n.props['aria-label'] === '下载')).props.onClick();
     ui.find(n => n.type === 'button' && n.props['aria-label'] === '关闭' && typeof n.props.onClick === 'function').props.onClick(); ui.render();
     open('B'); await ui.flush();
     finish({ success: true, count: 1 });

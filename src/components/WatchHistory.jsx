@@ -348,7 +348,7 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
           ['all', '全部', listedRows.length],
           ['unfinished', '未看完', listedRows.length - completedCount],
           ['completed', '已看完', completedCount],
-        ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}><span>{t(label)}</span><RollingNumber value={count} /></button>)}
+        ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}><span>{t(label)}{' '}</span><RollingNumber value={count} /></button>)}
       </div>
       {accountSignedIn && <div className="account-history-tools">
         <label className="account-history-search">
@@ -404,7 +404,7 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
       return <li className={`history-row ${!isHead ? 'history-child' : ''}`} key={row.series_id}>
       <div className="history-main">
       <button className="history-resume" onClick={() => resume(row)} disabled={!active || !!opening || !!removing} aria-label={row.vid_index > 0
-        ? t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新，新增${row.unreadEpisodes}集` : ''}`)
+        ? t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新${row.unreadEpisodes > 0 ? `，新增${row.unreadEpisodes}集` : ''}` : ''}`)
         : t('继续观看 {0}', [row.series_title])}>
         {row.cover && !failedCovers[row.series_id] ? <img className="history-cover" src={row.cover} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCovers(prev => prev[row.series_id] ? prev : { ...prev, [row.series_id]: true })} /> : <span className="history-cover history-cover-empty"><Play size={20} /></span>}
         <span className="history-copy">

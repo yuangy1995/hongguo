@@ -43,6 +43,7 @@ function HongguoDownload({ onNavigate, active = true }) {
   const isHongguoSource = /^\d{6,30}$/.test(String(seriesData?.series_id || ''));
   const resolveRequest = useRef(0);
   const pendingResolve = useRef(null);
+  const playPending = useRef(false);
   const searchVersion = resolveRequest.current;
 
   useEffect(() => {

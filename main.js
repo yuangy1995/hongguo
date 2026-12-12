@@ -413,8 +413,11 @@ function renderName(format, seriesTitle, vidIndex, epTitle) {
     '剧名': 'series_title',
     '集数': 'vid_index',
     '标题': 'ep_title',
+    '劇名': 'series_title',
+    '集數': 'vid_index',
+    '標題': 'ep_title',
   };
-  const zhRe = /剧名|集数|标题/g;
+  const zhRe = /剧名|集数|标题|劇名|集數|標題/g;
   let name = fmt
     .replace(zhRe, (w) => zhMap[w] || w)
     .replace(/([A-Za-z]+(?:_[A-Za-z]+)*)/g, (tok) => (vars[tok] !== undefined ? (vars[tok] || '') : tok));
@@ -2776,7 +2779,7 @@ function uniqueEpisodeFilename(settings, title, episode) {
   const index = String(episode.vid_index).padStart(3, '0');
   const format = settings.name_format || '';
   const rendered = renderName(format, title, episode.vid_index, episode.title) || title;
-  return `${rendered}${/集数|vid_index/.test(format) ? '' : `_第${index}集`}.mp4`;
+  return `${rendered}${/集数|集數|vid_index/.test(format) ? '' : `_第${index}集`}.mp4`;
 }
 
 function episodeFilePaths(file) {
@@ -3119,7 +3122,7 @@ function seriesEpisodeNames(seriesId, title, entry, dir) {
   const formats = new Set([getCurrentSettings().name_format, '剧名 集数', '剧名 集数 标题', '剧名']);
   for (const episode of entry?.episodes || []) {
     for (const name_format of formats) {
-      if (sharedDirectory && !/剧名|\bseries_title\b/.test(name_format || '')) continue;
+      if (sharedDirectory && !/剧名|劇名|\bseries_title\b/.test(name_format || '')) continue;
       names.set(uniqueEpisodeFilename({ name_format }, title, episode), Number(episode.vid_index));
     }
   }

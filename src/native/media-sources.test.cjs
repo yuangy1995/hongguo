@@ -37,6 +37,8 @@ test('IPC persists source changes, notifies every window, and blocks disabled se
       BrowserWindow: { getAllWindows: () => [1, 2].map(id => ({ webContents: { isDestroyed: () => false, send: event => events.push([id, event]) } })) },
       ipcMain: { handle: (name, fn) => handlers[name] = fn }, console,
     };
+    const queueStart = source.indexOf('let settingsSaveQueue =');
+    vm.runInNewContext(source.slice(queueStart, source.indexOf('\n}', queueStart) + 2), context);
     const searchStart = source.indexOf('async function searchAtSource(');
     vm.runInNewContext(source.slice(searchStart, source.indexOf('\n}', searchStart) + 2), context);
     for (const name of ['get-media-sources', 'set-builtin-source-enabled', 'browse-list', 'search-series', 'search-series-more']) {

@@ -245,7 +245,7 @@ function mountHistoryNavigation(overrides = {}) {
     ...overrides,
   };
   const module = { exports: {} };
-  vm.runInNewContext(source, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === 'react' ? react : {}, window: { electronAPI: api }, document: { querySelector: () => null } });
+  vm.runInNewContext(source, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './SoftControls' ? { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}` } : name === 'react' ? react : {}, window: { electronAPI: api }, document: { querySelector: () => null } });
   const render = (runPassive = true) => {
     cursor = 0; tree = module.exports.default(props);
     layoutEffects.splice(0).forEach(fn => fn());
@@ -290,7 +290,9 @@ test('history reads official seasons on demand and opens a confirmed season with
   lookup.resolve({ official: true, results: [first, { ...current, playable: true }, upcoming] });
   await reading; await ui.flush();
   assert.equal(seasonButton(current.series_title).props['aria-current'], 'true');
-  assert.equal(seasonButton(upcoming.series_title).props.disabled, true);
+  assert.equal(seasonButton(upcoming.series_title), undefined);
+  assert.ok(ui.find(node => node.props.className === 'player-season-unavailable'));
+  assert.ok(textNode(upcoming.series_title));
   assert.ok(textNode('待上线'));
   seasonButton(first.series_title).props.onClick({ currentTarget: { closest: () => null } });
   await ui.flush();

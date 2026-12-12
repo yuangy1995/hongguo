@@ -315,6 +315,7 @@ test('failed directory deletion restores the marker for a later retry', async t 
 test('cancellation after marker removal preserves a recoverable directory', async t => {
   const { root, owner } = fixture(t);
   const temporary = await createDownloadTemporary(root, { owner });
+  await temporary.close();
   const marker = path.join(temporary.record.directory, '.hongguo-owner');
   const promises = require('node:fs/promises'), unlink = promises.unlink;
   let allowed = true;
@@ -388,6 +389,7 @@ test('stable directories can be cleaned when opening a directory is unsupported'
 test('legacy v1 receipts still require exact positive directory identities', async t => {
   const { root, owner } = fixture(t);
   const temporary = await createDownloadTemporary(root, { owner });
+  await temporary.close();
   const restored = JSON.parse(JSON.stringify(temporary.record));
   restored.version = 1;
   fs.unlinkSync(path.join(restored.directory, '.hongguo-owner'));

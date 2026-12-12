@@ -27,22 +27,6 @@ const seriesKey = task => task.hongguoInfo?.series_id != null ? `series:${task.h
 const seriesLabel = task => task.hongguoInfo?.series_title || task.title || task.filename || '';
 const ZH_NUMERIC_COLLATOR = new Intl.Collator('zh-CN', { numeric: true });
 
-function CoverImage({ src, iconSize = 20, lazy = true }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [src]);
-  if (!src || failed) return <div className="cover-placeholder"><Film size={iconSize} /></div>;
-  return (
-    <img
-      src={src}
-      alt=""
-      loading={lazy ? 'lazy' : undefined}
-      decoding="async"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 function sortTasks(list) {
   const key = seriesKey;
   const groups = new Map();
@@ -94,6 +78,22 @@ const EPISODE_STATUS_TEXT = {
   missing: '未下载',
   locked: '未解锁',
 };
+
+function CoverImage({ src, iconSize = 20, lazy = true }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (!src || failed) return <div className="cover-placeholder"><Film size={iconSize} /></div>;
+  return (
+    <img
+      src={src}
+      alt=""
+      loading={lazy ? 'lazy' : undefined}
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 function DownloadManager({ onNavigate, active = true }) {
   useLanguage();

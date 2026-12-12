@@ -444,7 +444,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
             onChange={(e) => update('name_format', e.target.value, { defer: true })}
             onBlur={() => void flushPendingSave()}
           />
-          <p className="settings-hint">{t("可用变量：")}<code>{t("剧名")}</code> · <code>{t("集数")}</code>{t("（如 001）· ")}<code>{t("标题")}</code>{t("。每集保留独立集号，避免同名覆盖。")}</p>
+          <p className="settings-hint">{t("可用变量：")}<code>{t("设置") === 'Settings' ? 'series_title' : t("剧名")}</code> · <code>{t("设置") === 'Settings' ? 'vid_index' : t("集数")}</code>{t("（如 001）· ")}<code>{t("设置") === 'Settings' ? 'ep_title' : t("标题")}</code>{t("。每集保留独立集号，避免同名覆盖。")}</p>
         </div>
 
         <div className="settings-group" hidden={section !== 'downloads'}>

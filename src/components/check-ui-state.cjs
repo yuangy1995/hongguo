@@ -27,7 +27,9 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
   const requestRender = () => { queued = true; };
   const scheduleEffect = (fn, deps) => { const i = cursor++; if (changed(slots[i], deps)) { slots[i] = deps; effects.push(() => { cleanups[i]?.(); cleanups[i] = fn(); }); } };
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    createElement: (type, props, ...children) => typeof type === 'function' && type.name === 'RollingNumber'
+      ? `${props?.value ?? ''}${props?.suffix ?? ''}`
+      : ({ type, props: props || {}, children: children.flat(Infinity) }),
     Fragment: 'fragment',
     useState: initial => {
       const i = cursor++;
@@ -76,9 +78,9 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
       if (spec.endsWith('.css')) return {};
       if (spec.startsWith('.')) {
         const base = path.resolve(path.dirname(resolved), spec);
-        const hit = [base, `${base}.js`, `${base}.jsx`, `${base}.mjs`, `${base}.cjs`].find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+        const hit = [base, `${base}.js`, `${base}.jsx`, `${base}.mjs`, `${base}.cjs`, `${base}.json`].find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
         if (!hit) throw new Error(`Cannot resolve ${spec} from ${resolved}`);
-        return loadModule(hit);
+        return hit.endsWith('.json') ? JSON.parse(fs.readFileSync(hit, 'utf8')) : /\.(?:png|svg|jpg|webp)$/.test(hit) ? hit : loadModule(hit);
       }
       return require(spec);
     };
@@ -1619,7 +1621,7 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
   await test('xifan merge progress retains completed episode count', async () => {
     let update;
     const ui = await mount('DownloadManager', { getDownloadTasks: async () => [], getSeriesList: async () => [], getMergeTasks: async () => [{ id: 'm', seriesTitle: '合并', total: 72, done: 0, progress: 0, status: 'running' }], onMergeProgress: fn => { update = fn; return () => {}; } });
-    await ui.flush(); update({ id: 'm', progress: 35, done: 24 }); ui.render(); assert.ok(ui.text().includes('24/72 集')); ui.unmount();
+    await ui.flush(); update({ id: 'm', progress: 35, done: 24 }); ui.advanceTimers(200); ui.render(); assert.ok(ui.text().includes('24/72 集')); ui.unmount();
   });
   await test('app navigation keeps visited pages and marks background pages inactive', async () => {
     const ui = await mount('../App', { getAppInfo: async () => ({ platform: 'darwin' }) });

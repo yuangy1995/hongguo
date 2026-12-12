@@ -44,6 +44,7 @@ test('text export follows an existing task destination after settings change', a
     customDir: path.dirname(oldFile), hongguoInfo: { series_id: sid, vid, vid_index: 1 } };
   h.run('downloadTasks = [existingTask]; downloadQueue = [existingTask];');
   h.setSettings({ root: path.join(h.root, 'new'), name_format: '剧名 集数 标题' });
+  assert.equal(h.run("uniqueEpisodeFilename({ name_format: '劇名 集數 標題' }, '逆襲', { vid_index: 3, title: '相逢' })"), '逆襲 003 相逢.mp4');
   const result = await h.handlers['hongguo-download-batch']({}, payload());
   await flush();
   assert.equal(result.success, true);
