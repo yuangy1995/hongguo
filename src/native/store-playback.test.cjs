@@ -98,3 +98,18 @@ test('newer playback written by an older version is merged back after re-upgrade
     legacyOnly: { episode: 2, updatedAt: 100 },
   });
 });
+
+test('officialSeasons map persists across store reloads and rejects non-object values', t => {
+  const f = fixture(t, 'official-seasons', { settings: {}, tasks: [] });
+  store.init(f.file);
+  assert.deepEqual(store.getOfficialSeasons(), {});
+  const saved = {
+    '1000001': [
+      { series_id: '1000001', series_title: '第一季', season: 1, playable: true },
+      { series_id: '1000002', series_title: '第二季', season: 2, playable: true },
+    ],
+  };
+  store.saveOfficialSeasons(saved);
+  store.init(f.file);
+  assert.deepEqual(store.getOfficialSeasons(), saved);
+});

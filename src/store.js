@@ -165,7 +165,7 @@ function loadCache() {
     for (const key of ['tasks', 'series', 'mergeTasks']) {
       if (key in cache && !Array.isArray(cache[key])) throw new TypeError(`Invalid store ${key}`);
     }
-    for (const key of ['settings', 'playback']) {
+    for (const key of ['settings', 'playback', 'officialSeasons']) {
       if (key in cache && (!cache[key] || typeof cache[key] !== 'object' || Array.isArray(cache[key]))) {
         throw new TypeError(`Invalid store ${key}`);
       }
@@ -459,6 +459,22 @@ function saveMergeTasks(list) {
   flush({ mergeTasks: previous });
 }
 
+// ===== 红果官方系列剧缓存（供本地与云端观看记录共用）=====
+function getOfficialSeasons() {
+  const c = loadCache();
+  if (!c.officialSeasons || typeof c.officialSeasons !== 'object' || Array.isArray(c.officialSeasons)) {
+    c.officialSeasons = {};
+  }
+  return structuredClone(c.officialSeasons);
+}
+
+function saveOfficialSeasons(map) {
+  const current = loadCache();
+  const previous = current.officialSeasons;
+  current.officialSeasons = map && typeof map === 'object' && !Array.isArray(map) ? structuredClone(map) : {};
+  flush({ officialSeasons: previous });
+}
+
 module.exports = {
   setErrorHandler: (handler) => { errorHandler = handler; },
   init,
@@ -474,4 +490,6 @@ module.exports = {
   updatePlayback,
   getMergeTasks,
   saveMergeTasks,
+  getOfficialSeasons,
+  saveOfficialSeasons,
 };

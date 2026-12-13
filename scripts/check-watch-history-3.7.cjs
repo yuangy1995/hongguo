@@ -182,3 +182,50 @@ test('official season membership groups renamed Hongguo seasons without fuzzy ti
   assert.equal(grouped[1].isLatestSeason, true);
   assert.equal(grouped[0].hasUpdates, false, 'a watched upper season must not be an unread sequel');
 });
+
+test('official season cache groups cloud-only Hongguo rows and selects same-title candidates without guessing family', () => {
+  const {
+    recordOfficialSeasons,
+    indexOfficialSeasons,
+    applyOfficialSeasons,
+    officialSeasonCandidates,
+  } = require('../src/native/watch-history');
+  const { groupHistory } = require('../src/components/historyGroups.mjs');
+  const cloudRows = [
+    { series_id: '7500000000000000006', series_title: '黑塔：从超忆症开始成神第六季', updatedAt: 300, account: true, hasLocal: false },
+    { series_id: '7500000000000000005', series_title: '黑塔：从超忆症开始成神第五季', updatedAt: 200, account: true, hasLocal: false },
+    { series_id: '7500000000000000004', series_title: '黑塔：从超忆症开始成神第四季', updatedAt: 100, account: true, hasLocal: false },
+    { series_id: '7500000000000000099', series_title: '独苗剧第二季', updatedAt: 400, account: true, hasLocal: false },
+  ];
+  const candidates = officialSeasonCandidates(cloudRows);
+  assert.equal(candidates.length, 1);
+  assert.deepEqual(candidates[0].ids, [
+    '7500000000000000006',
+    '7500000000000000005',
+    '7500000000000000004',
+  ]);
+
+  const uncachedGrouped = groupHistory(applyOfficialSeasons(cloudRows, new Map()));
+  assert.equal(uncachedGrouped.length, 4, 'same-title Hongguo rows must NOT collapse without official series data');
+
+  const cache = {};
+  const official = [
+    { series_id: '7500000000000000004', series_title: '黑塔：从超忆症开始成神第四季', season: 4, playable: true },
+    { series_id: '7500000000000000005', series_title: '黑塔：从超忆症开始成神第五季', season: 5, playable: true },
+    { series_id: '7500000000000000006', series_title: '黑塔：从超忆症开始成神第六季', season: 6, playable: true },
+  ];
+  assert.equal(recordOfficialSeasons(cache, '7500000000000000006', official), true);
+  assert.equal(recordOfficialSeasons(cache, '7500000000000000005', official), false, 'duplicate official list is a no-op');
+  const index = indexOfficialSeasons(cache);
+  const enriched = applyOfficialSeasons(cloudRows, index);
+  assert.equal(enriched[0].family, 'hongguo-series:7500000000000000004');
+  assert.equal(enriched[0].isLatestSeason, true);
+  assert.equal(enriched[1].hasHigherSeason, true);
+  assert.equal(enriched[2].hasHigherSeason, true);
+  assert.equal(enriched[3].family, undefined);
+  assert.deepEqual(
+    groupHistory(enriched).map(items => items.map(item => item.series_id)),
+    [['7500000000000000006', '7500000000000000005', '7500000000000000004'], ['7500000000000000099']],
+  );
+  assert.deepEqual(officialSeasonCandidates(enriched, { index }), []);
+});

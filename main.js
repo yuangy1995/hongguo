@@ -550,6 +550,13 @@ function restoreQueueTasks(snapshot) {
 
 // ===== 短剧档案（播放页据此列出完整分集）=====
 let seriesRegistry = [];
+let officialSeasonsStore = {};
+let officialSeasonsIndex = new Map();
+const officialSeasonsNoSeries = new Map();
+const OFFICIAL_NO_SERIES_TTL_MS = 6 * 60 * 60 * 1000;
+const OFFICIAL_SEASONS_SYNC_MAX_REQUESTS = 15;
+const OFFICIAL_SEASONS_SYNC_DELAY_MS = 250;
+let officialSeasonsSyncPromise = null;
 const SERIES_PROGRESS_TTL_MS = 3 * 60 * 1000;
 const SERIES_SCAN_REACHABILITY_MS = 4000;
 const seriesProgressCache = new Map();
@@ -559,6 +566,25 @@ let seriesProgressRevision = 0;
 function invalidateSeriesProgress() {
   seriesProgressRevision++;
   seriesProgressCache.clear();
+}
+
+function rebuildOfficialSeasonsIndex() {
+  officialSeasonsIndex = watchHistory.indexOfficialSeasons(officialSeasonsStore, seriesRegistry);
+}
+
+function getCachedOfficialSeasons(seriesId) {
+  const sid = String(seriesId || '');
+  return officialSeasonsIndex.get(sid)
+    || seriesRegistry.find(item => String(item.series_id) === sid)?.officialSeasons
+    || [];
+}
+
+function saveOfficialSeasonsCache(seriesId, results) {
+  const changed = watchHistory.recordOfficialSeasons(officialSeasonsStore, seriesId, results);
+  if (!changed) return false;
+  rebuildOfficialSeasonsIndex();
+  store.saveOfficialSeasons?.(officialSeasonsStore);
+  return true;
 }
 
 function loadSeriesRegistry() {
@@ -573,6 +599,8 @@ function loadSeriesRegistry() {
       }
     }
   }
+  officialSeasonsStore = store.getOfficialSeasons?.() || {};
+  rebuildOfficialSeasonsIndex();
 }
 
 function saveSeriesRegistry() {
@@ -609,8 +637,8 @@ function upsertSeriesRegistry(data, { bindPlayback = true } = {}) {
     forgotten: false,
   };
   if (idx === -1) {
-    const known = seriesRegistry.find(series => series.officialSeasons?.some(member => member.series_id === sid));
-    if (known) entry.officialSeasons = known.officialSeasons;
+    const knownSeasons = getCachedOfficialSeasons(sid);
+    if (knownSeasons.length) entry.officialSeasons = knownSeasons;
     seriesRegistry.unshift(entry);
   }
   else {
@@ -2122,16 +2150,21 @@ ipcMain.handle('search-series-more', async (event, keyword, options = {}) => {
 
 const officialSeasonRequests = new Map();
 
-async function loadOfficialSeasons(seriesId) {
-  if (officialSeasonRequests.has(seriesId)) return officialSeasonRequests.get(seriesId);
-  const request = fetchHongguoSeriesSeasons(seriesId).then(results => {
-    if (watchHistory.setOfficialSeasons(seriesRegistry, seriesId, results)) {
-      saveSeriesRegistry();
+async function loadOfficialSeasons(seriesId, { notify = true } = {}) {
+  const sid = String(seriesId || '');
+  if (officialSeasonRequests.has(sid)) return officialSeasonRequests.get(sid);
+  const request = fetchHongguoSeriesSeasons(sid).then(results => {
+    if (results.length) officialSeasonsNoSeries.delete(sid);
+    else officialSeasonsNoSeries.set(sid, Date.now());
+    const registryChanged = watchHistory.setOfficialSeasons(seriesRegistry, sid, results);
+    if (registryChanged) saveSeriesRegistry();
+    const cacheChanged = saveOfficialSeasonsCache(sid, results);
+    if (notify && (registryChanged || cacheChanged)) {
       sendToRenderer('watch-history-updated', {});
     }
     return results;
-  }).finally(() => officialSeasonRequests.delete(seriesId));
-  officialSeasonRequests.set(seriesId, request);
+  }).finally(() => officialSeasonRequests.delete(sid));
+  officialSeasonRequests.set(sid, request);
   return request;
 }
 
@@ -2139,7 +2172,14 @@ ipcMain.handle('find-series-seasons', async (_event, seriesId, options = {}) => 
   const sid = typeof seriesId === 'string' || Number.isSafeInteger(seriesId) ? String(seriesId) : '';
   const source = watchHistory.sourceOf(sid);
   if (source === 'hongguo') {
-    if (options?.localOnly === true) return { official: true, results: seriesRegistry.find(item => item.series_id === sid)?.officialSeasons || [] };
+    if (options?.localOnly === true) {
+      return {
+        official: true,
+        results: typeof getCachedOfficialSeasons === 'function'
+          ? getCachedOfficialSeasons(sid)
+          : (seriesRegistry.find(item => item.series_id === sid)?.officialSeasons || []),
+      };
+    }
     try {
       const results = await loadOfficialSeasons(sid);
       return { official: true, results };
@@ -5152,10 +5192,13 @@ const historyService = createHistoryService({
   saveSeriesRegistry,
   send: (...args) => sendToRenderer(...args),
   safeErrorText,
-  accountHistory: rows => ({
-    accountSignedIn: !!accountController?.isSignedIn(),
-    results: accountController?.mergedHistory(rows) || rows,
-  }),
+  accountHistory: rows => {
+    const merged = accountController?.mergedHistory(rows) || rows;
+    return {
+      accountSignedIn: !!accountController?.isSignedIn(),
+      results: watchHistory.applyOfficialSeasons(merged, officialSeasonsIndex),
+    };
+  },
   hideAccountHistory: (sid, previous) => accountController?.hideAccountHistory(sid, previous),
   onNotificationClick: () => {
     if (!mainWindow || mainWindow.isDestroyed()) createWindow();
@@ -5173,6 +5216,60 @@ function historyRows() {
 function refreshWatchHistory(forceOrOptions = false) {
   return historyService.refresh(forceOrOptions);
 }
+
+function activeNoSeriesIds(now = Date.now()) {
+  const checked = new Set();
+  for (const [id, timestamp] of officialSeasonsNoSeries.entries()) {
+    if (now - timestamp < OFFICIAL_NO_SERIES_TTL_MS) checked.add(id);
+    else officialSeasonsNoSeries.delete(id);
+  }
+  return checked;
+}
+
+async function syncHistoryOfficialSeasons() {
+  if (officialSeasonsSyncPromise) return officialSeasonsSyncPromise;
+  officialSeasonsSyncPromise = (async () => {
+    const localRows = historyRows();
+    const merged = accountController?.mergedHistory(localRows) || localRows;
+    const buckets = watchHistory.officialSeasonCandidates(merged, {
+      index: officialSeasonsIndex,
+      checked: activeNoSeriesIds(),
+    });
+    if (!buckets.length) return { success: true, checked: 0, updated: 0 };
+    let checked = 0;
+    let updated = 0;
+    let consecutiveFailures = 0;
+    for (const bucket of buckets) {
+      if (checked >= OFFICIAL_SEASONS_SYNC_MAX_REQUESTS || consecutiveFailures >= 2) break;
+      let bucketHasCached = bucket.hasCached;
+      for (let i = 0; i < bucket.ids.length; i++) {
+        if (checked >= OFFICIAL_SEASONS_SYNC_MAX_REQUESTS || consecutiveFailures >= 2) break;
+        const remaining = bucket.ids.slice(i).filter(id => !officialSeasonsIndex.has(id) && !officialSeasonsNoSeries.has(id));
+        if (!remaining.length || (!bucketHasCached && remaining.length < 2)) break;
+        const id = bucket.ids[i];
+        if (officialSeasonsIndex.has(id) || officialSeasonsNoSeries.has(id)) continue;
+        if (checked > 0) await new Promise(resolve => setTimeout(resolve, OFFICIAL_SEASONS_SYNC_DELAY_MS));
+        checked++;
+        try {
+          const results = await loadOfficialSeasons(id, { notify: false });
+          consecutiveFailures = 0;
+          if (results.length) {
+            updated++;
+            bucketHasCached = true;
+          }
+        } catch (error) {
+          consecutiveFailures++;
+          console.warn('[Series] 按需补充官方系列剧失败:', error.code || error.message);
+        }
+      }
+    }
+    if (updated > 0) sendToRenderer('watch-history-updated', {});
+    return { success: true, checked, updated };
+  })().finally(() => { officialSeasonsSyncPromise = null; });
+  return officialSeasonsSyncPromise;
+}
+
+ipcMain.handle('sync-history-official-seasons', async () => syncHistoryOfficialSeasons());
 
 const accountProgressTestEnabled = app.commandLine.hasSwitch?.('account-progress-sync-test')
   && app.commandLine.hasSwitch?.('user-data-dir')

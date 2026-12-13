@@ -138,6 +138,121 @@ function setOfficialSeasons(registry, seriesId, members) {
   return changed;
 }
 
+function canonicalOfficialSeasonKey(members) {
+  const ranked = [...members].filter(member => member?.series_id)
+    .sort((a, b) => (a.season || Number.MAX_SAFE_INTEGER) - (b.season || Number.MAX_SAFE_INTEGER)
+      || String(a.series_id).localeCompare(String(b.series_id)));
+  return ranked[0] ? String(ranked[0].series_id) : '';
+}
+
+function recordOfficialSeasons(storeMap, seriesId, members) {
+  if (!storeMap || typeof storeMap !== 'object' || Array.isArray(storeMap)) return false;
+  const sid = String(seriesId || '');
+  if (!Array.isArray(members) || !members.some(member => String(member?.series_id) === sid)) return false;
+  const key = canonicalOfficialSeasonKey(members);
+  if (!key) return false;
+  const ids = new Set(members.map(member => String(member?.series_id || '')).filter(Boolean));
+  const serialized = JSON.stringify(members);
+  let changed = false;
+  for (const [existingKey, existingMembers] of Object.entries(storeMap)) {
+    if (existingKey === key) continue;
+    if (Array.isArray(existingMembers) && existingMembers.some(member => ids.has(String(member?.series_id || '')))) {
+      delete storeMap[existingKey];
+      changed = true;
+    }
+  }
+  if (JSON.stringify(storeMap[key]) !== serialized) {
+    storeMap[key] = members;
+    changed = true;
+  }
+  return changed;
+}
+
+function indexOfficialSeasons(storeMap = {}, registry = []) {
+  const index = new Map();
+  const addList = list => {
+    if (!Array.isArray(list) || !list.length) return;
+    for (const member of list) {
+      const id = String(member?.series_id || '');
+      if (id) index.set(id, list);
+    }
+  };
+  if (Array.isArray(registry)) {
+    for (const entry of registry) addList(entry?.officialSeasons);
+  }
+  if (storeMap && typeof storeMap === 'object' && !Array.isArray(storeMap)) {
+    for (const list of Object.values(storeMap)) addList(list);
+  }
+  return index;
+}
+
+function applyOfficialSeasons(rows, officialSeasonsIndex) {
+  if (!Array.isArray(rows) || !rows.length || !(officialSeasonsIndex instanceof Map) || !officialSeasonsIndex.size) {
+    return rows;
+  }
+  const resolved = rows.map(row => {
+    const sid = String(row?.series_id || '');
+    if (sourceOf(sid) !== 'hongguo') return { row, family: row.family || '', season: row.season || 0, changed: false };
+    const members = officialSeasonsIndex.get(sid);
+    if (!Array.isArray(members) || !members.length) {
+      return { row, family: row.family || '', season: row.season || 0, changed: false };
+    }
+    const candidate = { ...row, officialSeasons: members };
+    const family = familyKey(candidate);
+    const season = seasonOf(candidate);
+    const changed = family !== (row.family || '') || season !== (row.season || 0);
+    return { row, family, season, changed };
+  });
+  const latestByFamily = new Map();
+  for (const item of resolved) {
+    if (item.family) latestByFamily.set(item.family, Math.max(latestByFamily.get(item.family) || 0, item.season));
+  }
+  return resolved.map(({ row, family, season, changed }) => {
+    if (!family && !changed) return row;
+    const isLatestSeason = !family || season === latestByFamily.get(family);
+    const hasHigherSeason = !!family && season < latestByFamily.get(family);
+    if (!changed && row.isLatestSeason === isLatestSeason && row.hasHigherSeason === hasHigherSeason) return row;
+    return { ...row, family, season, isLatestSeason, hasHigherSeason };
+  });
+}
+
+function candidateTitleGroup(title) {
+  const parsed = seasonTitle(title);
+  if (parsed.explicit) return parsed;
+  const trailing = parsed.base.match(/^(.{2,}?)([2-9]|[1-9]\d)$/);
+  if (trailing) return { base: trailing[1], season: Number(trailing[2]), explicit: true };
+  return parsed;
+}
+
+function officialSeasonCandidates(rows, { index = new Map(), checked = new Set() } = {}) {
+  if (!Array.isArray(rows) || rows.length < 2) return [];
+  const buckets = new Map();
+  for (const row of rows) {
+    const sid = String(row?.series_id || '');
+    if (sourceOf(sid) !== 'hongguo' || !row?.series_title) continue;
+    const parsed = candidateTitleGroup(row.series_title);
+    if (!parsed.base || parsed.base.length < 2 || parsed.invalid) continue;
+    if (!buckets.has(parsed.base)) buckets.set(parsed.base, []);
+    buckets.get(parsed.base).push({ sid, season: parsed.season || 1, updatedAt: Number(row.updatedAt) || 0 });
+  }
+  const result = [];
+  for (const items of buckets.values()) {
+    if (items.length < 2) continue;
+    const hasCached = items.some(item => index.has(item.sid));
+    const pending = items
+      .filter(item => !index.has(item.sid) && !checked.has(item.sid))
+      .sort((a, b) => b.season - a.season || b.updatedAt - a.updatedAt);
+    if (pending.length >= 2 || (pending.length === 1 && hasCached)) {
+      result.push({
+        hasCached,
+        latestUpdatedAt: Math.max(...pending.map(item => item.updatedAt)),
+        ids: pending.map(item => item.sid),
+      });
+    }
+  }
+  return result.sort((a, b) => b.latestUpdatedAt - a.latestUpdatedAt);
+}
+
 function familyKey(series) {
   const source = sourceOf(String(series?.series_id || ''));
   if (source === 'hongguo') {
@@ -164,4 +279,20 @@ function acknowledge(record, snapshot) {
   return { ...record, acknowledgedTotal, unreadEpisodes: Math.max(0, knownTotal - acknowledgedTotal) };
 }
 
-module.exports = { listHistory, recordPlayback, applyEpisodeUpdate, bindPlaybackEpisodes, playbackEpisode, seasonTitle, sourceOf, familyKey, seasonOf, setOfficialSeasons, acknowledge };
+module.exports = {
+  listHistory,
+  recordPlayback,
+  applyEpisodeUpdate,
+  bindPlaybackEpisodes,
+  playbackEpisode,
+  seasonTitle,
+  sourceOf,
+  familyKey,
+  seasonOf,
+  setOfficialSeasons,
+  recordOfficialSeasons,
+  indexOfficialSeasons,
+  applyOfficialSeasons,
+  officialSeasonCandidates,
+  acknowledge,
+};

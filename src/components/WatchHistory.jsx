@@ -167,6 +167,11 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
   useEffect(() => window.electronAPI.onAccountUpdated?.(() => { if (active) load(); }), [active]);
   useEffect(() => window.electronAPI.onWatchHistoryProgress?.(data => { if (active) setProgress(data); }), [active]);
   useEffect(() => window.electronAPI.onAccountProgressSyncStatus?.(data => setSyncError(data?.error || '')), []);
+  useEffect(() => {
+    if (active && hideLowSeasons && rows.length) {
+      void window.electronAPI.syncHistoryOfficialSeasons?.().catch(() => {});
+    }
+  }, [active, hideLowSeasons, rows]);
 
   const refreshAccount = async () => {
     setRefreshingAccount(true); setError(''); showNotice('');
