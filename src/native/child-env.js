@@ -1,8 +1,10 @@
-const PROXY_ENV_KEYS = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'];
+const PROXY_ENV_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']);
 
 function localMediaEnv(env = process.env) {
-  const copy = { ...env };
-  for (const key of PROXY_ENV_KEYS) delete copy[key];
+  const copy = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!PROXY_ENV_KEYS.has(key.toLowerCase())) copy[key] = value;
+  }
   return copy;
 }
 

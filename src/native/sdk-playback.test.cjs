@@ -104,20 +104,24 @@ test('SDK helper processes do not inherit proxy credentials', async () => {
     const previousProxy = process.env.HTTPS_PROXY;
     process.env.HTTPS_PROXY = 'http://user:secret@proxy.example:8080';
     resetFixtures();
+    const readEnv = (env, target) => Object.entries(env || {}).find(([key]) => key.toLowerCase() === target)?.[1];
     try {
         const pending = resolveSdkPlayback('10000000');
-        await new Promise(resolve => setImmediate(resolve));
-        assert.equal(spawnedCalls[0].opts.env.HTTPS_PROXY, undefined);
-        assert.equal(spawnedCalls[0].opts.env.PATH, process.env.PATH);
-        finish(children[0]);
-        await pending;
+        try {
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(readEnv(spawnedCalls[0].opts.env, 'https_proxy'), undefined);
+            assert.equal(readEnv(spawnedCalls[0].opts.env, 'path'), process.env.PATH);
+        } finally {
+            if (children[0]) finish(children[0]);
+            await pending.catch(() => {});
+        }
 
         resetFixtures();
         const session = createSdkPlaybackSession({ cacheDir: '/tmp/serve-cache' });
         try {
             session.resolve('10000001');
             await new Promise(resolve => setImmediate(resolve));
-            assert.equal(spawnedCalls[0].opts.env.HTTPS_PROXY, undefined);
+            assert.equal(readEnv(spawnedCalls[0].opts.env, 'https_proxy'), undefined);
         } finally {
             session.close();
         }
