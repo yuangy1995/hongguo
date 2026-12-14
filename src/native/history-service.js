@@ -151,13 +151,23 @@ function createHistoryService({
     return task;
   }
 
+  async function waitForItemCheck(seriesId) {
+    while (itemChecks.has(seriesId)) {
+      await itemChecks.get(seriesId).catch(() => {});
+    }
+  }
+
   async function refresh(forceOrOptions = false) {
-    if (refreshPromise) return refreshPromise;
     const selected = options(forceOrOptions);
+    if (refreshPromise) {
+      if (!selected.force) return refreshPromise;
+      await refreshPromise.catch(() => {});
+      return refresh(selected);
+    }
     if (!selected.force && getSettings().watch_updates_enabled === false) {
       return { success: true, checked: 0, failed: 0, remaining: 0, disabled: true };
     }
-    refreshPromise = (async () => {
+    const task = (async () => {
       const now = Date.now();
       const allRows = rows();
       const scoped = scopeRows(allRows, selected.scope);
@@ -186,8 +196,11 @@ function createHistoryService({
       send('watch-history-progress', { phase: 'done', total: eligible.length, checked, failed, skipped, current: '', remaining });
       send('watch-history-updated', {});
       return { success: true, checked, failed, skipped, remaining, total: eligible.length, scope: selected.scope };
-    })().catch(error => ({ success: false, error: error.message })).finally(() => { refreshPromise = null; });
-    return refreshPromise;
+    })().catch(error => ({ success: false, error: error.message })).finally(() => {
+      if (refreshPromise === task) refreshPromise = null;
+    });
+    refreshPromise = task;
+    return task;
   }
 
   ipcMain.handle('remove-watch-history', async (_event, seriesId) => {
@@ -210,6 +223,7 @@ function createHistoryService({
   ipcMain.handle('refresh-watch-history', async (_event, selected) => refresh({ force: true, scope: selected?.scope }));
   ipcMain.handle('check-watch-history-item', async (_event, seriesId) => {
     const sid = String(seriesId || '');
+    await waitForItemCheck(sid);
     const allRows = rows();
     const row = allRows.find(item => String(item.series_id) === sid);
     if (!row) return { success: false, error: '未找到这条观看记录，请刷新后重试。' };

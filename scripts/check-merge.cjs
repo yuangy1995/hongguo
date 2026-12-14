@@ -177,12 +177,16 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
     await merge('quality-1080-probe-reject', [h264[1080], h264[720]], false, 'quality-probe-fail', null, { require1080: true });
     await merge('cancel-hevc-ts', [hevc1080, hevc720], false, 'cancel-ts');
     const orphan = path.join(root, '.merge-Ts1234');
-    fs.mkdirSync(orphan); fs.writeFileSync(path.join(orphan, '0.ts'), '');
+    fs.mkdirSync(orphan); fs.writeFileSync(path.join(orphan, '.hongguo-merge-owner'), 'hongguo-merge-v1:fixture\n'); fs.writeFileSync(path.join(orphan, '0.ts'), '');
+    const unmarked = path.join(root, '.merge-Old123');
+    fs.mkdirSync(unmarked); fs.writeFileSync(path.join(unmarked, '0.ts'), '');
     const protectedTemp = path.join(root, '.merge-Keep12');
     fs.mkdirSync(protectedTemp); fs.writeFileSync(path.join(protectedTemp, 'notes.txt'), 'keep');
     await cleanupMergeTemps([root]);
     assert.equal(fs.existsSync(orphan), false, 'orphan TS temporary directory was not cleaned');
+    assert.equal(fs.existsSync(unmarked), true, 'unmarked matching directories must be preserved');
     assert.equal(fs.existsSync(protectedTemp), true, 'cleanup must not remove unrecognized files');
+    fs.rmSync(unmarked, { recursive: true, force: true });
     fs.rmSync(protectedTemp, { recursive: true, force: true });
     await merge('reject-ffmpeg-failure', [h264[1080], h264[720]], false, 'ffmpeg-fail');
     if (process.env.MERGE_ARTIFACT_DIR) {

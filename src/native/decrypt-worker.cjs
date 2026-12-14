@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const { Worker, isMainThread, parentPort } = require('node:worker_threads');
 
 const MAX_IDLE_WORKERS = 2;
@@ -76,6 +77,9 @@ function decryptInWorker(payload, { signal, cancelToken, transferInput = false }
         entry.dead = true;
         // 等待子线程完全停止后再返回，确保调用方随后清理临时文件时无写句柄残留
         await worker.terminate();
+        if (error && payload.dstPath) {
+          await fs.promises.rm(payload.dstPath, { force: true }).catch(() => {});
+        }
       } else {
         releaseWorker(entry);
       }

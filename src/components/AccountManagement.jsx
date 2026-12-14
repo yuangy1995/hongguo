@@ -166,7 +166,7 @@ export default function AccountManagement({ active = true, loginDialog = false }
       const result = await window.electronAPI.logoutAccount?.();
       if (!result?.success) throw new Error(result?.error || '退出账号失败');
       historyRequest.current++;
-      setAccount(null); setRows([]); setQuery(''); setStatus('已退出红果账号，本机记录不受影响。');
+      setAccount(null); setRows([]); setQuery(''); setStatus(result.warning || '已退出红果账号，本机记录不受影响。');
     } catch (failure) { setError(failure.message || '退出账号失败，请重试'); }
     finally { setBusy(false); }
   };

@@ -32,14 +32,20 @@ async function main() {
     }
     if (!candidateIds.includes('7690112243203050521')) candidateIds.push('7690112243203050521');
   }
-  let lastError = 'No unlocked real episode for Windows SDK verification';
-  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-sdk-verify-'));
-  try {
-    for (const seriesId of candidateIds.slice(0, 6)) {
-      let series;
-      try { series = await native.fetchEpisodeList(seriesId); } catch (e) { lastError = e.message; continue; }
-      const episode = series?.episodes?.find(item => !item.locked);
-      if (!episode) continue;
+  const failures = [];
+  const candidates = [];
+  for (const seriesId of candidateIds.slice(0, 6)) {
+    try {
+      const series = await native.fetchEpisodeList(seriesId);
+      for (const episode of (series?.episodes || []).filter(item => !item.locked).slice(0, 3)) {
+        candidates.push({ series, episode });
+      }
+    } catch (e) { lastError = e.message; }
+  }
+  if (!candidates.length) throw new Error(lastError);
+  for (const { series, episode } of candidates) {
+    const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-sdk-verify-'));
+    try {
       const contentType = ['1001', '1004'].includes(String(episode.content_type || series.content_type))
         ? String(episode.content_type || series.content_type) : '1004';
       const args = ['--video', String(episode.vid), '--cache', cache];
@@ -56,23 +62,20 @@ async function main() {
         }));
         return;
       }
-      lastError = JSON.stringify({
+      failures.push({
         seriesId: String(series.series_id), episode: episode.vid_index, contentType,
         status: result.status, signal: result.signal || null, stage: payload?.stage || '',
         error: payload?.error || String(result.stderr || '').replace(/\s+/g, ' ').trim().slice(0, 1200),
       });
-      if (payload?.stage === 'assets' && String(payload?.error || '').includes('sdk-material-range-unavailable')) {
-        console.warn(JSON.stringify({
-          passed: false, skipped: true, reason: 'sdk-material-range-unavailable',
-          seriesId: String(series.series_id), note: 'External reference APK range unavailable; continuing with full app download and playback acceptance.',
-        }));
-        return;
-      }
+    } finally {
+      fs.rmSync(cache, { recursive: true, force: true });
     }
-    throw new Error(lastError);
-  } finally {
-    fs.rmSync(cache, { recursive: true, force: true });
   }
+  if (failures.every(item => /sdk-material-range-unavailable|registration HTTP 444/.test(item.error))) {
+    console.warn(JSON.stringify({ passed: false, skipped: true, reason: 'upstream-sdk-source-unavailable', failures }));
+    return;
+  }
+  throw new Error(JSON.stringify(failures));
 }
 
 main().catch(error => {

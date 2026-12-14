@@ -792,3 +792,35 @@ test('removing a cloud favorite also removes it from official folders and confir
   assert.deepEqual(removed.items, []);
   assert.deepEqual(removedOps.sort(), [folderA, folderB].sort());
 });
+
+test('account covers reject private and loopback image URLs while retaining public CDN images', () => {
+  const rows = parseHistory({
+    message: 'SUCCESS',
+    data: { data_list: [
+      { book_id: '1101', book_name: '公开封面', thumb_url: 'https://p3-novel.byteimg.com/public.jpg', vid: '9101', vid_index: 1, read_timestamp_ms: 1700000000000 },
+      { book_id: '1102', book_name: '本机封面', thumb_url: 'http://127.0.0.1/private.jpg', vid: '9102', vid_index: 1, read_timestamp_ms: 1700000001000 },
+      { book_id: '1103', book_name: '局域网封面', thumb_url: 'http://192.168.1.2/private.jpg', vid: '9103', vid_index: 1, read_timestamp_ms: 1700000002000 },
+    ] },
+  });
+  assert.equal(rows.find(row => row.series_id === '1101').cover, 'https://p3-novel.byteimg.com/public.jpg');
+  assert.equal(rows.find(row => row.series_id === '1102').cover, '');
+  assert.equal(rows.find(row => row.series_id === '1103').cover, '');
+});
+
+test('logout fails closed when the encrypted session file cannot be removed', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-logout-clear-fail-'));
+  const filePath = path.join(root, 'session.bin');
+  try {
+    const service = createAccountService({
+      filePath, safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    fs.unlinkSync(filePath);
+    fs.mkdirSync(filePath);
+    const result = await service.logout();
+    assert.equal(result.success, false);
+    assert.match(result.error, /无法清除本机登录凭据/);
+    assert.equal((await service.status()).signedIn, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

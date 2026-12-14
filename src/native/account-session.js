@@ -7,6 +7,7 @@ const { getPlaybackDevice } = require('./playback-device');
 const { writeJsonAtomic } = require('./atomic-json');
 const { chooseAccountProgress, isSameAccountProgress, accountProgressBodies, verifyAccountProgressWrite } = require('./account-progress-sync');
 const { createAccountLibrary, ID_FIELDS } = require('./account-library');
+const { isPublicMediaUrl } = require('./web-media-guard');
 
 const WEB_BASE = 'https://hongguoduanju.com';
 const WEB_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -45,7 +46,7 @@ function cleanText(value) {
 function cleanCover(value) {
   const text = String(value || '').trim();
   const url = text.startsWith('//') ? `https:${text}` : text;
-  if (!/^https?:\/\//i.test(url)) return '';
+  if (!isPublicMediaUrl(url)) return '';
   try {
     const parsed = new URL(url);
     if (/\.heic$/i.test(parsed.pathname) && /-reading-sign\.fqnovelpic\.com$/i.test(parsed.hostname)) {
@@ -544,7 +545,11 @@ function createAccountService({
     },
 
     async logout() {
-      if (local) sessionStore.clear();
+      try {
+        sessionStore.clear();
+      } catch {
+        return { ...publicAccount(), success: false, error: '退出账号失败，无法清除本机登录凭据；请关闭占用后重试。' };
+      }
       loginGeneration++;
       generation++;
       resetLibrarySession();
@@ -555,11 +560,7 @@ function createAccountService({
       historyLoaded = false;
       login = null;
       restorePromise = Promise.resolve(publicAccount());
-      let storageWarning = '';
-      if (!local) {
-        try { sessionStore.clear(); } catch (error) { storageWarning = safeMessage(error); }
-      }
-      return publicAccount({ storageWarning });
+      return publicAccount();
     },
 
     refreshHistory() {
