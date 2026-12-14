@@ -416,13 +416,12 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
     let starts = 0;
     const polled = [];
     const ui = await mount('AccountManagement', {
-      getAccountStatus: async () => ({ success: true, signedIn: false }),
       startAccountLogin: async () => ({ success: true, loginId: String(++starts), image: 'test-qr', expiresIn: 180 }),
       pollAccountLogin: async id => {
         polled.push(id);
         return { success: true, status: polled.length === 2 ? 'expired' : 'pending' };
       },
-    });
+    }, { loginDialog: false });
     await ui.flush();
     await ui.button('获取登录二维码').props.onClick(); await ui.flush();
     ui.advanceTimers(1000); await ui.flush();
@@ -535,55 +534,6 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
     assert.match(ui.text(), /登录成功/);
     assert.equal(starts, 1);
     ui.unmount();
-  });
-  await test('account refresh displays imported progress feedback beside the account toolbar', async () => {
-    let requested;
-    const ui = await mount('AccountManagement', {
-      getAccountStatus: async () => ({ success: true, signedIn: true, account: { nickname: '测试账号' }, progressTest: true }),
-      getAccountHistory: async options => {
-        requested = options;
-        return { success: true, signedIn: true, importedTestProgress: options.importTestProgress, results: [
-          { series_id: 'A', series_title: '测试短剧', vid_index: 8, total: 12, currentTime: 55 },
-        ] };
-      },
-    });
-    await ui.flush();
-    assert.equal(requested.importTestProgress, false);
-    await ui.button('刷新记录').props.onClick(); await ui.flush();
-    assert.equal(requested.importTestProgress, true);
-    assert.ok(ui.text().includes('已把云端的较新进度保存到测试版的本机记录。'));
-    assert.ok(ui.text().indexOf('已把云端') < ui.text().indexOf('测试短剧'));
-    ui.unmount();
-  });
-  await test('account history defaults to cards and remembers list view without changing search or resume', async () => {
-    const storage = memoryStorage();
-    const opened = [];
-    const api = {
-      getAccountStatus: async () => ({ success: true, signedIn: true, account: { nickname: '测试账号' } }),
-      getAccountHistory: async () => ({ success: true, signedIn: true, results: [
-        { series_id: 'A', series_title: '春日来信', vid_index: 2, total: 12, currentTime: 51 },
-        { series_id: 'B', series_title: '冬日来信', vid_index: 1, total: 6, currentTime: 73 },
-      ] }),
-      playAccountHistory: async id => { opened.push(id); return { success: true }; },
-    };
-    const ui = await mount('AccountManagement', api, {}, storage);
-    await ui.flush();
-    const results = () => ui.find(node => node.props.className === 'account-history-list');
-    assert.equal(results().props['data-view'], 'cards');
-    assert.match(ui.text(), /共 2 条观看记录/);
-    assert.match(ui.text(), /0:51/);
-    ui.find(node => node.props.type === 'search').props.onChange({ target: { value: '春日' } }); await ui.flush();
-    ui.button('列表').props.onClick(); await ui.flush();
-    assert.equal(results().props['data-view'], 'list');
-    assert.equal(results().children.length, 1);
-    assert.match(ui.text(), /共 2 条观看记录/);
-    await ui.find(node => node.props['aria-label']?.includes('继续观看 春日来信')).props.onClick();
-    assert.deepEqual(opened, ['A']);
-    ui.unmount();
-    const reopened = await mount('AccountManagement', api, {}, storage);
-    await reopened.flush();
-    assert.equal(reopened.button('列表').props['aria-pressed'], true);
-    reopened.unmount();
   });
   await test('entering watch history syncs immediately, manual refresh still works and cloud-only rows resume directly', async () => {
     const opened = [], refreshes = [];
@@ -1263,17 +1213,18 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
     assert.ok(ui.text().includes('来源不可用')); assert.ok(ui.text().includes('已加载片单')); ui.unmount();
   });
 
-  await test('xifan browse source switch rejects late lists and opens the current source URL', async () => {
-    const old = deferred(), opened = [], pages = []; let calls = 0;
-    const ui = await mount('Browse', { getSeriesList: async () => [], browseCategories: async () => [], browseList: p => p.source === 'xifan' ? (pages.push(p.page), Promise.resolve({ success: true, results: [{ series_id: 'X', series_title: '西饭片单' }], genres: [{ slug: '68', label: '都市' }], total: 0, totalPages: 0, hasMore: p.page === 1 })) : ++calls === 1 ? Promise.resolve({ success: true, results: [{ series_id: 'H', series_title: '红果片单' }], sourceUrl: 'https://www.hongguoduanju.com/category/real-drama' }) : old.promise, searchWindowShow: async (...args) => opened.push(args) }, {}, memoryStorage({ 'hongguo.catalog.channel.v1': 'web' }));
-    await ui.flush(); await ui.button('打开来源页面').props.onClick();
-    assert.equal(opened[0][1], 'https://www.hongguoduanju.com/category/real-drama');
+  await test('xifan browse source switch rejects late lists without redundant toolbar shortcuts', async () => {
+    const old = deferred(), pages = []; let calls = 0;
+    const ui = await mount('Browse', { getSeriesList: async () => [], browseCategories: async () => [], browseList: p => p.source === 'xifan' ? (pages.push(p.page), Promise.resolve({ success: true, results: [{ series_id: 'X', series_title: '西饭片单' }], genres: [{ slug: '68', label: '都市' }], total: 0, totalPages: 0, hasMore: p.page === 1 })) : ++calls === 1 ? Promise.resolve({ success: true, results: [{ series_id: 'H', series_title: '红果片单' }], sourceUrl: 'https://www.hongguoduanju.com/category/real-drama' }) : old.promise }, {}, memoryStorage({ 'hongguo.catalog.channel.v1': 'web' }));
+    await ui.flush();
+    assert.equal(ui.button('搜索短剧'), undefined);
+    assert.equal(ui.button('打开来源页面'), undefined);
     ui.button('刷新片单').props.onClick(); ui.render();
     const source = ui.find(n => n.props['aria-label'] === '短剧来源'); assert.ok(source, 'source selector missing');
     source.props.onChange({ target: { value: 'xifan' } }); await ui.flush();
     old.resolve({ success: true, results: [{ series_id: 'late', series_title: '旧红果片单' }] }); await ui.flush();
     assert.ok(ui.text().includes('西饭片单')); assert.ok(!ui.text().includes('旧红果片单'));
-    assert.equal(ui.button('打开来源页面'), undefined); assert.ok(ui.button('都市'));
+    assert.ok(ui.button('都市'));
     ui.button('下一页').props.onClick(); await ui.flush(); assert.equal(pages.at(-1), 2); assert.equal(ui.button('下一页').props.disabled, true); assert.ok(ui.text().includes('第 2 页'));
     ui.button('上一页').props.onClick(); await ui.flush(); assert.ok(ui.text().includes('第 1 页')); ui.unmount();
   });

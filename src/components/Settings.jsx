@@ -396,12 +396,6 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
             <option value="official">{t("时间轴弹幕")}</option><option value="comments">{t("本集评论（备用）")}</option>
           </select>
           <p className="settings-hint">{t("切换立即生效，仅请求所选来源。时间轴弹幕跟随视频进度；本集评论依次展示，与视频时间无对应。两种来源共用显示偏好。")}</p>
-          <button type="button" className="btn btn-outline btn-sm" onClick={async () => {
-            try {
-              const result = await window.electronAPI.openExternalUrl('https://github.com/dawei233/hongguo-drama');
-              if (result?.success === false) throw new Error(result.error || '来源链接打开失败');
-            } catch (error) { setSaveError(error.message || '来源链接打开失败'); }
-          }}>{t("弹幕实现参考 dawei233/hongguo-drama（GPL-3.0）")}</button>
         </div>
         <div className="settings-group" hidden={section !== 'downloads'}>
           <label className="settings-label">{t("下载目录")}</label>

@@ -3,14 +3,7 @@ import LanguageSettings from './LanguageSettings';
 import React, { useEffect, useRef, useState } from 'react';
 import { getThemePreference, setThemePreference, getPosterSize, setPosterSize, getSkin, setSkin } from '../theme';
 import { APP_ICONS, getAppIcon, getAppIconOption, setLocalAppIcon, subscribeAppIcon } from '../appIcons';
-import { RollingNumber, SoftKnob, useSkin } from './SoftControls';
-
-const POSTER_KNOB_OPTIONS = [
-  { value: 'small', label: '小', numeric: 80 },
-  { value: 'standard', label: '标准', numeric: 100 },
-  { value: 'large', label: '大', numeric: 130 },
-  { value: 'extra-large', label: '特大', numeric: 160 },
-];
+import { RollingNumber, SoftPosterSizePicker, useSkin } from './SoftControls';
 
 export default function AppearanceSettings({ active = true, showZoom = true }) {
   useLanguage();
@@ -221,11 +214,10 @@ export default function AppearanceSettings({ active = true, showZoom = true }) {
     <div className="settings-group">
       <label className="settings-label" htmlFor="appearance-poster-size">{t("海报大小")}</label>
       {activeSkin === 'soft' ? (
-        <SoftKnob
+        <SoftPosterSizePicker
           value={posterSize}
-          options={POSTER_KNOB_OPTIONS}
-          unit="%"
           ariaLabel={t("海报大小")}
+          describedBy="appearance-poster-hint"
           onChange={applyPosterSize}
         />
       ) : (

@@ -4,7 +4,7 @@ import useDialogKeyboard from './useDialogKeyboard';
 import './Browse.css';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
-import { Film, RefreshCw, ExternalLink, Download, Play, Check, X, Search } from './icons';
+import { Film, RefreshCw, Download, Play, Check, X } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { RollingNumber, SoftCardStack, useSkin } from './SoftControls';
@@ -604,15 +604,6 @@ function Browse({ onNavigate, active = true }) {
     }
   };
 
-  const showBrowser = async () => {
-    if (source !== 'hongguo' || !sourceUrl) return;
-    try {
-      const res = await window.electronAPI.searchWindowShow(true, sourceUrl);
-      if (res?.success === false) throw new Error(res.error || '来源页面打开失败');
-      showToast('已打开当前来源页面');
-    } catch (e) { showToast(e.message || '来源页面打开失败', 'error'); }
-  };
-
   useDialogKeyboard(active && !!(detail || pendingDetail), closeDetail, '.browse-drawer');
 
   const visibleResults = completion === 'all' ? results : results.filter((item) => item.completion_status === completion);
@@ -650,12 +641,9 @@ function Browse({ onNavigate, active = true }) {
           <div className="browse-header-right">
             {!randomMode && mediaSources.length > 1 && <label className="source-control">{t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>}
             {!randomMode && source === 'hongguo' && <label className="source-control">{t('目录线路')}<select className="input-field" aria-label={t("红果目录线路")} value={catalogChannel} onChange={(e) => switchCatalogChannel(e.target.value)}><option value="app">{t('App（快速 · 部分片单）')}</option><option value="web">{t('官网（完整目录）')}</option></select></label>}
-            <button className="btn btn-primary" onClick={() => onNavigate('download')}><Search size={15} />{t("搜索短剧")}</button>
             {!randomMode && <button className="btn btn-outline" disabled={loading || sourcesLoading || meta.cursorExpired || page !== displayedPage || !hasNextBatch} onClick={() => gotoPage(displayedPage + 1)}><RefreshCw size={15} />{t("换一批")}</button>}
             <button className="btn btn-outline" aria-label={t("刷新片单")} disabled={!randomMode && (loading || sourcesLoading)} onClick={() => randomMode ? setRandomRefresh(value => value + 1) : refreshList()}><RefreshCw size={15} />{t('刷新片单')}</button>
             {!randomMode && meta.total > 0 && <span className="browse-stat">{t("共 ")}{t(meta.total)}{t(" 部")}</span>}
-            {!randomMode && source === 'hongguo' && catalogChannel === 'web' && sourceUrl && <button className="btn btn-outline" onClick={showBrowser}>
-              <ExternalLink size={15} />{t("打开来源页面")}</button>}
           </div>
         </div>
 

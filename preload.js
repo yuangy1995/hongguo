@@ -100,10 +100,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   forgetSeries: (seriesId, options) => ipcRenderer.invoke('forget-series', seriesId, options),
   removeWatchHistory: (seriesId) => ipcRenderer.invoke('remove-watch-history', seriesId),
   cleanupWatchedEpisode: (seriesId, vidIndex, episodeId) => ipcRenderer.invoke('cleanup-watched-episode', seriesId, vidIndex, episodeId),
-  removeSeries: (seriesId) => ipcRenderer.invoke('remove-series', seriesId),
-  purgeEmptySeries: () => ipcRenderer.invoke('purge-empty-series'),
-  restoreDismissedSeries: () => ipcRenderer.invoke('restore-dismissed-series'),
-  dismissedCount: () => ipcRenderer.invoke('dismissed-count'),
   rescanDownloads: () => ipcRenderer.invoke('rescan-downloads'),
 
   // 在线播放（内存或临时磁盘缓存 + 自定义流协议）
@@ -125,11 +121,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 兼容模式（HEVC -> H.264 转码，解决「黑屏有声」）
   transcodeForPlayback: (payload) => ipcRenderer.invoke('transcode-for-playback', payload),
   promoteTranscodeForPlayback: (payload) => ipcRenderer.invoke('promote-transcode-for-playback', payload),
-  checkCompatCache: (payload) => ipcRenderer.invoke('check-compat-cache', payload),
   cancelTranscodeForPlayback: (payload) => ipcRenderer.invoke('cancel-transcode-for-playback', payload),
   compatCacheStatus: () => ipcRenderer.invoke('compat-cache-status'),
   clearCompatCache: () => ipcRenderer.invoke('clear-compat-cache'),
-  decodeCapability: () => ipcRenderer.invoke('decode-capability'),
   onTranscodeProgress: (cb) => {
     const listener = (_e, data) => cb(data);
     ipcRenderer.on('transcode-progress', listener);
@@ -217,7 +211,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }
     };
   },
-  testAccountProgressSync: () => ipcRenderer.invoke('test-account-progress-sync'),
   playAccountHistory: (seriesId, options) => ipcRenderer.invoke('play-account-history', seriesId, options),
   onAccountUpdated: (cb) => {
     const listener = (_event, data) => cb(data);
@@ -280,19 +273,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // 网络代理
-  getProxyStatus: () => ipcRenderer.invoke('get-proxy-status'),
   testProxy: (draft) => ipcRenderer.invoke('test-proxy', draft),
 
   // 下载管理
   getDownloadTasks: (options) => ipcRenderer.invoke('get-download-tasks', options),
-  deleteTask: (taskId) => ipcRenderer.invoke('delete-task', taskId),
   deleteTasks: (taskIds) => ipcRenderer.invoke('delete-tasks', taskIds),
 
   // 文件清理
-  deleteTaskWithFiles: (taskId, deleteFiles) => ipcRenderer.invoke('delete-task', taskId, { deleteFiles }),
   deleteTasksWithFiles: (taskIds, deleteFiles) => ipcRenderer.invoke('delete-tasks', taskIds, { deleteFiles }),
   deleteSeriesFiles: (seriesId, options) => ipcRenderer.invoke('delete-series-files', seriesId, options),
-  deleteEpisodeFile: (seriesId, vidIndex, episodeId) => ipcRenderer.invoke('delete-episode-file', seriesId, vidIndex, episodeId),
   getStorageUsage: () => ipcRenderer.invoke('get-storage-usage'),
   deleteAllDownloaded: () => ipcRenderer.invoke('delete-all-downloaded'),
   stopDownload: (taskId) => ipcRenderer.invoke('stop-download', taskId),

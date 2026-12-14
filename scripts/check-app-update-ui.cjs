@@ -8,7 +8,7 @@ const release = { version: '9.0', url: 'https://github.com/jackotom/hongguo-dram
 function mount(api = {}, component = 'AppUpdateNotice', props = {}) {
   const slots = [], effects = [], cleanups = [], effectFns = [], events = new Map(), timers = new Map(), timeouts = new Map();
   let cursor = 0, tree, timerId = 0;
-  const softControls = { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}`, SoftKnob: () => null, SoftStatusBars: () => null, SoftVerticalSwitch: () => null, useSkin: () => 'default', useSoftCheckboxDrag() {} };
+  const softControls = { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}`, SoftKnob: () => null, SoftPosterSizePicker: () => null, SoftStatusBars: () => null, SoftVerticalSwitch: () => null, useSkin: () => 'default', useSoftCheckboxDrag() {} };
   const qualityOptions = require('../src/native/quality-options.json').filter(v => v !== 'compat');
   const qualityModel = { DOWNLOAD_QUALITY_OPTIONS: qualityOptions, normalizeSavedDownloadQuality: v => qualityOptions.includes(v) ? v : 'auto', downloadQualityLabel: v => v === 'auto' ? '自动（兼容优先）' : String(v).toUpperCase() };
   const react = {

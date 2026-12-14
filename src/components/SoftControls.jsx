@@ -260,7 +260,7 @@ export function SoftKnob({
     ? stops.map((_, idx) => idx)
     : Array.from({ length: 11 }, (_, idx) => Math.round((idx / 10) * (count - 1)));
 
-  const targetBottom = 12 + ratio * 74;
+  const targetBottom = 14 + ratio * 56;
 
   return (
     <div className={`soft-knob-panel${dragging ? ' is-dragging' : ''}`}>
@@ -339,7 +339,7 @@ export function SoftKnob({
         </div>
         <div className="soft-target-line" style={{ bottom: `${targetBottom}%` }}>
           <span className="soft-target-tag">
-            {t("目标线")} <RollingNumber value={current.numeric} suffix={unit} />
+            {t("目标线")} {current.numeric}{unit}
           </span>
         </div>
         {recommendedRange && (
@@ -347,6 +347,95 @@ export function SoftKnob({
             {t("建议范围")} {recommendedRange[0]}–{recommendedRange[1]}
           </span>
         )}
+      </div>
+    </div>
+  );
+}
+
+const POSTER_SIZE_PRESETS = [
+  { value: 'small', label: '小', hint: '每行更多', cols: 5 },
+  { value: 'standard', label: '标准', hint: '均衡排列', cols: 4 },
+  { value: 'large', label: '大', hint: '封面醒目', cols: 3 },
+  { value: 'extra-large', label: '特大', hint: '大图浏览', cols: 2 },
+];
+
+/**
+ * 新拟物海报大小选择器：四档拟物分段键帽 + 2:3 迷你海报墙密度实时预览，
+ * 避免无意义百分比与旋钮越界，让列数变化一目了然。
+ */
+export function SoftPosterSizePicker({ value = 'standard', onChange, ariaLabel, describedBy }) {
+  useLanguage();
+  const activeIndex = Math.max(0, POSTER_SIZE_PRESETS.findIndex(item => item.value === value));
+  const current = POSTER_SIZE_PRESETS[activeIndex] || POSTER_SIZE_PRESETS[1];
+
+  const selectIndex = nextIndex => {
+    const clamped = Math.max(0, Math.min(POSTER_SIZE_PRESETS.length - 1, nextIndex));
+    const target = POSTER_SIZE_PRESETS[clamped];
+    if (target && target.value !== value) onChange?.(target.value);
+  };
+
+  const handleKeyDown = event => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      selectIndex(activeIndex + 1);
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      selectIndex(activeIndex - 1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      selectIndex(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      selectIndex(POSTER_SIZE_PRESETS.length - 1);
+    }
+  };
+
+  return (
+    <div className="soft-poster-picker">
+      <div
+        className="soft-poster-segments"
+        role="radiogroup"
+        aria-label={ariaLabel}
+        aria-describedby={describedBy}
+        onKeyDown={handleKeyDown}
+      >
+        {POSTER_SIZE_PRESETS.map(option => {
+          const checked = option.value === current.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              tabIndex={checked ? 0 : -1}
+              className={`soft-poster-segment${checked ? ' is-active' : ''}`}
+              onClick={() => onChange?.(option.value)}
+            >
+              <span className="soft-poster-segment-dot" aria-hidden="true" />
+              <span>{t(option.label)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="soft-poster-stage" aria-hidden="true">
+        <div className="soft-poster-stage-head">
+          <strong>{t(current.label)}</strong>
+          <span>{t(current.hint)}</span>
+        </div>
+        <div
+          className="soft-poster-grid"
+          data-size={current.value}
+          style={{ gridTemplateColumns: `repeat(${current.cols}, minmax(0, 1fr))` }}
+        >
+          {Array.from({ length: current.cols }, (_, idx) => (
+            <div className="soft-poster-tile" key={idx}>
+              <span className={`soft-poster-thumb soft-poster-thumb-${idx % 4}`} />
+              <span className="soft-poster-line" />
+              <span className="soft-poster-line is-short" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

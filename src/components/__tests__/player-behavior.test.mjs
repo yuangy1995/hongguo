@@ -310,7 +310,7 @@ function mountSettings() {
       if (id === './qualityModel.mjs') return qualityModel;
       if (id === './useDialogKeyboard') return () => {};
       if (id === './Settings.css') return {};
-      if (id === './SoftControls') return { RollingNumber: 'RollingNumber', SoftKnob: 'SoftKnob', SoftStatusBars: 'SoftStatusBars', useSkin: () => 'default', useSoftCheckboxDrag() {} };
+      if (id === './SoftControls') return { RollingNumber: 'RollingNumber', SoftKnob: 'SoftKnob', SoftPosterSizePicker: 'SoftPosterSizePicker', SoftStatusBars: 'SoftStatusBars', useSkin: () => 'default', useSoftCheckboxDrag() {} };
       if (id === './icons') return Object.fromEntries(['Settings', 'Folder', 'Check', 'Globe', 'X', 'RefreshCw', 'AlertCircle', 'Moon', 'Zap'].map(name => [name, name]));
       if (/^\.\/(?:AppearanceSettings|ShortcutSettings|StealthWakeRegion\.jsx|SourcePackSettings|CustomSources|BuiltinSources)$/.test(id)) {
         return { default: id.replace('./', '') };

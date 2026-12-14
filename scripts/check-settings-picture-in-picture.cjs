@@ -103,11 +103,13 @@ const text = node => typeof node === 'string' || typeof node === 'number' ? Stri
   }
 
   const accountUi = mount({
-    getAccountStatus: async () => ({ success: true, signedIn: false }),
-  }, 'AccountManagement');
+    startAccountLogin: async () => ({ success: true, loginId: '1', image: 'fixture', expiresIn: 180 }),
+    pollAccountLogin: async () => ({ success: true, status: 'pending' }),
+    cancelAccountLogin: async () => ({ success: true }),
+  }, 'AccountManagement', { loginDialog: false });
   try {
     await accountUi.flush();
-    assert.ok(accountUi.find(node => node.type === 'h2' && text(node) === '红果账号'), 'account page heading uses the product name');
+    assert.ok(accountUi.find(node => node.type === 'h3' && text(node) === '扫码登录'), 'account dialog renders QR sign-in heading');
     assert.ok(!accountUi.text().includes('登录管理'));
   } finally {
     accountUi.unmount();
