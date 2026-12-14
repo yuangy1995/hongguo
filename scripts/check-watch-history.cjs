@@ -53,7 +53,7 @@ const { transformSync } = require('esbuild');
 const historySource = transformSync(fs.readFileSync(require('node:path').join(__dirname, '../src/components/WatchHistory.jsx'), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
 
 function mountHistory({ missing = false, playError = '', resolveError = '', locked = false, acknowledgeError = '' } = {}) {
- const slots = [], effects = [], calls = [], acknowledgements = [], refreshCalls = [], itemChecks = [];
+ const slots = [], effects = [], calls = [], acknowledgements = [], refreshCalls = [];
  let cursor = 0, tree;
  const react = {
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
@@ -92,10 +92,6 @@ function mountHistory({ missing = false, playError = '', resolveError = '', lock
    refreshCalls.push(JSON.parse(JSON.stringify(options || {})));
    return { success: true, checked: 1, failed: 0, remaining: 0 };
   },
-  checkWatchHistoryItem: async id => {
-   itemChecks.push(id);
-   return { success: true, checked: 1, failed: 0, status: 'checked' };
-  },
   onWatchHistoryProgress: () => () => {},
  };
  const module = { exports: {} };
@@ -104,7 +100,7 @@ function mountHistory({ missing = false, playError = '', resolveError = '', lock
  const find = predicate => { const visit = node => { if (!node || typeof node !== 'object') return; if (predicate(node)) return node; return node.children?.map(visit).find(Boolean); }; return visit(tree); };
  const flush = async () => { for (let i = 0; i < 8; i++) { await Promise.resolve(); render(); } };
  render();
- return { calls, acknowledgements, refreshCalls, itemChecks, find, flush, render,
+ return { calls, acknowledgements, refreshCalls, find, flush, render,
   open: async () => {
    await flush();
    await find(node => node.type === 'button' && node.children.includes('系列剧')).props.onClick();
@@ -142,13 +138,10 @@ for (const options of [{ missing: true, resolveError: 'offline' }, { missing: tr
  assert.equal(ui.acknowledgements.length, 0);
 });
 
-test('single-row detection calls the dedicated bridge and refreshes the row', async () => {
+test('ungrouped history rows omit single-row check buttons and empty overflow menus', async () => {
  const ui = mountHistory(); await ui.flush();
- const button = ui.find(node => node.props['aria-label'] === '检测《原剧》的更新');
- assert.ok(button);
- await button.props.onClick(); await ui.flush();
- assert.deepEqual(ui.itemChecks, ['1000001']);
- assert.match(ui.find(node => node.props.role === 'status')?.children?.join('') || '', /已检测完成/);
+ assert.equal(ui.find(node => node.props['aria-label'] === '检测《原剧》的更新'), undefined);
+ assert.equal(ui.find(node => node.props['aria-label'] === '更多操作'), undefined);
 });
 
 test('batch detection forwards the selected scope', async () => {

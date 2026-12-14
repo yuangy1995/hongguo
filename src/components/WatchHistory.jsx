@@ -39,7 +39,6 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
       return CARD_SIZES.includes(saved) ? saved : 'standard';
     } catch { return 'standard'; }
   });
-  const [checkingRow, setCheckingRow] = useState('');
   const [opening, setOpening] = useState('');
   const [removing, setRemoving] = useState('');
   const [error, setError] = useState('');
@@ -202,23 +201,6 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
     finally { setChecking(false); setProgress(null); }
   };
 
-  const checkRow = async (row) => {
-    if (checking || checkingRow) return;
-    setCheckingRow(row.series_id); showNotice(''); setError('');
-    try {
-      const result = await window.electronAPI.checkWatchHistoryItem(row.series_id);
-      if (!result?.success) throw new Error(result?.error || '检查失败，请重试');
-      await load();
-      if (result.error) showNotice(`《${row.series_title}》更新检查未完成：${result.error}`, 'warning');
-      else showNotice(`《${row.series_title}》${result.checked ? '已检测完成' : '没有可更新的记录'}。`, result.checked ? 'success' : 'info');
-    } catch (failure) {
-      await load();
-      const msg = failure.message || '检查失败，请重试';
-      if (rows.length) showNotice(msg, 'error'); else setError(msg);
-    }
-    finally { setCheckingRow(''); }
-  };
-
   const remove = async (row) => {
     setRemoving(row.series_id); setError(''); showNotice('');
     try {
@@ -336,13 +318,13 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
         {accountSignedIn && <button className="btn btn-outline" type="button" disabled={refreshingAccount} onClick={refreshAccount}>
           <RefreshCw size={15} className={refreshingAccount ? 'spin' : ''} />{t("同步账号记录")}
         </button>}
-        <select className="history-scope" value={scope} onChange={event => savePreferences({ ...preferences, scope: event.target.value })} disabled={checking || !!checkingRow || loading} aria-label={t("批量检测范围")} title={t("批量检测范围")}>
+        <select className="history-scope" value={scope} onChange={event => savePreferences({ ...preferences, scope: event.target.value })} disabled={checking || loading} aria-label={t("批量检测范围")} title={t("批量检测范围")}>
           <option value="all">{t("全部记录")}</option>
           <option value="latest">{t("仅最高季")}</option>
           <option value="unfinished">{t("仅未看完")}</option>
           <option value="skip-completed-low">{t("排除已看完低季")}</option>
         </select>
-        <button className="btn btn-outline" onClick={checkUpdates} disabled={checking || !!checkingRow || loading || !rows.some(row => row.hasLocal !== false)}>
+        <button className="btn btn-outline" onClick={checkUpdates} disabled={checking || loading || !rows.some(row => row.hasLocal !== false)}>
           <RefreshCw size={15} className={checking ? 'spin' : ''} />{t(checking ? '正在检查更新…' : '检查更新')}
         </button>
       </div>
@@ -397,7 +379,7 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
       const { hasUnreadSequels } = suggestionsByGroup.get(group);
       const hasUpdates = row.unreadEpisodes > 0 || (isHead && hasUnreadSequels);
       const menuId = `history-actions-${row.series_id}`;
-      const hasMenuItems = group.length > 1 || Object.hasOwn(decisions, row.series_id) || row.hasLocal !== false;
+      const hasMenuItems = group.length > 1 || Object.hasOwn(decisions, row.series_id);
       const officialSeasons = typeof window.electronAPI.findSeriesSeasons === 'function'
         && /^[1-9]\d{5,29}$/.test(row.series_id);
       const seasonMenuId = `history-seasons-${row.series_id}`;
@@ -423,7 +405,7 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
       </button>
       <div className="history-row-actions">
         {group.length > 1 && isHead && <button className="btn btn-outline btn-sm history-fold" aria-expanded={!hideLowSeasons || !!expanded[groupHeadId]} onClick={() => { if (!hideLowSeasons) savePreferences({ ...preferences, hideLowSeasons: true }); setExpanded(value => ({ ...value, [groupHeadId]: hideLowSeasons ? !value[groupHeadId] : false })); }}>{t(!hideLowSeasons || expanded[groupHeadId] ? '折叠组' : '展开组')}</button>}
-        {!cardView && <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>}
+        {!cardView && <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>}
         {hasMenuItems && <>
           <button type="button" className="btn btn-outline btn-sm history-more" popovertarget={menuId}
             aria-label={t("更多操作")} title={t("更多操作")}><span aria-hidden="true">…</span></button>
@@ -434,9 +416,6 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
             }}>
           {group.length > 1 && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, null)}>{t("独立显示")}</button>}
           {Object.hasOwn(decisions, row.series_id) && <button className="btn btn-outline btn-sm" onClick={() => decide(row.series_id, undefined)}>{t("恢复自动分组")}</button>}
-          {row.hasLocal !== false && <button type="button" className="btn btn-outline btn-sm history-check" disabled={checking || !!checkingRow || !!removing || !!opening} aria-label={t(`检测《${row.series_title}》的更新`)} title={t("只检测这一条观看记录")} onClick={() => checkRow(row)}>
-            <RefreshCw size={14} className={checkingRow === row.series_id ? 'spin' : ''} />{t(checkingRow === row.series_id ? '检测中…' : '检测')}
-          </button>}
           </div>
         </>}
       </div>
@@ -496,7 +475,7 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
         <button type="button" className="btn btn-outline btn-sm history-card-cta" disabled={!active || !!opening || !!removing} onClick={() => resume(row)}>
           <Play size={14} />{t(opening === row.series_id ? '打开中…' : '继续观看')}
         </button>
-        <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening || !!checkingRow} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>
+        <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>
           {t(removing === row.series_id ? '移除中…' : '移除')}
         </button>
       </div>}

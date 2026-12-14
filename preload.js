@@ -178,7 +178,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 观看记录
   getWatchHistory: () => ipcRenderer.invoke('get-watch-history'),
   refreshWatchHistory: (options) => ipcRenderer.invoke('refresh-watch-history', options),
-  checkWatchHistoryItem: (seriesId) => ipcRenderer.invoke('check-watch-history-item', seriesId),
   syncHistoryOfficialSeasons: () => ipcRenderer.invoke('sync-history-official-seasons'),
   acknowledgeWatchUpdates: (seriesId, snapshot) => ipcRenderer.invoke('acknowledge-watch-updates', seriesId, snapshot),
   onWatchHistoryUpdated: (cb) => {

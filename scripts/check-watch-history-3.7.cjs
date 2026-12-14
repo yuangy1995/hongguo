@@ -83,7 +83,6 @@ function fixture({ failId = '', now = Date.now(), remoteSeries = [], seasons = [
     playback, queries, fetches, handlers, notifications,
     refresh: options => handlers['refresh-watch-history']({}, options),
     autoRefresh: () => vm.runInContext('refreshWatchHistory()', context),
-    checkOne: id => handlers['check-watch-history-item']({}, id),
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -127,28 +126,20 @@ test('#97 late checks preserve concurrent playback progress', async () => {
   } finally { finish(); h.cleanup(); }
 });
 
-test('3.7 latest scope and single-row check touch only the requested row', async () => {
+test('3.7 latest scope touches only the latest season row', async () => {
   const latest = fixture();
   try {
     assert.equal((await latest.refresh({ scope: 'latest' })).checked, 1);
     assert.deepEqual(latest.fetches, ['hema:3']);
   } finally { latest.cleanup(); }
-
-  const single = fixture();
-  try {
-    const result = await single.checkOne('hema:1');
-    assert.equal(result.success, true);
-    assert.deepEqual(single.fetches, ['hema:1']);
-    assert.deepEqual(single.queries, []);
-  } finally { single.cleanup(); }
 });
 
-test('3.7 completed low seasons skip automatic 6-hour checks but remain manually checkable', async () => {
+test('3.7 completed low seasons skip automatic 6-hour checks but remain included in forced full checks', async () => {
   const h = fixture();
   try {
     assert.equal((await h.autoRefresh()).checked, 2);
     assert.deepEqual(h.fetches.sort(), ['hema:2', 'hema:3']);
-    assert.equal((await h.checkOne('hema:1')).success, true);
+    assert.equal((await h.refresh({ scope: 'all' })).checked, 3);
     assert.ok(h.fetches.includes('hema:1'));
   } finally { h.cleanup(); }
 });
@@ -168,24 +159,6 @@ test('forced history refresh waits for the automatic run and honors its requeste
     assert.equal(result.scope, 'latest');
     assert.equal(result.checked, 1);
     assert.equal(h.fetches.filter(id => id === 'hema:3').length, 2);
-  } finally { finish(); h.cleanup(); }
-});
-
-test('manual single-row check waits for an in-flight automatic check and then reruns', async () => {
-  let finish;
-  const fetchWait = new Promise(resolve => { finish = resolve; });
-  const h = fixture({ fetchWait });
-  try {
-    const automatic = h.autoRefresh();
-    while (!h.fetches.includes('hema:2')) await new Promise(resolve => setImmediate(resolve));
-    const manual = h.checkOne('hema:2');
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(h.fetches.filter(id => id === 'hema:2').length, 1);
-    finish();
-    const [, result] = await Promise.all([automatic, manual]);
-    assert.equal(result.success, true);
-    assert.equal(result.checked, 1);
-    assert.equal(h.fetches.filter(id => id === 'hema:2').length, 2);
   } finally { finish(); h.cleanup(); }
 });
 

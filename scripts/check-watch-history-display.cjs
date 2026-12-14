@@ -77,7 +77,6 @@ function mount(rows, storage = new Map()) {
       checkedRequests.push({ ...options });
       return { success: true, checked: 1, failed: 0, remaining: 0 };
     },
-    checkWatchHistoryItem: async () => ({ success: true, checked: 0 }),
     playSeries: async payload => { plays.push({ ...payload }); return playError ? { success: false, error: playError } : { success: true }; },
     acknowledgeWatchUpdates: async (id, snapshot) => {
       acknowledgements.push(id); acknowledgedSnapshots.push({ id, snapshot });

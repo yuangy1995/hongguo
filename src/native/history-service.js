@@ -151,12 +151,6 @@ function createHistoryService({
     return task;
   }
 
-  async function waitForItemCheck(seriesId) {
-    while (itemChecks.has(seriesId)) {
-      await itemChecks.get(seriesId).catch(() => {});
-    }
-  }
-
   async function refresh(forceOrOptions = false) {
     const selected = options(forceOrOptions);
     if (refreshPromise) {
@@ -221,17 +215,6 @@ function createHistoryService({
     return { success: true, accountSignedIn: account.accountSignedIn, results: account.results || localRows };
   });
   ipcMain.handle('refresh-watch-history', async (_event, selected) => refresh({ force: true, scope: selected?.scope }));
-  ipcMain.handle('check-watch-history-item', async (_event, seriesId) => {
-    const sid = String(seriesId || '');
-    await waitForItemCheck(sid);
-    const allRows = rows();
-    const row = allRows.find(item => String(item.series_id) === sid);
-    if (!row) return { success: false, error: '未找到这条观看记录，请刷新后重试。' };
-    const result = await checkRow(row, deadline(ITEM_TIMEOUT));
-    send('watch-history-updated', {});
-    return { success: result.status !== 'failed', checked: result.status === 'checked' ? 1 : 0,
-      failed: result.status === 'failed' || result.error ? 1 : 0, status: result.status, error: result.error || '' };
-  });
   ipcMain.handle('acknowledge-watch-updates', async (_event, seriesId, snapshot) => {
     try {
       const sid = String(seriesId);
