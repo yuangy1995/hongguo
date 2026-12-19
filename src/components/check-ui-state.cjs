@@ -147,9 +147,6 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
       storage.setItem(key, JSON.stringify(['collapse', 'diagnostics']));
       ui.dispatchEvent(new Event('hongguo-sidebar-visibility-changed')); ui.render();
       assert.ok(ui.button('发现短剧'));
-      ui.button('视觉风格').props.onClick(); ui.render();
-      assert.equal(storage.getItem('hongguo-experience-preview:theme'), 'dark');
-      assert.ok(ui.find(node => node.props['aria-label'] === '切换为浅色视觉风格'));
       assert.equal(ui.button('播放诊断'), undefined);
       assert.equal(storage.getItem('hongguo:sidebar-collapsed:v1'), '0');
       ui.button('设置').props.onClick(); ui.render();
@@ -163,6 +160,7 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
       diagnoseLocalPlay: async () => ({ success: true, overall: 'warn', summary: '检查结果',
         checks: [{ id: 'proxy', name: '代理', status: 'warn', detail: '未绕过', suggestion: '请检查代理', action: 'fix-loopback-proxy' }] }),
       openFirewallSettings: async () => { firewall++; return { success: true }; },
+      fixLoopbackProxy: undefined,
     }, {}, storage);
     try {
       await ui.button('一键诊断').props.onClick(); ui.render();
@@ -177,6 +175,19 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
       ui.button('重置 HEVC 缓存').props.onClick();
       assert.equal(storage.getItem('hongguo.hevc.webcodecs'), null);
     } finally { ui.unmount(); }
+    let fixed = 0;
+    const fixUi = await mount('DiagnosticsSettings', {
+      diagnoseLocalPlay: async () => ({ success: true, overall: 'warn', summary: '检查结果',
+        checks: [{ id: 'proxy', name: '代理', status: 'warn', detail: '未绕过', suggestion: '请检查代理', action: 'fix-loopback-proxy' }] }),
+      fixLoopbackProxy: async () => { fixed++; return { success: true, actions: ['已刷新应用网络代理会话'] }; },
+    }, {}, storage);
+    try {
+      await fixUi.button('一键诊断').props.onClick(); fixUi.render();
+      assert.ok(fixUi.button('立即修复'));
+      await fixUi.button('立即修复').props.onClick(); fixUi.render();
+      assert.equal(fixed, 1);
+      assert.ok(fixUi.text().includes('已刷新应用网络代理会话'));
+    } finally { fixUi.unmount(); }
   });
   await test('source order preserves SDK, opts into multi-node explicitly and rolls back failed saves', async () => {
     const saved = [];
@@ -219,13 +230,13 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
     try {
       const checkbox = label => ui.find(node => node.type === 'label' && node.children.some(child => child?.children?.includes(label)))?.children[0];
       assert.equal(checkbox('设置'), undefined);
-      const calendar = () => checkbox('收藏与上新');
-      assert.equal(calendar().props.checked, true);
-      calendar().props.onChange(); ui.render();
-      assert.equal(calendar().props.checked, false);
-      assert.deepEqual(JSON.parse(ui.localStorage.getItem('hongguo:hidden-sidebar-items:v1')), ['calendar']);
+      const history = () => checkbox('追剧与记录');
+      assert.equal(history().props.checked, true);
+      history().props.onChange(); ui.render();
+      assert.equal(history().props.checked, false);
+      assert.deepEqual(JSON.parse(ui.localStorage.getItem('hongguo:hidden-sidebar-items:v1')), ['history']);
       ui.button('恢复默认').props.onClick(); ui.render();
-      assert.equal(calendar().props.checked, true);
+      assert.equal(history().props.checked, true);
     } finally { ui.unmount(); }
   });
   await test('builtin sources settings lock hongguo and persist toggles with failure recovery', async () => {

@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSeriesList: (options) => ipcRenderer.invoke('get-series-list', options),
   forgetSeries: (seriesId, options) => ipcRenderer.invoke('forget-series', seriesId, options),
   removeWatchHistory: (seriesId) => ipcRenderer.invoke('remove-watch-history', seriesId),
+  clearWatchHistory: () => ipcRenderer.invoke('clear-watch-history'),
   cleanupWatchedEpisode: (seriesId, vidIndex, episodeId) => ipcRenderer.invoke('cleanup-watched-episode', seriesId, vidIndex, episodeId),
   rescanDownloads: () => ipcRenderer.invoke('rescan-downloads'),
   relinkDownloads: customDir => ipcRenderer.invoke('relink-downloads', customDir),
@@ -200,6 +201,60 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startAccountLogin: () => ipcRenderer.invoke('start-account-login'),
   pollAccountLogin: (loginId) => ipcRenderer.invoke('poll-account-login', loginId),
   cancelAccountLogin: (loginId) => ipcRenderer.invoke('cancel-account-login', loginId),
+  getAccountLoginRegions: () => ipcRenderer.invoke('get-account-login-regions'),
+  sendAccountSmsCode: (payload) => ipcRenderer.invoke('send-account-sms-code', payload),
+  loginAccountSms: (payload) => ipcRenderer.invoke('login-account-sms', payload),
+  verifyAccountSmsMfa: () => ipcRenderer.invoke('verify-account-sms-mfa'),
+  cancelAccountSmsLogin: () => ipcRenderer.invoke('cancel-account-sms-login'),
+  createAccountFolder: (name) => ipcRenderer.invoke('create-account-folder', name),
+  renameAccountFolder: (folderId, name) => ipcRenderer.invoke('rename-account-folder', folderId, name),
+  deleteAccountFolders: (folderIds) => ipcRenderer.invoke('delete-account-folders', folderIds),
+  publishAccountInteraction: (options) => ipcRenderer.invoke('publish-account-interaction', options),
+  likeAccountInteraction: (options) => ipcRenderer.invoke('like-account-interaction', options),
+  deleteAccountInteraction: (options) => ipcRenderer.invoke('delete-account-interaction', options),
+  getAccountMessageUnread: () => ipcRenderer.invoke('get-account-message-unread'),
+  getAccountMessages: (options) => ipcRenderer.invoke('get-account-messages', options),
+  getCreatorProfile: (userId) => ipcRenderer.invoke('get-creator-profile', userId),
+  getCreatorWorks: (userId, cursor) => ipcRenderer.invoke('get-creator-works', userId, cursor),
+  setFollowCreator: (options) => ipcRenderer.invoke('set-follow-creator', options),
+  getWindowOpacity: () => ipcRenderer.invoke('get-window-opacity'),
+  setWindowOpacity: (value) => ipcRenderer.invoke('set-window-opacity', value),
+  onWindowOpacityChanged: (cb) => {
+    const listener = (_event, value) => cb(value);
+    ipcRenderer.on('window-opacity-changed', listener);
+    return () => ipcRenderer.removeListener('window-opacity-changed', listener);
+  },
+  getMousePassthrough: () => ipcRenderer.invoke('get-mouse-passthrough'),
+  setMousePassthrough: (enabled) => ipcRenderer.invoke('set-mouse-passthrough', enabled),
+  toggleMousePassthrough: () => ipcRenderer.invoke('toggle-mouse-passthrough'),
+  setMousePassthroughKey: (key) => ipcRenderer.invoke('set-mouse-passthrough-key', key),
+  onMousePassthroughState: (cb) => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('mouse-passthrough-state', listener);
+    return () => ipcRenderer.removeListener('mouse-passthrough-state', listener);
+  },
+  setKeepAwake: (enabled) => ipcRenderer.invoke('set-keep-awake', enabled),
+  getPortraitFit: () => ipcRenderer.invoke('get-portrait-fit'),
+  fitPortraitWindow: (payload) => ipcRenderer.invoke('fit-portrait-window', payload),
+  onPortraitFitState: (cb) => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('portrait-fit-state', listener);
+    return () => ipcRenderer.removeListener('portrait-fit-state', listener);
+  },
+  searchSuggest: (keyword) => ipcRenderer.invoke('search-suggest', keyword),
+  resolveShareLink: (text) => ipcRenderer.invoke('resolve-share-link', text),
+  generateShareLink: (payload) => ipcRenderer.invoke('generate-share-link', payload),
+  dislikeSeries: (seriesId, disliked = true) => ipcRenderer.invoke('dislike-series', seriesId, disliked),
+  saveTastePreferences: (payload) => ipcRenderer.invoke('save-taste-preferences', payload),
+  fixLoopbackProxy: () => ipcRenderer.invoke('fix-loopback-proxy'),
+  getDeviceFingerprint: () => ipcRenderer.invoke('get-device-fingerprint'),
+  setAutoRotateDeviceFingerprint: (enabled) => ipcRenderer.invoke('set-auto-rotate-device-fingerprint', enabled),
+  rotateDeviceFingerprint: () => ipcRenderer.invoke('rotate-device-fingerprint'),
+  onDeviceFingerprintChanged: (cb) => {
+    const listener = (_event, data) => cb(data);
+    ipcRenderer.on('device-fingerprint-changed', listener);
+    return () => ipcRenderer.removeListener('device-fingerprint-changed', listener);
+  },
   logoutAccount: () => ipcRenderer.invoke('logout-account'),
   getAccountHistory: (options) => ipcRenderer.invoke('get-account-history', options),
   syncAccountProgress: options => ipcRenderer.invoke('sync-account-progress', options),

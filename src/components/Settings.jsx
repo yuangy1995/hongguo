@@ -78,6 +78,21 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
   const [pictureModeNotice, setPictureModeNotice] = useState('');
   const [pictureModeError, setPictureModeError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [passthroughKey, setPassthroughKey] = useState('');
+  const [passthroughRecording, setPassthroughRecording] = useState(false);
+  const [passthroughSaving, setPassthroughSaving] = useState(false);
+  const [passthroughMsg, setPassthroughMsg] = useState('');
+  const [passthroughErr, setPassthroughErr] = useState('');
+  const [tastePrefer, setTastePrefer] = useState('');
+  const [tasteBlock, setTasteBlock] = useState('');
+  const [tasteSaving, setTasteSaving] = useState(false);
+  const [tasteMsg, setTasteMsg] = useState('');
+  const [rotatingDevice, setRotatingDevice] = useState(false);
+  const [deviceNotice, setDeviceNotice] = useState('');
+  const [deviceProfile, setDeviceProfile] = useState(null);
+  const [autoRotateDevice, setAutoRotateDevice] = useState(true);
+  const [savingAutoRotate, setSavingAutoRotate] = useState(false);
+  const passthroughCapturedKey = useRef(null);
   const testVersion = useRef(0);
   const savingRef = useRef(false);
   const pictureModeRequest = useRef({ pending: false, version: 0 });
@@ -100,8 +115,12 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
 
   const loadSettings = async () => {
     setLoadError('');
-    try { setSettings(withSettingsDefaults(await window.electronAPI.getSettings())); }
-    catch (error) { setLoadError(error.message || '设置加载失败，请重试'); }
+    try {
+      const loaded = withSettingsDefaults(await window.electronAPI.getSettings());
+      setSettings(loaded);
+      setTastePrefer((loaded.taste_prefer_tags || []).join('，'));
+      setTasteBlock((loaded.taste_block_tags || []).join('，'));
+    } catch (error) { setLoadError(error.message || '设置加载失败，请重试'); }
   };
 
   // 重新进入设置页时同步播放器里刚改过的共享选项；保留用户未保存的字段。
@@ -135,10 +154,127 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
       setConfirmAutoDelete(false);
       setTesting(false);
       setTestResult(null);
+      setPassthroughRecording(false);
       return;
     }
     void refreshSettings();
+    let cancelled = false;
+    window.electronAPI?.getMousePassthrough?.().then(state => {
+      if (!cancelled && state && typeof state === 'object') setPassthroughKey(state.accelerator || '');
+    }).catch(() => {});
+    window.electronAPI?.getDeviceFingerprint?.().then(state => {
+      if (!cancelled && state?.success) {
+        if (state.profile) setDeviceProfile(state.profile);
+        setAutoRotateDevice(state.autoRotate !== false);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
   }, [active]);
+
+  const formatHotkeyLabel = (value) => value
+    ? value.replaceAll('CommandOrControl', navigator.platform?.includes('Mac') ? 'Cmd' : 'Ctrl').replaceAll('Command', 'Cmd').replaceAll('Control', 'Ctrl')
+    : '';
+
+  const savePassthroughKey = async (nextKey) => {
+    if (!window.electronAPI?.setMousePassthroughKey || passthroughSaving) return;
+    setPassthroughSaving(true);
+    setPassthroughErr('');
+    setPassthroughMsg('');
+    try {
+      const res = await window.electronAPI.setMousePassthroughKey(nextKey);
+      if (!res?.success) throw new Error(res?.error || '快捷键保存失败');
+      setPassthroughKey(res.accelerator || '');
+      setPassthroughMsg(res.accelerator ? '已保存，可在任意窗口切换鼠标穿透' : '已停用鼠标穿透快捷键');
+    } catch (error) {
+      setPassthroughErr(error?.message || '快捷键保存失败');
+    } finally {
+      setPassthroughSaving(false);
+    }
+  };
+
+  const recordPassthroughKey = (event) => {
+    if (!passthroughRecording || event.repeat || event.isComposing) return;
+    if (event.key === 'Tab') { setPassthroughRecording(false); return; }
+    event.preventDefault(); event.stopPropagation();
+    if (event.key === 'Escape') { setPassthroughRecording(false); setPassthroughErr(''); return; }
+    if (['Control', 'Meta', 'Alt', 'Shift'].includes(event.key)) return;
+    const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : /^Digit[0-9]$/.test(event.code) ? event.code.slice(5) : event.code === 'Space' ? 'Space' : event.key.toUpperCase();
+    if (!/^(?:[A-Z0-9]|F(?:[1-9]|1[0-2])|Space)$/.test(key) || (!/^F\d+$/.test(key) && !event.ctrlKey && !event.metaKey && !event.altKey)) {
+      setPassthroughErr('请按 Ctrl、Cmd 或 Alt 加字母、数字或空格，或 F1–F12');
+      return;
+    }
+    passthroughCapturedKey.current = event.code || event.key;
+    const combo = [event.ctrlKey && 'Control', event.metaKey && 'Command', event.altKey && 'Alt', event.shiftKey && 'Shift', key].filter(Boolean).join('+');
+    setPassthroughKey(combo);
+    setPassthroughRecording(false);
+    setPassthroughErr('');
+    setPassthroughMsg('新组合键已录入，请点击保存');
+  };
+
+  const saveTaste = async ({ clearDisliked = false } = {}) => {
+    if (!window.electronAPI?.saveTastePreferences || tasteSaving) return;
+    setTasteSaving(true);
+    setTasteMsg('');
+    try {
+      const payload = clearDisliked
+        ? { clearDisliked: true }
+        : { preferTags: tastePrefer, blockTags: tasteBlock };
+      const res = await window.electronAPI.saveTastePreferences(payload);
+      if (!res?.success) throw new Error(res?.error || '偏好保存失败');
+      const nextSettings = {
+        ...settings,
+        taste_prefer_tags: res.taste_prefer_tags || [],
+        taste_block_tags: res.taste_block_tags || [],
+        disliked_series_ids: res.disliked_series_ids || [],
+      };
+      setSettings(nextSettings);
+      if (!clearDisliked) {
+        setTastePrefer(nextSettings.taste_prefer_tags.join('，'));
+        setTasteBlock(nextSettings.taste_block_tags.join('，'));
+      }
+      window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: nextSettings }));
+      setTasteMsg(clearDisliked ? '已清空不感兴趣记录' : '已保存刷剧偏好，立即生效');
+    } catch (error) {
+      setTasteMsg(error?.message || '偏好保存失败');
+    } finally {
+      setTasteSaving(false);
+    }
+  };
+
+  const handleToggleAutoRotate = async (checked) => {
+    if (!window.electronAPI?.setAutoRotateDeviceFingerprint || savingAutoRotate) return;
+    const previous = autoRotateDevice;
+    setAutoRotateDevice(checked);
+    setSavingAutoRotate(true);
+    setDeviceNotice('');
+    try {
+      const res = await window.electronAPI.setAutoRotateDeviceFingerprint(checked);
+      if (!res?.success) throw new Error(res?.error || '设置保存失败，请重试');
+      setAutoRotateDevice(res.autoRotate !== false);
+    } catch (error) {
+      setAutoRotateDevice(previous);
+      setDeviceNotice(error?.message || '设置保存失败，请重试');
+    } finally {
+      setSavingAutoRotate(false);
+    }
+  };
+
+  const handleRotateDevice = async () => {
+    if (!window.electronAPI?.rotateDeviceFingerprint || rotatingDevice) return;
+    setRotatingDevice(true);
+    setDeviceNotice('');
+    try {
+      const res = await window.electronAPI.rotateDeviceFingerprint();
+      if (!res?.success) throw new Error(res?.error || '切换失败，请重试');
+      if (res.profile) setDeviceProfile(res.profile);
+      const label = [res.profile?.brand, res.profile?.model].filter(Boolean).join(' ');
+      setDeviceNotice(label ? t('已切换为新的匿名设备信息：{0}', [label]) : t('已切换为新的匿名设备信息'));
+    } catch (error) {
+      setDeviceNotice(error?.message || '切换失败，请重试');
+    } finally {
+      setRotatingDevice(false);
+    }
+  };
 
   const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
 
@@ -368,6 +504,40 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
         <BuiltinSources />
         <SourcePackSettings />
         <CustomSources active={active && section === 'network'} />
+        {window.electronAPI?.rotateDeviceFingerprint && (
+          <section className="settings-card" aria-label={t('设备指纹轮换')}>
+            <div className="settings-group device-fingerprint-group">
+              <div className="device-fingerprint-head">
+                <span className="settings-label">{t('设备指纹轮换')}</span>
+                {deviceProfile && (
+                  <span className="settings-hint device-fingerprint-current">
+                    {t('当前设备：{0}', [[deviceProfile.brand, deviceProfile.model].filter(Boolean).join(' ')])}
+                  </span>
+                )}
+              </div>
+              <label className="proxy-switch-row">
+                <input
+                  type="checkbox"
+                  aria-label={t('播放异常时自动切换设备指纹')}
+                  checked={autoRotateDevice}
+                  disabled={savingAutoRotate}
+                  onChange={event => handleToggleAutoRotate(event.target.checked)}
+                />
+                <span className="proxy-switch-text">
+                  {t('播放异常时自动切换')}
+                  <em>{t('遇到加载失败或频繁限制时，自动切换为另一组匿名设备信息并重试；也可随时手动切换。')}</em>
+                </span>
+              </label>
+              <div>
+                <button type="button" className="btn btn-outline btn-sm" disabled={rotatingDevice} onClick={handleRotateDevice}>
+                  <RefreshCw size={14} className={rotatingDevice ? 'spin' : undefined} />
+                  {t(rotatingDevice ? '切换中…' : '切换设备指纹')}
+                </button>
+              </div>
+              {deviceNotice && <p className="settings-hint" role="status">{deviceNotice}</p>}
+            </div>
+          </section>
+        )}
       </div>
       <fieldset className="settings-card settings-preferences" disabled={saving} hidden={section === 'appearance' || section === 'network'}>
         <div className="settings-group" hidden={section !== 'playback'}>
@@ -399,6 +569,47 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
           </select>
           <p className="settings-hint">{t("切换立即生效，仅请求所选来源。时间轴弹幕跟随视频进度；本集评论依次展示，与视频时间无对应。两种来源共用显示偏好。")}</p>
         </div>
+        {window.electronAPI?.setMousePassthroughKey && <div className="settings-group" hidden={section !== 'playback'}>
+          <span className="settings-label">{t('鼠标穿透快捷键')}</span>
+          <div className="shortcut-settings-row boss-key-row">
+            <button type="button" className={`btn btn-outline shortcut-record boss-key-input${passthroughRecording ? ' is-recording' : ''}`}
+              aria-label={t('鼠标穿透快捷键')} disabled={passthroughSaving} aria-pressed={passthroughRecording}
+              onClick={() => { setPassthroughRecording(!passthroughRecording); setPassthroughErr(''); setPassthroughMsg(''); }}
+              onKeyDown={recordPassthroughKey}
+              onKeyUp={event => { if (passthroughCapturedKey.current === (event.code || event.key)) { event.preventDefault(); passthroughCapturedKey.current = null; } }}
+              onBlur={() => { setPassthroughRecording(false); passthroughCapturedKey.current = null; }}>
+              {t(passthroughRecording ? '请按组合键…' : formatHotkeyLabel(passthroughKey) || '未设置')}
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={passthroughSaving} onClick={() => savePassthroughKey(passthroughKey)}>
+              {t(passthroughSaving ? '保存中…' : '保存')}
+            </button>
+            {passthroughKey && <button type="button" className="btn btn-outline btn-sm" disabled={passthroughSaving} onClick={() => savePassthroughKey('')}>
+              {t('停用')}
+            </button>}
+          </div>
+          <p className="settings-hint">{t('开启鼠标穿透后，窗口会置顶并让鼠标操作直接点到下层应用；按此快捷键或在系统托盘菜单即可恢复。')}</p>
+          {passthroughErr && <p className="appearance-error" role="alert">{t(passthroughErr)}</p>}
+          {passthroughMsg && <p className="settings-hint" role="status">{t(passthroughMsg)}</p>}
+        </div>}
+        {window.electronAPI?.saveTastePreferences && <div className="settings-group" hidden={section !== 'playback'}>
+          <span className="settings-label">{t('刷剧口味偏好')}</span>
+          <label className="settings-hint" htmlFor="taste-prefer-tags">{t('偏好的题材标签（逗号分隔，优先推荐）')}</label>
+          <input id="taste-prefer-tags" type="text" className="input-field" value={tastePrefer}
+            placeholder={t('例如：甜宠，战神，逆袭')} onChange={event => setTastePrefer(event.target.value)} />
+          <label className="settings-hint" htmlFor="taste-block-tags">{t('屏蔽的题材标签（逗号分隔，自动隐藏）')}</label>
+          <input id="taste-block-tags" type="text" className="input-field" value={tasteBlock}
+            placeholder={t('例如：虐恋，悬疑')} onChange={event => setTasteBlock(event.target.value)} />
+          <div className="diagnostics-actions">
+            <button type="button" className="btn btn-outline btn-sm" disabled={tasteSaving} onClick={() => saveTaste()}>
+              {t(tasteSaving ? '保存中…' : '保存偏好')}
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={tasteSaving || !(settings.disliked_series_ids?.length > 0)} onClick={() => saveTaste({ clearDisliked: true })}>
+              {t('清空不感兴趣')}{settings.disliked_series_ids?.length > 0 ? ` (${settings.disliked_series_ids.length})` : ''}
+            </button>
+          </div>
+          <p className="settings-hint">{t('仅影响沉浸刷剧的推荐顺序和屏蔽列表，保存在本机。')}</p>
+          {tasteMsg && <p className="settings-hint" role="status">{t(tasteMsg)}</p>}
+        </div>}
         <div className="settings-group" hidden={section !== 'downloads'}>
           <label className="settings-label">{t("下载目录")}</label>
           <div className="folder-row">

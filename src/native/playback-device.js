@@ -10,12 +10,59 @@ const { abortError, throwIfAborted, boundedSignal, networkFailure, withAbort, cr
 
 const REGISTER_URL = 'https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
 const KDF_SALT = Buffer.from('4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58', 'hex');
+const DEVICE_PROFILES = Object.freeze([
+    Object.freeze({ id: 'redmi-25053rt47c', device_model: '25053RT47C', device_brand: 'Redmi', device_manufacturer: 'Redmi', os_version: '16', os_api: 36, density_dpi: 520, resolution: '1280x2772', rom: 'eng.root.20231116.160340', rom_version: 'W528JS release-keys', build_id: 'BP2A.250605.031.A3' }),
+    Object.freeze({ id: 'xiaomi-24117rk2cc', device_model: '24117RK2CC', device_brand: 'Xiaomi', device_manufacturer: 'Xiaomi', os_version: '15', os_api: 35, density_dpi: 480, resolution: '1440x3200', rom: 'V816.0.12.0.VOKCNXM', rom_version: 'AQ3A.240829.003 release-keys', build_id: 'AQ3A.240829.003' }),
+    Object.freeze({ id: 'oppo-pkb110', device_model: 'PKB110', device_brand: 'OPPO', device_manufacturer: 'OPPO', os_version: '15', os_api: 35, density_dpi: 480, resolution: '1264x2780', rom: 'PKB110_15.0.0.401', rom_version: 'AP3A.240617.008 release-keys', build_id: 'AP3A.240617.008' }),
+    Object.freeze({ id: 'vivo-v2405a', device_model: 'V2405A', device_brand: 'vivo', device_manufacturer: 'vivo', os_version: '15', os_api: 35, density_dpi: 480, resolution: '1260x2800', rom: 'PD2405_A_15.0.9.5', rom_version: 'AP3A.240905.015 release-keys', build_id: 'AP3A.240905.015' }),
+    Object.freeze({ id: 'honor-ptp-an10', device_model: 'PTP-AN10', device_brand: 'HONOR', device_manufacturer: 'HONOR', os_version: '15', os_api: 35, density_dpi: 480, resolution: '1280x2800', rom: 'MagicOS 9.0.0.145', rom_version: 'HONORPTP-AN10 release-keys', build_id: 'HONORPTP-AN10' }),
+    Object.freeze({ id: 'oneplus-pjz110', device_model: 'PJZ110', device_brand: 'OnePlus', device_manufacturer: 'OnePlus', os_version: '15', os_api: 35, density_dpi: 560, resolution: '1440x3168', rom: 'PJZ110_15.0.0.305', rom_version: 'AP3A.240617.008 release-keys', build_id: 'AP3A.240617.008' }),
+]);
+let profileCursor = 0;
+let autoRotateProfile = true;
+const profileChangeListeners = new Set();
+const identityProfiles = new WeakMap();
 let registration;
 let registrationState = null;
 let retryAfter = 0;
 let registrationRetryAfter = 0;
 let lastRegistrationFailure;
 let lastNetworkFailure;
+
+function getCurrentDeviceProfile() {
+    return DEVICE_PROFILES[profileCursor % DEVICE_PROFILES.length];
+}
+
+function getDeviceProfileForIdentity(identity) {
+    if (identity && typeof identity === 'object' && identityProfiles.has(identity)) {
+        return identityProfiles.get(identity);
+    }
+    return getCurrentDeviceProfile();
+}
+
+function rotateDeviceProfile() {
+    profileCursor = (profileCursor + 1) % DEVICE_PROFILES.length;
+    const next = getCurrentDeviceProfile();
+    for (const listener of profileChangeListeners) {
+        try { listener(next); } catch {}
+    }
+    return next;
+}
+
+function onDeviceProfileChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    profileChangeListeners.add(listener);
+    return () => { profileChangeListeners.delete(listener); };
+}
+
+function setAutoRotateProfile(enabled) {
+    autoRotateProfile = enabled !== false;
+    return autoRotateProfile;
+}
+
+function isAutoRotateEnabled() {
+    return autoRotateProfile;
+}
 
 function responseId(response, name) {
     const preferred = response?.[`${name}_str`];
@@ -35,16 +82,17 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
             throwIfAborted(request.signal);
             const now = Date.now();
             const cdid = crypto.randomUUID();
+            const profile = getCurrentDeviceProfile();
             const header = {
                 display_name: '红果免费短剧', update_version_code: 73932, manifest_version_code: 73932,
                 app_version_minor: '7.3.9.32', aid: 8662, channel: 'update_64', package: 'com.phoenix.read',
                 app_version: '7.3.9.32', version_code: 73932, sdk_version: '3.7.0-rc.34-fanqie-xiaoshuo',
-                sdk_target_version: 29, git_hash: '3a88f4e', os: 'Android', os_version: '16', os_api: 36,
-                device_model: '25053RT47C', device_brand: 'Redmi', device_manufacturer: 'Redmi',
-                cpu_abi: 'arm64-v8a', release_build: 'b5e187f', density_dpi: 520, display_density: 'mdpi',
-                resolution: '1280x2772', language: 'zh', timezone: 8, access: 'wifi', not_request_sender: 0,
-                carrier: 'CHINA MOBILE', mcc_mnc: '46000', rom: 'eng.root.20231116.160340',
-                rom_version: 'W528JS release-keys', cdid,
+                sdk_target_version: 29, git_hash: '3a88f4e', os: 'Android', os_version: profile.os_version, os_api: profile.os_api,
+                device_model: profile.device_model, device_brand: profile.device_brand, device_manufacturer: profile.device_manufacturer,
+                cpu_abi: 'arm64-v8a', release_build: 'b5e187f', density_dpi: profile.density_dpi, display_density: 'mdpi',
+                resolution: profile.resolution, language: 'zh', timezone: 8, access: 'wifi', not_request_sender: 0,
+                carrier: 'CHINA MOBILE', mcc_mnc: '46000', rom: profile.rom,
+                rom_version: profile.rom_version, cdid,
                 sig_hash: '56a962410c494bbaf0b58dba20cae56f', openudid: crypto.randomBytes(8).toString('hex'),
                 clientudid: crypto.randomUUID(), ipv6_list: [], region: 'CN', tz_name: 'Asia/Shanghai',
                 tz_offset: 28800, sim_region: 'cn', sim_serial_number: [], oaid_may_support: false,
@@ -63,7 +111,7 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
             const response = await requestJson(REGISTER_URL, {
                 method: 'POST',
                 headers: {
-                    'User-Agent': 'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)',
+                    'User-Agent': `com.phoenix.read/72232 (Linux; U; Android ${profile.os_version}; zh_CN; ${profile.device_model}; Build/${profile.build_id})`,
                     Accept: 'application/json', 'Content-Type': 'application/octet-stream;tt-data=a',
                     'log-encode-type': 'gzip', 'x-ss-dp': '8662', 'x-ss-req-ticket': String(now),
                     'x-vc-bdturing-sdk-version': '4.0.3.cn', lc: '101', 'sdk-version': '2',
@@ -78,7 +126,9 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
             if (Number(response?.code ?? response?.Code ?? 0) !== 0) throw Object.assign(new Error('Registration rejected'), { code: 'BUSINESS_REJECTED' });
             if (!device_id || !iid) throw Object.assign(new Error('Invalid registration'), { code: 'INVALID_RESPONSE' });
         registrationRetryAfter = 0;
-        return Object.freeze({ device_id, iid, cdid });
+        const identity = Object.freeze({ device_id, iid, cdid });
+        identityProfiles.set(identity, profile);
+        return identity;
     } catch (error) {
         if (request.signal.aborted) error = abortError(request.signal);
         if (error?.code === 'ERR_CANCELED') throw abortError();
@@ -147,7 +197,7 @@ function getPlaybackDevice(requestJson, { signal } = {}) {
     });
 }
 
-function resetPlaybackDevice() {
+function resetPlaybackDevice({ rotateProfile = false } = {}) {
     registrationState?.controller?.abort();
     registration = undefined;
     registrationState = null;
@@ -155,6 +205,18 @@ function resetPlaybackDevice() {
     registrationRetryAfter = 0;
     lastRegistrationFailure = undefined;
     lastNetworkFailure = undefined;
+    if (rotateProfile) rotateDeviceProfile();
 }
 
-module.exports = { getPlaybackDevice, registerPlaybackDevice, resetPlaybackDevice };
+module.exports = {
+    DEVICE_PROFILES,
+    getCurrentDeviceProfile,
+    getDeviceProfileForIdentity,
+    rotateDeviceProfile,
+    onDeviceProfileChange,
+    setAutoRotateProfile,
+    isAutoRotateEnabled,
+    getPlaybackDevice,
+    registerPlaybackDevice,
+    resetPlaybackDevice,
+};

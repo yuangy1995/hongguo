@@ -8,7 +8,7 @@ import cyberNeon from './assets/app-icons/cyber-neon.png';
 import orientalSeal from './assets/app-icons/oriental-seal.png';
 
 const STORAGE_KEY = 'hongguo-experience-preview:app-icon';
-export const DEFAULT_APP_ICON = 'ruby-glass';
+export const DEFAULT_APP_ICON = 'oriental-seal';
 
 export const APP_ICONS = [
   { id: 'ruby-glass', name: '琉璃红果', style: '原生质感', src: rubyGlass },

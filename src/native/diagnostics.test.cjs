@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createProxyConfig } = require('./proxy-config');
-const { diagnoseLocalPlay, openFirewallSettings } = require('./diagnostics');
+const { diagnoseLocalPlay, openFirewallSettings, fixLoopbackProxy } = require('./diagnostics');
 
 const normal = {
   ffmpegInfo: { ffmpeg: '/private/ffmpeg', ffprobe: '/private/ffprobe' },
@@ -21,8 +21,9 @@ test('diagnosis checks the configured proxy without changing settings or reveali
   assert.deepEqual(probes, [['127.0.0.1', 7890], ['::1', 7890]]);
   assert.equal(report.overall, 'error');
   assert.equal(report.checks.find(c => c.id === 'proxy-loopback').status, 'error');
+  assert.equal(report.checks.find(c => c.id === 'proxy-loopback').action, 'fix-loopback-proxy');
   assert.match(report.checks.find(c => c.id === 'stream-cache').detail, /2\.0 MB.*80%/);
-  assert.doesNotMatch(JSON.stringify(report), /private|secret|example|action/);
+  assert.doesNotMatch(JSON.stringify(report), /private|secret|example/);
 });
 
 test('only loopback proxies are probed and explicit direct mode ignores environment proxies', async () => {
@@ -60,4 +61,25 @@ test('firewall shortcut opens only fixed system settings and never changes rules
   const failed = await openFirewallSettings({ platform: 'win32', openExternal: async () => { throw new Error('private'); } });
   assert.equal(failed.success, false);
   assert.doesNotMatch(failed.error, /private/);
+});
+
+test('fixLoopbackProxy updates NO_PROXY and switches unreachable custom host/port loopback proxy to direct', async () => {
+  const env = { HTTP_PROXY: 'http://127.0.0.1:17890' };
+  let saved = null;
+  let applied = null;
+  const result = await fixLoopbackProxy({
+    env,
+    settings: { proxy_enabled: true, proxy_mode: 'custom', proxy_host: 'localhost', proxy_port: 17891 },
+    probePort: async () => false,
+    saveSettings: async next => { saved = next; },
+    applyProxy: async next => { applied = next; },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.switchedToDirect, true);
+  assert.equal(env.HTTP_PROXY, undefined);
+  assert.match(env.NO_PROXY, /127\.0\.0\.1/);
+  assert.match(env.NO_PROXY, /localhost/);
+  assert.equal(saved.proxy_mode, 'direct');
+  assert.equal(saved.proxy_enabled, false);
+  assert.equal(applied.proxy_mode, 'direct');
 });

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src/assets/app-icons/ruby-glass.png" alt="红果短剧桌面版图标" width="84" />
+<img src="src/assets/app-icons/oriental-seal.png" alt="红果短剧桌面版图标" width="84" />
 
 # 红果短剧桌面版
 

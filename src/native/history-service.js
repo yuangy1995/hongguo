@@ -264,6 +264,29 @@ function createHistoryService({
       return { success: true };
     } catch (error) { return { success: false, error: error.message }; }
   });
+  ipcMain.handle('clear-watch-history', async () => {
+    try {
+      const localRows = rows();
+      const account = accountHistory(localRows);
+      const visible = account.results || localRows;
+      let count = 0;
+      store.updatePlayback(map => {
+        const ids = new Set([...Object.keys(map), ...visible.map(row => String(row.series_id))]);
+        for (const sid of ids) {
+          const hidden = hideAccountHistory?.(sid, map[sid]);
+          if (hidden) {
+            if (!map[sid] || JSON.stringify(map[sid]) !== JSON.stringify(hidden)) count++;
+            map[sid] = hidden;
+          } else if (sid in map) {
+            delete map[sid];
+            count++;
+          }
+        }
+      });
+      send('watch-history-updated', { clearedAll: true });
+      return { success: true, count };
+    } catch (error) { return { success: false, error: error.message }; }
+  });
   ipcMain.handle('get-watch-history', async () => {
     const localRows = rows();
     const account = accountHistory(localRows);

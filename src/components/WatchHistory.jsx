@@ -20,7 +20,7 @@ const CARD_SIZE_KEY = 'hongguo:history-card-size';
 const CARD_SIZES = ['small', 'standard', 'large'];
 const OFFICIAL_SEASONS_TTL = 10 * 60 * 1000;
 
-export default function WatchHistory({ active = true, onNavigate, accountLibrary }) {
+export default function WatchHistory({ active = true, embedded = false, onNavigate, accountLibrary, onOpenDetail }) {
   useLanguage();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -41,6 +41,8 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
   });
   const [opening, setOpening] = useState('');
   const [removing, setRemoving] = useState('');
+  const [clearingAll, setClearingAll] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(null);
   const noticeTimer = useRef(null);
@@ -216,6 +218,25 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
     finally { setRemoving(''); }
   };
 
+  const clearAll = async () => {
+    if (clearingAll || !window.electronAPI?.clearWatchHistory) return;
+    setClearingAll(true); setError(''); showNotice('');
+    try {
+      const result = await window.electronAPI.clearWatchHistory();
+      if (!result?.success) throw new Error(result?.error || '清空失败，请重试');
+      setConfirmClearAll(false);
+      setRows([]);
+      showNotice(t('已清空 {0} 条观看记录，视频文件不受影响。', [result.count ?? rows.length]), 'info');
+      void load();
+    } catch (failure) {
+      setConfirmClearAll(false);
+      const msg = failure.message || '清空失败，请重试';
+      if (rows.length) showNotice(msg, 'error'); else setError(msg);
+    } finally {
+      setClearingAll(false);
+    }
+  };
+
   useEffect(() => {
     if (active && sessionId && hasUpcomingSeason) return watchReservations?.('pendingReservations');
   }, [active, sessionId, hasUpcomingSeason, watchReservations]);
@@ -308,58 +329,89 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
     ? filter === 'completed' ? '最高季里没有已看完的短剧' : '最高季里没有未看完的短剧'
     : filter === 'completed' ? '还没有已看完的短剧' : '没有未看完的短剧';
 
-  return <section className="history-container" aria-labelledby="history-title">
-    <div className="history-header">
+  const historyTools = (
+    <div className="history-tools">
+      {accountSignedIn && <button className="btn btn-outline" type="button" disabled={refreshingAccount} onClick={refreshAccount}>
+        <RefreshCw size={14} className={refreshingAccount ? 'spin' : ''} />{t("同步账号记录")}
+      </button>}
+      <select className="history-scope" value={scope} onChange={event => savePreferences({ ...preferences, scope: event.target.value })} disabled={checking || loading} aria-label={t("批量检测范围")} title={t("批量检测范围")}>
+        <option value="all">{t("全部记录")}</option>
+        <option value="latest">{t("仅最高季")}</option>
+        <option value="unfinished">{t("仅未看完")}</option>
+        <option value="skip-completed-low">{t("排除已看完低季")}</option>
+      </select>
+      <button className="btn btn-outline" onClick={checkUpdates} disabled={checking || loading || !rows.some(row => row.hasLocal !== false)}>
+        <RefreshCw size={14} className={checking ? 'spin' : ''} />{t(checking ? '正在检查更新…' : '检查更新')}
+      </button>
+      {rows.length > 0 && window.electronAPI?.clearWatchHistory && (
+        <button type="button" className="btn btn-outline history-remove" disabled={checking || loading || clearingAll || !!removing}
+          title={t("仅移除观看记录，不删除视频文件")} onClick={() => setConfirmClearAll(true)}>
+          {t(clearingAll ? '清空中…' : '清空记录')}
+        </button>
+      )}
+    </div>
+  );
+
+  const progressFilter = (
+    <div className="history-filter" role="group" aria-label={t("观看进度筛选")}>
+      {[
+        ['all', '全部', listedRows.length],
+        ['unfinished', '未看完', listedRows.length - completedCount],
+        ['completed', '已看完', completedCount],
+      ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}><span>{t(label)}{' '}</span><RollingNumber value={count} /></button>)}
+    </div>
+  );
+
+  const accountTools = accountSignedIn && (
+    <div className="account-history-tools">
+      <label className="account-history-search">
+        <Search size={15} aria-hidden="true" />
+        <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t("搜索")} placeholder={t("输入剧名")} />
+      </label>
+      <div className="account-history-views" role="group" aria-label={t("显示方式")}>
+        {['cards', 'list'].map(mode => <button type="button" key={mode} aria-pressed={view === mode} onClick={() => {
+          setView(mode);
+          try { window.localStorage.setItem(ACCOUNT_VIEW_KEY, mode); } catch {}
+        }}>{t(mode === 'cards' ? '卡片' : '列表')}</button>)}
+      </div>
+      {view === 'cards' && <div className="account-history-views history-card-sizes" role="group" aria-label={t("卡片大小")}>
+        {[['small', '小'], ['standard', '中'], ['large', '大']].map(([size, label]) => <button type="button" key={size} aria-pressed={cardSize === size} onClick={() => {
+          setCardSize(size);
+          try { window.localStorage.setItem(CARD_SIZE_KEY, size); } catch {}
+        }}>{t(label)}</button>)}
+      </div>}
+    </div>
+  );
+
+  const foldOption = (
+    <label className="history-display-option" title={t("只调整当前列表；批量检测范围不变，也不会删除记录")}>
+      <input type="checkbox" checked={hideLowSeasons} disabled={loading} onChange={event => savePreferences({ ...preferences, hideLowSeasons: event.target.checked })} />
+      <span>{t("折叠同剧低季")}</span>
+    </label>
+  );
+
+  return <section className={`history-container${embedded ? ' history-embedded' : ''}`} aria-labelledby={embedded ? undefined : 'history-title'} aria-label={embedded ? t('观看记录') : undefined}>
+    {!embedded && <div className="history-header">
       <div className={accountSignedIn ? 'account-history-title' : 'duplicate-page-title'}>
         <h1 id="history-title">{t("观看记录")}</h1>
         {accountSignedIn && <span>{t("共 {0} 条观看记录", [rows.length])}</span>}
       </div>
-      <div className="history-tools">
-        {accountSignedIn && <button className="btn btn-outline" type="button" disabled={refreshingAccount} onClick={refreshAccount}>
-          <RefreshCw size={15} className={refreshingAccount ? 'spin' : ''} />{t("同步账号记录")}
-        </button>}
-        <select className="history-scope" value={scope} onChange={event => savePreferences({ ...preferences, scope: event.target.value })} disabled={checking || loading} aria-label={t("批量检测范围")} title={t("批量检测范围")}>
-          <option value="all">{t("全部记录")}</option>
-          <option value="latest">{t("仅最高季")}</option>
-          <option value="unfinished">{t("仅未看完")}</option>
-          <option value="skip-completed-low">{t("排除已看完低季")}</option>
-        </select>
-        <button className="btn btn-outline" onClick={checkUpdates} disabled={checking || loading || !rows.some(row => row.hasLocal !== false)}>
-          <RefreshCw size={15} className={checking ? 'spin' : ''} />{t(checking ? '正在检查更新…' : '检查更新')}
-        </button>
+      {historyTools}
+    </div>}
+    {embedded ? <div className="history-filter-bar history-filter-bar-merged">
+      <div className="history-toolbar-top">
+        {progressFilter}
+        {accountTools}
       </div>
-    </div>
-    <div className="history-filter-bar">
-      <div className="history-filter" role="group" aria-label={t("观看进度筛选")}>
-        {[
-          ['all', '全部', listedRows.length],
-          ['unfinished', '未看完', listedRows.length - completedCount],
-          ['completed', '已看完', completedCount],
-        ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}><span>{t(label)}{' '}</span><RollingNumber value={count} /></button>)}
+      <div className="history-toolbar-bottom">
+        {foldOption}
+        {historyTools}
       </div>
-      {accountSignedIn && <div className="account-history-tools">
-        <label className="account-history-search">
-          <Search size={15} aria-hidden="true" />
-          <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t("搜索")} placeholder={t("输入剧名")} />
-        </label>
-        <div className="account-history-views" role="group" aria-label={t("显示方式")}>
-          {['cards', 'list'].map(mode => <button type="button" key={mode} aria-pressed={view === mode} onClick={() => {
-            setView(mode);
-            try { window.localStorage.setItem(ACCOUNT_VIEW_KEY, mode); } catch {}
-          }}>{t(mode === 'cards' ? '卡片' : '列表')}</button>)}
-        </div>
-        {view === 'cards' && <div className="account-history-views history-card-sizes" role="group" aria-label={t("卡片大小")}>
-          {[['small', '小'], ['standard', '中'], ['large', '大']].map(([size, label]) => <button type="button" key={size} aria-pressed={cardSize === size} onClick={() => {
-            setCardSize(size);
-            try { window.localStorage.setItem(CARD_SIZE_KEY, size); } catch {}
-          }}>{t(label)}</button>)}
-        </div>}
-      </div>}
-      <label className="history-display-option" title={t("只调整当前列表；批量检测范围不变，也不会删除记录")}>
-        <input type="checkbox" checked={hideLowSeasons} disabled={loading} onChange={event => savePreferences({ ...preferences, hideLowSeasons: event.target.checked })} />
-        <span>{t("折叠同剧低季")}</span>
-      </label>
-    </div>
+    </div> : <div className="history-filter-bar">
+      {progressFilter}
+      {accountTools}
+      {foldOption}
+    </div>}
     {error && <div className="history-error" role="alert"><span>{t(error)}</span><button className="btn btn-outline btn-sm" onClick={load}>{t("重新加载")}</button></div>}
     {notice && <div className={`dm-toast dm-toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'} onClick={() => showNotice('')}>{t(notice.text)}</div>}
     {accountSignedIn && syncError && <p className="history-hint" role="status">{t("账号进度同步未完成，将稍后重试。")}</p>}
@@ -390,9 +442,20 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
       if (!updateErrors.length && row.lastCheckError) updateErrors.push(["更新检查未完成：", row.lastCheckError]);
       return <li className={`history-row ${!isHead ? 'history-child' : ''}`} key={row.series_id}>
       <div className="history-main">
-      <button className="history-resume" onClick={() => resume(row)} disabled={!active || !!opening || !!removing} aria-label={row.vid_index > 0
-        ? t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新${row.unreadEpisodes > 0 ? `，新增${row.unreadEpisodes}集` : ''}` : ''}`)
-        : t('继续观看 {0}', [row.series_title])}>
+      <button type="button" className="history-resume" onClick={() => onOpenDetail ? onOpenDetail({
+        seriesId: row.series_id,
+        title: row.series_title,
+        cover: row.cover,
+        vidIndex: row.vid_index,
+        total: row.total,
+        completed: row.completed === true,
+        canPlay: true,
+        onPlay: () => resume(row),
+      }) : resume(row)} disabled={!active || !!opening || !!removing} aria-label={onOpenDetail
+        ? t('查看《{0}》详情', [row.series_title])
+        : row.vid_index > 0
+          ? t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新${row.unreadEpisodes > 0 ? `，新增${row.unreadEpisodes}集` : ''}` : ''}`)
+          : t('继续观看 {0}', [row.series_title])}>
         {row.cover && !failedCovers[row.series_id] ? <img className="history-cover" src={row.cover} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCovers(prev => prev[row.series_id] ? prev : { ...prev, [row.series_id]: true })} /> : <span className="history-cover history-cover-empty"><Play size={20} /></span>}
         <span className="history-copy">
           <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{row.series_title}</span>
@@ -401,9 +464,14 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
           {t(decisions[row.series_id] === null ? <span className="history-group-state">{t("独立显示 · 手动")}</span> : group.length > 1 && group.some(item => Object.hasOwn(decisions, item.series_id)) && <span className="history-group-state">{t("手动分组")}</span>)}
           {row.unreadEpisodes > 0 && <span className="history-update">{t("新增 ")}{t(row.unreadEpisodes)}{t(" 集")}</span>}
         </span>
-        {!cardView && <span className="history-action"><Play size={15} />{t(opening === row.series_id ? '打开中…' : '继续观看')}</span>}
+        {!cardView && !onOpenDetail && <span className="history-action"><Play size={15} />{t(opening === row.series_id ? '打开中…' : '继续观看')}</span>}
       </button>
       <div className="history-row-actions">
+        {!cardView && onOpenDetail && <button type="button" className="btn btn-outline btn-sm history-action-btn" disabled={!active || !!opening || !!removing}
+          aria-label={row.vid_index > 0
+            ? t(`继续观看 ${row.series_title} 第${row.vid_index}集${hasUpdates ? `，有更新${row.unreadEpisodes > 0 ? `，新增${row.unreadEpisodes}集` : ''}` : ''}`)
+            : t('继续观看 {0}', [row.series_title])}
+          onClick={() => resume(row)}><Play size={14} />{t(opening === row.series_id ? '打开中…' : '继续观看')}</button>}
         {group.length > 1 && isHead && <button className="btn btn-outline btn-sm history-fold" aria-expanded={!hideLowSeasons || !!expanded[groupHeadId]} onClick={() => { if (!hideLowSeasons) savePreferences({ ...preferences, hideLowSeasons: true }); setExpanded(value => ({ ...value, [groupHeadId]: hideLowSeasons ? !value[groupHeadId] : false })); }}>{t(!hideLowSeasons || expanded[groupHeadId] ? '折叠组' : '展开组')}</button>}
         {!cardView && <button type="button" className="btn btn-outline btn-sm history-remove" disabled={!!removing || !!opening} aria-label={t(`移除观看记录《${row.series_title}》`)} title={t("仅移除观看记录，不删除视频文件")} onClick={() => remove(row)}>{t(removing === row.series_id ? '移除中…' : '移除')}</button>}
         {hasMenuItems && <>
@@ -480,5 +548,17 @@ export default function WatchHistory({ active = true, onNavigate, accountLibrary
         </button>
       </div>}
     </li>; })}</ul>)}
+    {confirmClearAll && (
+      <div className="player-confirm-mask" onClick={() => !clearingAll && setConfirmClearAll(false)}>
+        <div className="player-confirm" role="dialog" aria-modal="true" aria-labelledby="history-clear-title" tabIndex={-1} onClick={event => event.stopPropagation()}>
+          <div className="player-confirm-title" id="history-clear-title">{t('清空观看记录')}</div>
+          <p className="player-confirm-msg">{t('确定清空全部 {0} 条观看记录吗？仅移除观看记录，不会删除已下载的视频文件。', [rows.length])}</p>
+          <div className="player-confirm-foot">
+            <button type="button" className="btn btn-outline" disabled={clearingAll} onClick={() => setConfirmClearAll(false)}>{t('取消')}</button>
+            <button type="button" className="btn btn-danger-solid" disabled={clearingAll} onClick={clearAll}>{t(clearingAll ? '清空中…' : '确认清空')}</button>
+          </div>
+        </div>
+      </div>
+    )}
   </section>;
 }

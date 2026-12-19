@@ -156,6 +156,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
         subscribeLocalLibrary: () => () => {},
       };
       if (id === './feedCache.mjs') return { feedCacheKey: (...parts) => parts.join(':'), readFeedCache: () => null, writeFeedCache() {} };
+      if (id === './tasteFilter.mjs') return { applyTasteFilter: (items, { dislikedIds = [] } = {}) => filterHiddenItems(items, dislikedIds) };
       if (id === './randomDramaModel.mjs') return {
         waitForRequest: promise => promise,
         playRecommendedDrama: (_api, item, { signal }) => new Promise((resolve, reject) => {

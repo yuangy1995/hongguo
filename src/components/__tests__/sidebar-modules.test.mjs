@@ -29,11 +29,11 @@ test('sidebar module visibility persists toggled items and ignores invalid or se
   hidden = toggleSidebarItemVisibility('settings', storage);
   assert.deepEqual([...hidden], ['immersive']);
 
-  storage.setItem(SIDEBAR_VISIBILITY_STORAGE_KEY, JSON.stringify(['immersive', 'settings', 'unknown', 'calendar']));
-  assert.deepEqual([...readHiddenSidebarItems(storage)], ['immersive', 'calendar']);
+  storage.setItem(SIDEBAR_VISIBILITY_STORAGE_KEY, JSON.stringify(['immersive', 'settings', 'unknown', 'history']));
+  assert.deepEqual([...readHiddenSidebarItems(storage)], ['immersive', 'history']);
 
   hidden = toggleSidebarItemVisibility('immersive', storage);
-  assert.deepEqual([...hidden], ['calendar']);
+  assert.deepEqual([...hidden], ['history']);
 
   hidden = resetHiddenSidebarItems(storage);
   assert.equal(hidden.size, 0);
@@ -45,14 +45,14 @@ test('resolveInitialPage falls back to the first visible main page or settings',
   assert.equal(resolveInitialPage(['browse']), 'immersive');
   const allMain = SIDEBAR_MODULE_ITEMS.filter((item) => item.group === 'main').map((item) => item.id);
   assert.equal(resolveInitialPage(allMain), 'settings');
-  assert.equal(writeHiddenSidebarItems(['browse', 'theme'], memoryStorage()).size, 2);
+  assert.deepEqual([...writeHiddenSidebarItems(['browse', 'theme'], memoryStorage())], ['browse']);
 });
 
 test('sidebar keeps desktop pages, omits removed modules and recovers from malformed storage', () => {
   const storage = memoryStorage();
   storage.setItem(SIDEBAR_VISIBILITY_STORAGE_KEY, '{');
   assert.equal(readHiddenSidebarItems(storage).size, 0);
-  const hidden = writeHiddenSidebarItems(['account', 'feed', 'settings', 'calendar', 'diagnostics', 'collapse', 'calendar'], storage);
-  assert.deepEqual([...hidden], ['calendar', 'diagnostics', 'collapse']);
+  const hidden = writeHiddenSidebarItems(['account', 'feed', 'settings', 'calendar', 'diagnostics', 'collapse', 'history', 'history'], storage);
+  assert.deepEqual([...hidden], ['diagnostics', 'collapse', 'history']);
   assert.equal(resolveInitialPage(new Set(['browse', 'immersive', 'download'])), 'player');
 });

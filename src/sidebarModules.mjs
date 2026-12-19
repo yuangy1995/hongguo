@@ -5,12 +5,10 @@ export const SIDEBAR_MODULE_ITEMS = [
   { id: 'immersive', label: '沉浸刷剧', group: 'main' },
   { id: 'download', label: '搜索与下载', group: 'main' },
   { id: 'player', label: '播放器', group: 'main' },
-  { id: 'history', label: '观看记录', group: 'main' },
-  { id: 'calendar', label: '收藏与上新', group: 'main' },
+  { id: 'history', label: '追剧与记录', group: 'main' },
   { id: 'manager', label: '下载管理', group: 'main' },
   { id: 'diagnostics', label: '播放诊断', group: 'main' },
   { id: 'collapse', label: '收起菜单', group: 'tools' },
-  { id: 'theme', label: '视觉风格', group: 'tools' },
 ];
 
 const VALID_IDS = new Set(SIDEBAR_MODULE_ITEMS.map((item) => item.id));

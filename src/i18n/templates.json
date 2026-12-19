@@ -226,5 +226,13 @@
   "软解后端已切换为：{0}": "Software decoder backend switched to: {0}",
   "扫描 {0} 个本地视频：正常 {1}，重连 {2}，缺失 {3}": "Scanned {0} local videos: {1} intact, {2} relinked, {3} missing",
   "已缓存 {0} MB（命中率 {1}%）": "Cached {0} MB (hit rate {1}%)",
-  "本地记录超过 {0} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。": "Local records exceed the {0} MB limit; original file kept and saving paused. Back up and clean up old tasks or library entries."
+  "本地记录超过 {0} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。": "Local records exceed the {0} MB limit; original file kept and saving paused. Back up and clean up old tasks or library entries.",
+  "已切换为新的匿名设备信息：{0}": "Switched to a new anonymous device profile: {0}",
+  "已清理失效环境变量 {0}": "Removed unreachable environment variable {0}",
+  "该快捷键与「{0}」冲突": "This shortcut conflicts with \"{0}\"",
+  "本季已播完 · 发现下一季《{0}》": "Season finished · Next season found: “{0}”",
+  "已清空 {0} 条观看记录，视频文件不受影响。": "Cleared {0} watch history entries. Video files are untouched.",
+  "确定清空全部 {0} 条观看记录吗？仅移除观看记录，不会删除已下载的视频文件。": "Clear all {0} watch history entries? This only removes history and keeps downloaded video files.",
+  "当前设备：{0}": "Current profile: {0}",
+  "当前设备：{0}（点击切换）": "Current profile: {0} (click to switch)"
 }

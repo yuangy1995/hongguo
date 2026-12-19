@@ -17,7 +17,7 @@ const formatTime = seconds => {
 const Icon = ({ children }) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{t(children)}</svg>;
 const PLAYBACK_RATES = Array.from({ length: 16 }, (_, index) => (index + 1) / 4);
 
-export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, cachedEpisodeIndexes, onEpisodeMenuOpen, onEpisodeDownload, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onControlsHiddenChange, immersive = false, seriesLocked = false, onToggleSeriesLock, sleepTimer = null, onSleepTimerChange, onScreenshot, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange }) {
+export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, cachedEpisodeIndexes, onEpisodeMenuOpen, onEpisodeDownload, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onControlsHiddenChange, immersive = false, seriesLocked = false, onToggleSeriesLock, sleepTimer = null, onSleepTimerChange, onScreenshot, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange, onSendDanmaku, windowOpacity = 1, onWindowOpacityChange, mousePassthrough = null, onToggleMousePassthrough, portraitFitted = false, onTogglePortraitFit }) {
   const languageKey = useLanguage();
   const controlsIdleMs = immersive ? 2500 : 1000;
   const [media, setMedia] = useState({ paused: true, ended: false, time: 0, duration: 0, muted: false, volume: 1 });
@@ -26,6 +26,11 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const [sleepNow, setSleepNow] = useState(() => Date.now());
   const [menuOpen, setMenuOpen] = useState(false);
   const [danmakuOpen, setDanmakuOpen] = useState(false);
+  const [danmakuComposeOpen, setDanmakuComposeOpen] = useState(false);
+  const [danmakuDraft, setDanmakuDraft] = useState('');
+  const [danmakuSending, setDanmakuSending] = useState(false);
+  const [danmakuFocused, setDanmakuFocused] = useState(false);
+  const danmakuInputRef = useRef(null);
   const [skipDraft, setSkipDraft] = useState(() => ({
     intro: String(seriesSkip.intro),
     outro: String(seriesSkip.outro),
@@ -134,7 +139,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     let pauseTimer;
     let dragging = false;
     const hide = () => {
-      if (available && !media.paused && !menuOpen && !danmakuOpen && !selectionPanel && !episodesOpen && !dragging && !controlsRef.current?.querySelector(':focus-visible')) {
+      if (available && !media.paused && !menuOpen && !danmakuOpen && !danmakuFocused && !danmakuComposeOpen && !selectionPanel && !episodesOpen && !dragging && !controlsRef.current?.querySelector(':focus-visible')) {
         // Clear pointer focus so the next playback key cannot highlight a hidden button.
         if (controlsRef.current?.contains(stageDocument.activeElement)) stageDocument.activeElement.blur();
         setControlsHidden(true);
@@ -142,7 +147,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     };
     const scheduleHide = () => {
       clearTimeout(timer);
-      if (available && !media.paused && !menuOpen && !danmakuOpen && !selectionPanel && !episodesOpen && !dragging) {
+      if (available && !media.paused && !menuOpen && !danmakuOpen && !danmakuFocused && !danmakuComposeOpen && !selectionPanel && !episodesOpen && !dragging) {
         // Fullscreen and source changes keep the deadline set by actual user activity.
         if (!idleDeadlineRef.current) idleDeadlineRef.current = Date.now() + controlsIdleMs;
         timer = setTimeout(hide, Math.max(0, idleDeadlineRef.current - Date.now()));
@@ -210,7 +215,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     if (holdSpeedActive) {
       idleDeadlineRef.current = 0;
       setControlsHidden(true);
-    } else if (menuOpen || danmakuOpen || selectionPanel || (!continuing && !available)) reveal();
+    } else if (menuOpen || danmakuOpen || danmakuFocused || danmakuComposeOpen || selectionPanel || (!continuing && !available)) reveal();
     else if (!continuing && media.paused && !(media.ended && autoContinue)) {
       // A native pause can precede ended; explicit key/click pauses already reveal immediately.
       const explicitPlayKey = Date.now() - explicitPlayKeyAtRef.current <= 1000;
@@ -239,7 +244,11 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
       stageWindow.removeEventListener('pointercancel', stopDrag);
       stageWindow.removeEventListener('blur', onBlur);
     };
-  }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, holdSpeedActive, menuOpen, danmakuOpen, selectionPanel, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
+  }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, holdSpeedActive, menuOpen, danmakuOpen, danmakuFocused, danmakuComposeOpen, selectionPanel, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
+
+  useEffect(() => {
+    if (floating || portrait || !onSendDanmaku) { setDanmakuFocused(false); setDanmakuComposeOpen(false); }
+  }, [floating, portrait, onSendDanmaku]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -393,6 +402,26 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
 
   const closeDanmaku = () => { setDanmakuOpen(false); danmakuButtonRef.current?.focus(); };
 
+  const submitDanmaku = async event => {
+    event.preventDefault();
+    const content = danmakuDraft.trim();
+    if (!content || danmakuSending || !onSendDanmaku) return;
+    const video = videoRef.current;
+    const offsetMs = Math.max(0, Math.round((Number(video?.currentTime) || 0) * 1000));
+    const durationMs = Number.isFinite(video?.duration) && video.duration > 0 ? Math.round(video.duration * 1000) : 0;
+    setDanmakuSending(true);
+    try {
+      const ok = await onSendDanmaku(content, offsetMs, durationMs);
+      if (ok) {
+        setDanmakuDraft('');
+        setDanmakuComposeOpen(false);
+        danmakuInputRef.current?.blur();
+      }
+    } finally {
+      setDanmakuSending(false);
+    }
+  };
+
   const togglePlay = async () => {
     const video = videoRef.current;
     if (!available || !video) return;
@@ -472,11 +501,67 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           <button type="button" data-player-menu className={`danmaku-icon-button ${danmaku.enabled ? 'danmaku-enabled' : ''}`} aria-label={t(`${danmaku.enabled ? '关闭' : '开启'}${danmaku.sourceKind === 'official' ? '时间轴弹幕' : '本集评论'}`)} aria-pressed={danmaku.enabled}
             title={t(danmaku.supported ? (danmaku.sourceKind === 'official' ? '按视频时间展示时间轴弹幕' : '依次展示本集评论，与视频时间无对应') : '仅红果来源的当前集支持弹幕')} disabled={!danmaku.supported} onClick={danmaku.toggle}><span className="danmaku-symbol" aria-hidden="true">{t("弹")}<span className="danmaku-state-mark" /></span></button>
           <button type="button" data-player-menu className="danmaku-icon-button" ref={danmakuButtonRef} aria-label={t("弹幕设置")} title={t("弹幕来源与显示设置")} aria-haspopup="dialog" aria-expanded={danmakuOpen}
-            onClick={() => { setMenuOpen(false); setSelectionPanel(null); setDanmakuOpen(open => !open); }}>
+            onClick={() => { setMenuOpen(false); setSelectionPanel(null); setDanmakuComposeOpen(false); setDanmakuOpen(open => !open); }}>
             <span className="danmaku-symbol" aria-hidden="true">{t("弹")}<span className="danmaku-settings-mark"><SettingsIcon size={10} /></span></span>
           </button>
+          {danmaku && !floating && !portrait && onSendDanmaku && !(fullscreen || windowFill) && (
+            <button type="button" data-player-menu className={`danmaku-icon-button ${danmakuComposeOpen ? 'danmaku-enabled' : ''}`}
+              aria-label={t('发送时间轴弹幕')} title={t('发送时间轴弹幕')} aria-expanded={danmakuComposeOpen}
+              onClick={() => { setMenuOpen(false); setSelectionPanel(null); setDanmakuOpen(false); setDanmakuComposeOpen(open => !open); }}>
+              <span className="danmaku-symbol" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M12 7v6" /><path d="M9 10h6" /></svg></span>
+            </button>
+          )}
           {danmakuOpen && <DanmakuSettings danmaku={danmaku} onClose={closeDanmaku} panelRef={danmakuPanelRef} maxHeight={danmakuHeight} />}
+          {danmakuComposeOpen && !(fullscreen || windowFill) && onSendDanmaku && (
+            <form className="player-bar-danmaku player-danmaku-popover" onSubmit={submitDanmaku} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
+              <input
+                ref={danmakuInputRef}
+                autoFocus
+                type="text"
+                maxLength={50}
+                value={danmakuDraft}
+                disabled={danmakuSending}
+                aria-label={t('发送时间轴弹幕')}
+                placeholder={t('发条弹幕…')}
+                onFocus={() => setDanmakuFocused(true)}
+                onBlur={() => setDanmakuFocused(false)}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setDanmakuComposeOpen(false);
+                  }
+                }}
+                onChange={event => setDanmakuDraft(event.target.value)}
+              />
+              <button type="submit" disabled={danmakuSending || !danmakuDraft.trim()}>{t(danmakuSending ? '发送中…' : '发送')}</button>
+            </form>
+          )}
         </div>}
+        {danmaku && !floating && !portrait && onSendDanmaku && (fullscreen || windowFill) && (
+          <form className="player-bar-danmaku" onSubmit={submitDanmaku} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
+            <input
+              ref={danmakuInputRef}
+              type="text"
+              maxLength={50}
+              value={danmakuDraft}
+              disabled={danmakuSending}
+              aria-label={t('发送时间轴弹幕')}
+              placeholder={t('发条弹幕…')}
+              onFocus={() => setDanmakuFocused(true)}
+              onBlur={() => setDanmakuFocused(false)}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.currentTarget.blur();
+                }
+              }}
+              onChange={event => setDanmakuDraft(event.target.value)}
+            />
+            <button type="submit" disabled={danmakuSending || !danmakuDraft.trim()}>{t(danmakuSending ? '发送中…' : '发送')}</button>
+          </form>
+        )}
         <div className="player-controls-selection" data-player-menu ref={selectionRef}>
           {onToggleSeriesLock && <button type="button" className={`player-series-lock ${seriesLocked ? 'active' : ''}`}
             aria-label={t(seriesLocked ? '已锁定本剧' : '锁定本剧')} aria-pressed={seriesLocked}
@@ -578,6 +663,32 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
               <span>{t('单位：秒。0 为关闭；只对当前剧生效，片尾到点后按“连播”设置切集。')}</span>
             </div>}
             {enhancement && <VideoEnhancementControls enhancement={enhancement} available={available} />}
+            {!floating && (onWindowOpacityChange || onToggleMousePassthrough || onTogglePortraitFit) && <div className="player-desktop-ux" role="group" aria-label={t('窗口工具')}>
+              <strong>{t('窗口工具')}</strong>
+              {onWindowOpacityChange && <label className="player-opacity-row">
+                <span>{t('窗口透明度')} · {Math.round((Number.isFinite(windowOpacity) ? windowOpacity : 1) * 100)}%</span>
+                <input type="range" min="0.25" max="1" step="0.05" aria-label={t('窗口透明度')}
+                  value={Number.isFinite(windowOpacity) ? windowOpacity : 1}
+                  onChange={event => onWindowOpacityChange(Number(event.target.value))} />
+              </label>}
+              {onToggleMousePassthrough && <>
+                <button type="button" className={mousePassthrough?.enabled ? 'is-active' : undefined}
+                  aria-pressed={Boolean(mousePassthrough?.enabled)}
+                  onClick={() => { setMenuOpen(false); void onToggleMousePassthrough(); }}>
+                  {t(mousePassthrough?.enabled ? '关闭鼠标穿透' : '开启鼠标穿透')}
+                </button>
+                <span className="player-desktop-ux-hint">
+                  {mousePassthrough?.accelerator
+                    ? t('快捷键：{0}（也可在托盘恢复）', [mousePassthrough.accelerator.replaceAll('CommandOrControl', navigator.platform?.includes('Mac') ? 'Cmd' : 'Ctrl').replaceAll('Command', 'Cmd').replaceAll('Control', 'Ctrl')])
+                    : t('未设置快捷键，开启后请在系统托盘恢复')}
+                </span>
+              </>}
+              {onTogglePortraitFit && <button type="button" className={portraitFitted ? 'is-active' : undefined}
+                aria-pressed={Boolean(portraitFitted)}
+                onClick={() => { setMenuOpen(false); void onTogglePortraitFit(); }}>
+                {t(portraitFitted ? '恢复窗口尺寸' : '竖屏贴合窗口')}
+              </button>}
+            </div>}
             {onOpenSettings && <button type="button" aria-label={t("播放设置")} onClick={() => { setMenuOpen(false); onOpenSettings(); }}>{t("播放设置")}</button>}
             {SHORTCUT_ACTIONS.map(action => <span key={action.id}>{t(formatShortcut(shortcuts[action.id], t))}：{t(action.label)}</span>)}
           </div>}

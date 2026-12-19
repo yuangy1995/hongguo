@@ -9,15 +9,14 @@ import DiagnosticsSettings from './components/DiagnosticsSettings';
 import Player from './components/Player';
 import Browse from './components/Browse';
 import PageMenu from './components/PageMenu';
-import WatchHistory from './components/WatchHistory';
-import { initializeTheme, setThemePreference } from './theme';
+import LibraryPage from './components/LibraryPage';
+import { initializeTheme } from './theme';
 import { SIDEBAR_VISIBILITY_EVENT, readHiddenSidebarItems, resolveInitialPage } from './sidebarModules.mjs';
 import { getAppIcon, getAppIconOption, setLocalAppIcon, subscribeAppIcon } from './appIcons';
 import useStealthWindow from './components/useStealthWindow';
 import './components/StealthWindow.css';
 import AppUpdateNotice from './components/AppUpdateNotice';
 import ImmersiveFeed from './components/ImmersiveFeed';
-import ReleaseCalendar from './components/ReleaseCalendar';
 import { AccountSidebar } from './components/AccountManagement';
 import useAccountLibrary from './components/useAccountLibrary';
 
@@ -26,8 +25,7 @@ const MENU = [
   { id: 'immersive', label: '沉浸刷剧', icon: Sparkles },
   { id: 'download', label: '搜索与下载', icon: Search },
   { id: 'player', label: '播放器', icon: Play },
-  { id: 'history', label: '观看记录', icon: Clock },
-  { id: 'calendar', label: '收藏与上新', icon: Clock },
+  { id: 'history', label: '追剧与记录', icon: Clock },
   { id: 'manager', label: '下载管理', icon: Download },
   { id: 'diagnostics', label: '播放诊断', icon: Activity },
   { id: 'settings', label: '设置', icon: Settings },
@@ -50,25 +48,9 @@ export default function App({ platformPages = {} }) {
   const [lightsOffEnabled, setLightsOffEnabled] = useState(false);
   const [lightsDimmed, setLightsDimmed] = useState(false);
   const [lightsButtonSettled, setLightsButtonSettled] = useState(false);
+  const [deviceProfile, setDeviceProfile] = useState(null);
+  const [deviceRotating, setDeviceRotating] = useState(false);
   const layoutLock = useRef(false);
-  const [isDarkTheme, setIsDarkTheme] = useState(() => typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark');
-  useEffect(() => {
-    const root = typeof document !== 'undefined' ? document.documentElement : null;
-    if (!root) return undefined;
-    const syncTheme = () => setIsDarkTheme(root.dataset.theme === 'dark');
-    syncTheme();
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(syncTheme) : null;
-    observer?.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-    window.addEventListener?.('hongguo-theme-preference-changed', syncTheme);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener?.('hongguo-theme-preference-changed', syncTheme);
-    };
-  }, []);
-  const toggleThemeStyle = () => {
-    try { setThemePreference(isDarkTheme ? 'light' : 'dark'); }
-    catch { setStorageError('外观保存失败，请重试。'); }
-  };
   const [hiddenSidebarItems, setHiddenSidebarItems] = useState(() => readHiddenSidebarItems());
   useEffect(() => {
     const sync = () => setHiddenSidebarItems(readHiddenSidebarItems());
@@ -99,6 +81,7 @@ export default function App({ platformPages = {} }) {
   const calendarRequest = useRef(0);
   const calendarOpeningRef = useRef(false);
   const [calendarOpening, setCalendarOpening] = useState('');
+  const [libraryTabRequest, setLibraryTabRequest] = useState(null);
   const [visited, setVisited] = useState(() => [page]);
   const [storageError, setStorageError] = useState('');
   const [appInfo, setAppInfo] = useState(null); // { version, brand, appName }
@@ -133,9 +116,16 @@ export default function App({ platformPages = {} }) {
     const unsubMain = window.electronAPI.onAppIconChanged?.((iconId) => {
       setLocalAppIcon(iconId);
     });
+    window.electronAPI.getDeviceFingerprint?.().then((state) => {
+      if (state?.success && state.profile) setDeviceProfile(state.profile);
+    }).catch(() => {});
+    const unsubDevice = window.electronAPI.onDeviceFingerprintChanged?.((state) => {
+      if (state?.profile) setDeviceProfile(state.profile);
+    });
     return () => {
       unsubLocal();
       unsubMain?.();
+      unsubDevice?.();
       if (typeof offLayout === 'function') offLayout();
     };
   }, []);
@@ -183,16 +173,18 @@ export default function App({ platformPages = {} }) {
   }), []);
 
   const navigate = useCallback((nextPage) => {
-    if (nextPage !== pageRef.current) {
+    const mappedPage = nextPage === 'calendar' ? 'history' : nextPage;
+    if (nextPage === 'calendar') setLibraryTabRequest({ id: 'favorites', ts: Date.now() });
+    if (mappedPage !== pageRef.current) {
       calendarRequest.current++;
       calendarOpeningRef.current = false;
       setCalendarOpening('');
-      pageRef.current = nextPage;
+      pageRef.current = mappedPage;
     }
-    if (nextPage === 'immersive') setPlayerMounted(false);
-    if (nextPage === 'player') setPlayerMounted(true);
-    setVisited((pages) => pages.includes(nextPage) ? pages : [...pages, nextPage]);
-    setPage(nextPage);
+    if (mappedPage === 'immersive') setPlayerMounted(false);
+    if (mappedPage === 'player') setPlayerMounted(true);
+    setVisited((pages) => pages.includes(mappedPage) ? pages : [...pages, mappedPage]);
+    setPage(mappedPage);
   }, []);
 
   // 主进程发来的导航指令（例如浏览页点「立即播放」）
@@ -223,30 +215,30 @@ export default function App({ platformPages = {} }) {
             if (pageRef.current === 'immersive') setPlayerTarget(payload ? { ...payload, autoplay: true, ts: Date.now() } : null);
           }} />;
       case 'calendar':
-        return <ReleaseCalendar accountLibrary={accountLibrary} opening={calendarOpening} active={page === id} onPlay={async ({ seriesId, episodeId }) => {
-          if (pageRef.current !== 'calendar' || calendarOpeningRef.current) return;
-          const version = ++calendarRequest.current;
-          calendarOpeningRef.current = true;
-          setCalendarOpening(seriesId);
-          try {
-            const payload = episodeId ? { seriesId, episodeId } : { seriesId, resume: true };
-            let result = await window.electronAPI.playSeries(payload);
-            if (version !== calendarRequest.current) return;
-            if (!result?.success && ['SERIES_NOT_FOUND', 'EPISODE_NOT_FOUND'].includes(result?.code)) {
-              const resolved = await window.electronAPI.searchResolve(seriesId);
-              if (version !== calendarRequest.current) return;
-              if (!resolved?.success) throw new Error(resolved?.error || '加载剧集失败，请重试');
-              result = await window.electronAPI.playSeries(payload);
-            }
-            if (!result?.success) throw new Error(result?.error || '打开播放失败，请重试');
-          } catch (error) {
-            if (version === calendarRequest.current) setStorageError(error.message);
-          } finally {
-            if (version === calendarRequest.current) { calendarOpeningRef.current = false; setCalendarOpening(''); }
-          }
-        }} />;
       case 'history':
-        return <WatchHistory active={page === id} onNavigate={navigate} accountLibrary={accountLibrary} />;
+        return <LibraryPage active={page === 'history'} onNavigate={navigate} accountLibrary={accountLibrary}
+          opening={calendarOpening} requestedTab={libraryTabRequest} onPlay={async ({ seriesId, episodeId }) => {
+            if (pageRef.current !== 'history' || calendarOpeningRef.current) return;
+            const version = ++calendarRequest.current;
+            calendarOpeningRef.current = true;
+            setCalendarOpening(seriesId);
+            try {
+              const payload = episodeId ? { seriesId, episodeId } : { seriesId, resume: true };
+              let result = await window.electronAPI.playSeries(payload);
+              if (version !== calendarRequest.current) return;
+              if (!result?.success && ['SERIES_NOT_FOUND', 'EPISODE_NOT_FOUND'].includes(result?.code)) {
+                const resolved = await window.electronAPI.searchResolve(seriesId);
+                if (version !== calendarRequest.current) return;
+                if (!resolved?.success) throw new Error(resolved?.error || '加载剧集失败，请重试');
+                result = await window.electronAPI.playSeries(payload);
+              }
+              if (!result?.success) throw new Error(result?.error || '打开播放失败，请重试');
+            } catch (error) {
+              if (version === calendarRequest.current) setStorageError(error.message);
+            } finally {
+              if (version === calendarRequest.current) { calendarOpeningRef.current = false; setCalendarOpening(''); }
+            }
+          }} />;
       case 'manager':
         return <DownloadManager active={page === id} onNavigate={navigate} />;
       case 'diagnostics':
@@ -337,18 +329,6 @@ export default function App({ platformPages = {} }) {
           )}
         </nav>
         <div className="sidebar-footer">
-          {!hiddenSidebarItems.has('theme') && (
-            <button
-              type="button"
-              className="sidebar-item"
-              title={t(isDarkTheme ? '视觉风格：深色（点击切换浅色）' : '视觉风格：浅色（点击切换深色）')}
-              aria-label={t(isDarkTheme ? '切换为浅色视觉风格' : '切换为深色视觉风格')}
-              onClick={toggleThemeStyle}
-            >
-              {isDarkTheme ? <Sun size={19} /> : <Moon size={19} />}
-              <span>{t("视觉风格")}</span>
-            </button>
-          )}
           <button className={`sidebar-item ${page === 'settings' ? 'active' : ''}`}
             title={t("设置")} aria-label={t("设置")}
             aria-current={page === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>
@@ -360,7 +340,39 @@ export default function App({ platformPages = {} }) {
       </aside>
       <div className="main-wrapper">
         <header className="window-toolbar">
-          <span className="toolbar-location">{t(currentPage?.label)}</span>
+          <div className="toolbar-title-group">
+            <span className="toolbar-location">{t(currentPage?.label)}</span>
+            {page === 'player' && !actionsHidden && deviceProfile && (() => {
+              const deviceLabel = [deviceProfile.brand, deviceProfile.model].filter(Boolean).join(' ');
+              if (!deviceLabel) return null;
+              return (
+                <button
+                  type="button"
+                  className={`toolbar-device-pill${deviceRotating ? ' is-rotating' : ''}`}
+                  disabled={deviceRotating}
+                  title={t('当前设备：{0}（点击切换）', [deviceLabel])}
+                  aria-label={t('当前设备：{0}（点击切换）', [deviceLabel])}
+                  onClick={async () => {
+                    if (deviceRotating || !window.electronAPI?.rotateDeviceFingerprint) return;
+                    setDeviceRotating(true);
+                    try {
+                      const res = await window.electronAPI.rotateDeviceFingerprint();
+                      if (res?.success && res.profile) setDeviceProfile(res.profile);
+                    } finally {
+                      setDeviceRotating(false);
+                    }
+                  }}
+                >
+                  <span className="toolbar-device-dot" aria-hidden="true" />
+                  <svg className="toolbar-device-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+                    <path d="M11 18.2h2" />
+                  </svg>
+                  <span className="toolbar-device-name">{deviceLabel}</span>
+                </button>
+              );
+            })()}
+          </div>
           {page === 'player' && layout === 'portrait' && <PageMenu items={visibleMenu} page={page} onNavigate={navigate} />}
           <div className="toolbar-actions">
             <span className="toolbar-caption">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span>

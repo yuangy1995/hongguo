@@ -62,6 +62,29 @@ export default function DiagnosticsSettings() {
     setNotice('已重置 HEVC/WebCodecs 探测缓存，下次软解播放将重新探测');
   };
 
+  const runFixLoopbackProxy = async () => {
+    if (busy || !api?.fixLoopbackProxy) return;
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await api.fixLoopbackProxy();
+      if (!res?.success) {
+        setNotice(res?.error || '修复失败，请检查代理设置');
+        return;
+      }
+      const summary = Array.isArray(res.actions) && res.actions.length ? res.actions.map(action => t(action)).join('；') : t('已尝试修复回环代理');
+      if (api?.diagnoseLocalPlay) {
+        const refreshed = await api.diagnoseLocalPlay();
+        if (refreshed?.success) setReport(refreshed);
+      }
+      setNotice(summary);
+    } catch (error) {
+      setNotice(error?.message || '修复失败，请检查代理设置');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="settings-container">
       <div className="settings-header">
@@ -128,6 +151,13 @@ export default function DiagnosticsSettings() {
                     {item.suggestion && (
                       <div style={{ paddingLeft: 20, fontSize: 12, opacity: 0.88 }}>
                         {t('说明 / 建议：')}{t(item.suggestion)}
+                      </div>
+                    )}
+                    {item.action === 'fix-loopback-proxy' && api?.fixLoopbackProxy && (
+                      <div style={{ paddingLeft: 20, marginTop: 4 }}>
+                        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={runFixLoopbackProxy}>
+                          {t('立即修复')}
+                        </button>
                       </div>
                     )}
                   </div>

@@ -47,11 +47,13 @@ async function checkProxy(proxy, env, probePort) {
     if (!reachable) return {
       status: 'error', detail: '本地代理端口未响应，视频或接口请求可能失败',
       suggestion: '请确认代理软件已启动，并核对应用中的代理地址和端口。',
+      action: 'fix-loopback-proxy',
     };
   }
   if (!hasLoopbackBypass(env)) return {
     status: 'warn', detail: '已配置代理但 NO_PROXY 未排除 localhost/127.0.0.1',
     suggestion: '若本地播放异常，请检查代理是否绕过本地回环地址。',
+    action: 'fix-loopback-proxy',
   };
   return { status: 'ok', detail: parsed.isLoopback ? '本地代理端口可用，已配置回环直连' : '已配置回环直连' };
 }
@@ -99,4 +101,74 @@ async function openFirewallSettings({ platform = process.platform, openExternal 
   } catch (_) { return { success: false, error: '无法打开防火墙设置' }; }
 }
 
-module.exports = { diagnoseLocalPlay, openFirewallSettings };
+function ensureNoProxyLoopback(env = process.env) {
+  const existing = String(env.NO_PROXY || env.no_proxy || '').trim();
+  const parts = existing ? existing.split(/[,\s]+/).map(s => s.trim()).filter(Boolean) : [];
+  const lower = new Set(parts.map(s => s.toLowerCase()));
+  let changed = false;
+  for (const host of ['127.0.0.1', 'localhost', '::1']) {
+    if (!lower.has(host) && !lower.has('*')) {
+      parts.push(host);
+      lower.add(host);
+      changed = true;
+    }
+  }
+  if (changed) {
+    const joined = parts.join(',');
+    env.NO_PROXY = joined;
+    env.no_proxy = joined;
+  }
+  return { changed, value: env.NO_PROXY || env.no_proxy || '' };
+}
+
+async function fixLoopbackProxy({
+  env = process.env,
+  settings = {},
+  applyProxy,
+  saveSettings,
+  probePort = probeTcpPort,
+} = {}) {
+  const actions = [];
+  const bypass = ensureNoProxyLoopback(env);
+  if (bypass.changed) actions.push('已将 127.0.0.1, localhost, ::1 加入 NO_PROXY');
+  const envVars = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'];
+  for (const key of envVars) {
+    const parsed = parseProxyHostPort(env[key]);
+    if (parsed?.isLoopback) {
+      const ok = await probePort(parsed.host, parsed.port);
+      if (!ok) {
+        delete env[key];
+        actions.push(`已清理失效环境变量 ${key}`);
+      }
+    }
+  }
+  let nextSettings = { ...settings };
+  let switchedToDirect = false;
+  if (settings.proxy_enabled !== false && settings.proxy_mode === 'custom') {
+    const customUrl = settings.proxy_url
+      || (settings.proxy_host ? `${settings.proxy_host}${settings.proxy_port ? `:${settings.proxy_port}` : ''}` : '');
+    const parsed = parseProxyHostPort(customUrl);
+    if (parsed?.isLoopback) {
+      const ok = parsed.host === 'localhost'
+        ? await probePort('127.0.0.1', parsed.port) || await probePort('::1', parsed.port)
+        : await probePort(parsed.host, parsed.port);
+      if (!ok) {
+        nextSettings = { ...nextSettings, proxy_enabled: false, proxy_mode: 'direct' };
+        switchedToDirect = true;
+        actions.push('检测到失效的本地自定义代理，已切换为直连模式');
+      }
+    }
+  }
+  if (switchedToDirect && typeof saveSettings === 'function') await saveSettings(nextSettings);
+  if (typeof applyProxy === 'function') {
+    await applyProxy(nextSettings);
+    actions.push('已刷新应用网络代理会话');
+  }
+  return {
+    success: true,
+    switchedToDirect,
+    actions: actions.length ? actions : ['回环代理配置正常，无需额外修复'],
+  };
+}
+
+module.exports = { diagnoseLocalPlay, openFirewallSettings, fixLoopbackProxy, ensureNoProxyLoopback };

@@ -434,23 +434,38 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
 }
 
 // Account requests use the registered device identity plus the website login cookie.
-function signedAccountRequest(apiPath, values = {}, identity, payload) {
+const EXTRA_ACCOUNT_READ_PATHS = [
+    '/reading/user/profile/get/v',
+    '/reading/msgapi/getnewmsggroupcount/v',
+    '/reading/msgapi/get_ugc_message/v',
+    '/novel/commentapi/user/profile/v1/',
+    '/reading/bookapi/search/suggest/v',
+    '/reading/user/share/short_url/',
+];
+const EXTRA_ACCOUNT_WRITE_PATHS = [
+    '/reading/distribution/bookshelf_folder/update/v1/',
+    '/novel/commentapi/comment/add/v1/',
+    '/novel/commentapi/reply/add/v1/',
+    '/novel/commentapi/comment/do_action/v1/',
+    '/novel/commentapi/comment/del/v1/',
+];
+function signedAccountRequest(apiPath, values = {}, identity, payload, options = {}) {
     const { LIBRARY_READ_PATHS, LIBRARY_FOLDER_PATHS = [], LIBRARY_WRITE_PATHS, LIBRARY_GZIP_PATHS } = require('./account-library');
     const allowed = payload === undefined
-        ? ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/', '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/plan/v', ...LIBRARY_READ_PATHS]
-        : ['/reading/bookapi/read_history/update/v', '/reading/bookapi/read_progress/upload/v', ...LIBRARY_WRITE_PATHS, ...LIBRARY_FOLDER_PATHS];
+        ? ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/', '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/plan/v', ...LIBRARY_READ_PATHS, ...EXTRA_ACCOUNT_READ_PATHS]
+        : ['/reading/bookapi/read_history/update/v', '/reading/bookapi/read_progress/upload/v', ...LIBRARY_WRITE_PATHS, ...LIBRARY_FOLDER_PATHS, ...EXTRA_ACCOUNT_WRITE_PATHS];
     if (!allowed.includes(apiPath)) {
         throw new Error('不支持的账号接口');
     }
     const json = payload === undefined ? null : Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload));
-    const gzip = LIBRARY_GZIP_PATHS.includes(apiPath);
+    const gzip = options?.gzip === true || LIBRARY_GZIP_PATHS.includes(apiPath);
     const body = gzip ? gzipSync(json) : json;
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
         || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
         throw new Error('账号设备身份无效');
     }
-    // 官方收藏夹 POST 接口需要新版客户端标识，其他接口维持已验证的 72232 版本参数。
-    const useNewerProfile = LIBRARY_FOLDER_PATHS.includes(apiPath);
+    // 官方收藏夹与互动 POST 接口需要新版客户端标识，其他读取接口维持已验证的 72232 版本参数。
+    const useNewerProfile = LIBRARY_FOLDER_PATHS.includes(apiPath) || (payload !== undefined && EXTRA_ACCOUNT_WRITE_PATHS.includes(apiPath));
     const versionCode = useNewerProfile ? '73932' : '72232';
     const versionName = useNewerProfile ? '7.3.9.32' : '7.2.2.32';
     const device = { ...DEVICE, version_code: versionCode, version_name: versionName, manifest_version_code: versionCode,
@@ -459,16 +474,18 @@ function signedAccountRequest(apiPath, values = {}, identity, payload) {
     const queryPrefix = `${pythonUrlEncode({ ...values, ...device, ts: String(khronos) })}&_rticket=`;
     const bodyMd5 = body ? crypto.createHash('md5').update(body).digest() : EMPTY_BODY_MD5;
     const tsBytes = le32(khronos);
+    const host = options?.host || 'api5-normal-sinfonlinea.fqnovel.com';
     let query, url, requestTicket;
     for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = `${queryPrefix}${requestTicket}`;
-        url = `https://api5-normal-sinfonlinea.fqnovel.com${apiPath}?${query}`;
+        url = `https://${host}${apiPath}?${query}`;
         if (branchOf(url, body, khronos, bodyMd5, tsBytes) === 0) break;
         if (n === 127) throw new Error('无法生成账号请求签名');
     }
     const headers = {
-        'User-Agent': SEARCH_UA, Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'User-Agent': useNewerProfile ? SEARCH_UA.replace('72232', versionCode) : SEARCH_UA,
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
         'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
@@ -483,7 +500,126 @@ function signedAccountRequest(apiPath, values = {}, identity, payload) {
         headers.lc = '101';
         headers['x-reading-request'] = `${requestTicket}-${crypto.randomBytes(4).readUInt32LE()}`;
     }
+    if (options?.extraHeaders && typeof options.extraHeaders === 'object') {
+        for (const [k, v] of Object.entries(options.extraHeaders)) {
+            if (v !== undefined && v !== null && String(v)) headers[k] = String(v);
+        }
+    }
     return { url, headers, body };
+}
+
+const PASSPORT_API_ALLOWLIST = [
+    '/passport/mobile/send_code/v1/',
+    '/passport/mobile/sms_login/',
+    '/passport/upsms/verify/',
+    '/passport/account/info/v2/',
+];
+const PASSPORT_SDK_QUERY = {
+    'passport-sdk-version': '5051452',
+    use_new_token_expire_rule: 'true',
+    cronet_version: '8d40f833_2026-03-03',
+    ttnet_version: '4.2.243.31-douyin',
+    use_store_region_cookie: '1',
+};
+const PASSPORT_HOSTS = [
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-lq.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+];
+
+function sortedEntriesObject(source) {
+    const out = {};
+    for (const key of Object.keys(source || {}).sort()) {
+        if (source[key] !== undefined && source[key] !== null) out[key] = String(source[key]);
+    }
+    return out;
+}
+
+function signedPassportRequest(apiPath, {
+    form = null,
+    session = null,
+    identity,
+    host = PASSPORT_HOSTS[0],
+    regionHeaders = {},
+    csrfToken = '',
+    token = '',
+    cookie = '',
+    nowMs = Date.now(),
+} = {}) {
+    if (!PASSPORT_API_ALLOWLIST.includes(apiPath)) throw new Error('不支持的红果账号登录接口');
+    const isPost = apiPath !== '/passport/account/info/v2/';
+    if (isPost !== (form !== null)) throw new Error('红果账号登录请求方式无效');
+    if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
+        || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
+        throw new Error('账号设备身份无效');
+    }
+    const versionCode = '73932';
+    const versionName = '7.3.9.32';
+    const appDevice = {
+        ...DEVICE,
+        version_code: versionCode,
+        version_name: versionName,
+        manifest_version_code: versionCode,
+        update_version_code: versionCode,
+        pv_player: versionCode,
+        rom_version: 'W528JS release-keys',
+        iid: identity.iid,
+        device_id: identity.device_id,
+        cdid: identity.cdid,
+    };
+    const khronos = Math.floor(nowMs / 1000);
+    const includeAppInForm = apiPath === '/passport/mobile/send_code/v1/' || apiPath === '/passport/mobile/sms_login/';
+    const tsBytes = le32(khronos);
+    let query = '';
+    let url = '';
+    let body = null;
+    let requestTicket = nowMs;
+    for (let n = 0; n < 256; n += 1) {
+        requestTicket = nowMs + n;
+        const appWithTicket = { ...appDevice, _rticket: String(requestTicket), ts: String(khronos) };
+        const queryObj = sortedEntriesObject({ ...appWithTicket, ...PASSPORT_SDK_QUERY });
+        query = pythonUrlEncode(queryObj);
+        url = `https://${host}${apiPath}?${query}`;
+        if (isPost) {
+            const formObj = sortedEntriesObject(includeAppInForm ? { ...appWithTicket, ...(session || {}), ...form } : form);
+            body = Buffer.from(pythonUrlEncode(formObj), 'utf8');
+        } else {
+            body = null;
+        }
+        const bodyMd5 = body ? crypto.createHash('md5').update(body).digest() : EMPTY_BODY_MD5;
+        if (branchOf(url, body, khronos, bodyMd5, tsBytes) === 0) break;
+        if (n === 255) throw new Error('无法生成账号登录签名');
+    }
+    const headers = {
+        'User-Agent': SEARCH_UA.replace('72232', versionCode),
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'x-ss-dp': '8662',
+        'x-ss-req-ticket': String(requestTicket),
+        'x-tt-request-tag': 't=0;n=1',
+        'x-tt-trace-id': `00-${crypto.randomBytes(16).toString('hex')}-${crypto.randomBytes(8).toString('hex')}-01`,
+        'passport-sdk-version': '5051452',
+        'sdk-version': '2',
+        'x-xs-from-web': '0',
+        'x-vc-bdturing-sdk-version': '4.0.3.cn',
+        lc: '101',
+        'x-tt-store-region': regionHeaders['x-tt-store-region'] || 'cn',
+        'x-tt-store-region-src': regionHeaders['x-tt-store-region-src'] || 'did',
+        'x-khronos': String(khronos),
+        'x-ladon': be32(khronos).toString('base64'),
+        'x-argus': le32(khronos).toString('base64'),
+        'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
+        'x-helios': helios(khronos),
+        'x-medusa': buildMedusa(url, body, khronos, appDevice),
+        'x-tt-dt': '',
+    };
+    if (body) {
+        headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+        headers['x-ss-stub'] = md5(body);
+    }
+    if (csrfToken) headers['x-tt-passport-csrf-token'] = csrfToken;
+    if (token) headers['x-tt-token'] = token;
+    if (cookie) headers.Cookie = cookie;
+    return { url, headers, body, method: isPost ? 'POST' : 'GET' };
 }
 
 function parseFallback(value) {
@@ -659,7 +795,7 @@ async function fetchAppPlayUrl(vid, options = {}) {
                     if (empty && !allowSdk) throw error;
                     if (identityRotated || (!empty && !rejected)) throw error;
                     if (empty && Date.now() - playbackIdentityResetAt < 30000) throw error;
-                    playbackDevice.resetPlaybackDevice?.();
+                    playbackDevice.resetPlaybackDevice?.({ rotateProfile: playbackDevice.isAutoRotateEnabled?.() !== false });
                     playbackIdentityResetAt = Date.now();
                     playbackEmptyRounds = 0;
                     identityRotated = true;
@@ -675,7 +811,7 @@ async function fetchAppPlayUrl(vid, options = {}) {
                 const now = Date.now();
                 if (error.code === 'BUSINESS_REJECTED' && Number(error.businessCode) === 110001
                     || playbackEmptyRounds >= 2 && now - playbackIdentityResetAt >= 30000) {
-                    playbackDevice.resetPlaybackDevice?.();
+                    playbackDevice.resetPlaybackDevice?.({ rotateProfile: playbackDevice.isAutoRotateEnabled?.() !== false });
                     playbackIdentityResetAt = now;
                     playbackEmptyRounds = 0;
                 }
@@ -1199,4 +1335,4 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
     };
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, enqueuePlayback, buildRaceRequest, resolveAppPlayModel, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, enqueuePlayback, buildRaceRequest, resolveAppPlayModel, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, signedPassportRequest, PASSPORT_HOSTS, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

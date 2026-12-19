@@ -1,7 +1,19 @@
 .release-calendar { width: 100%; color: var(--text-primary); }
+.release-calendar-embedded .release-toolbar { margin: 14px 0 16px; }
+.release-calendar-embedded .release-undated { margin-top: 14px; }
+.release-favorites-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.release-folder-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.release-folder-delete { color: var(--danger); }
+.official-folder-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); }
+.official-folder-editor .input-field { flex: 1 1 200px; min-height: 34px; }
 .release-coverage { flex-basis: 100%; color: var(--text-secondary); font-size: 12px; line-height: 1.8; font-variant-numeric: tabular-nums; }
-.release-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin: 24px 0; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
-.release-toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.release-toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 24px 0; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.release-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; width: 100%; }
+.release-toolbar-left, .release-toolbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.release-toolbar-right { margin-inline-start: auto; }
+.release-toolbar-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-muted, var(--border)); }
+.release-toolbar .release-reservation-views { margin-bottom: 0; }
+.release-cloud-heading { margin-bottom: 10px; }
 .release-filter { display: flex; flex-wrap: wrap; gap: 6px; }
 .release-filter button { border: 1px solid transparent; border-radius: 7px; padding: 8px 12px; background: transparent; color: var(--text-secondary); }
 .release-filter button:hover { background: var(--bg-hover); }
@@ -14,6 +26,10 @@
 .release-day > h3 small { color: var(--text-secondary); font-size: 12px; font-weight: 400; margin-top: 4px; }
 .release-items { list-style: none; padding: 0; margin: 0; }
 .release-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border-muted); }
+.release-detail-trigger { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 4px; margin: -4px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.release-detail-trigger:hover { background: var(--bg-inset); }
+.release-calendar[data-view="cards"] .release-detail-trigger { flex-direction: column; align-items: stretch; gap: 10px; padding: 0; margin: 0; }
+.release-calendar[data-view="cards"] .release-detail-trigger:hover { background: transparent; }
 .release-poster { position: relative; display: grid; place-items: center; width: 50px; height: 70px; flex-shrink: 0; overflow: hidden; border-radius: 6px; background: var(--bg-inset); color: var(--text-secondary); font-size: 10px; }
 .release-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .release-title { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }

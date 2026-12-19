@@ -643,3 +643,6 @@
 .diagnostics-backend { font-size: 13px; }
 .diagnostics-backend .input-field { width: auto; min-width: 0; max-width: 100%; }
 .diagnostics-group .proxy-test-result { overflow-wrap: anywhere; }
+.settings-card > .device-fingerprint-group { padding-block: 4px; border-bottom: 0; }
+.device-fingerprint-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.device-fingerprint-current { margin: 0; font-variant-numeric: tabular-nums; }

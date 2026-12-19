@@ -33,7 +33,16 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const { sources: mediaSources, revision: sourceRevision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
   const requestVersion = useRef(0);
   const pendingSearch = useRef(null);
-  useEffect(() => () => { requestVersion.current++; metricsVersion.current++; cancelMore(); }, []);
+  const suggestVersion = useRef(0);
+  const suggestTimer = useRef(null);
+  const [onlineSuggestions, setOnlineSuggestions] = useState([]);
+  useEffect(() => () => {
+    requestVersion.current++;
+    metricsVersion.current++;
+    suggestVersion.current++;
+    clearTimeout(suggestTimer.current);
+    cancelMore();
+  }, []);
   const [keyword, setKeyword] = useState('');
   const [history, setHistory] = useState(readSearchHistory);
   const [historyError, setHistoryError] = useState('');
@@ -55,7 +64,14 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       window.removeEventListener('resize', dismissSuggestions);
     };
   }, []);
-  const suggestions = getSearchSuggestions(keyword, history);
+  const localSuggestions = getSearchSuggestions(keyword, history);
+  const seenSuggestionTerms = new Set(localSuggestions.map(item => item.term.toLowerCase()));
+  const suggestions = [
+    ...localSuggestions,
+    ...onlineSuggestions
+      .filter(term => term && !seenSuggestionTerms.has(term.toLowerCase()))
+      .map(term => ({ term, source: t('在线联想') })),
+  ].slice(0, 12);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState(null); // null=未搜索, []=无结果
   const [error, setError] = useState('');
@@ -79,6 +95,9 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     if (!active) {
       requestVersion.current++;
       metricsVersion.current++;
+      suggestVersion.current++;
+      clearTimeout(suggestTimer.current);
+      setOnlineSuggestions([]);
       pendingSearch.current = null;
       setPickingId('');
       setLoading(false);
@@ -146,6 +165,28 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     setMore({}); setMoreError(''); setMoreLoading(false); cancelMore();
   };
 
+  useEffect(() => {
+    clearTimeout(suggestTimer.current);
+    const trimmed = keyword.trim();
+    if (!active || !trimmed || /https?:\/\//i.test(trimmed) || !window.electronAPI?.searchSuggest) {
+      setOnlineSuggestions([]);
+      return undefined;
+    }
+    const version = ++suggestVersion.current;
+    suggestTimer.current = setTimeout(() => {
+      window.electronAPI.searchSuggest(trimmed)
+        .then(res => {
+          if (version !== suggestVersion.current) return;
+          const items = Array.isArray(res?.items) ? res.items.map(item => String(item || '').trim()).filter(Boolean) : [];
+          setOnlineSuggestions(items);
+        })
+        .catch(() => {
+          if (version === suggestVersion.current) setOnlineSuggestions([]);
+        });
+    }, 250);
+    return () => { clearTimeout(suggestTimer.current); };
+  }, [active, keyword]);
+
   const changeKeyword = (value) => {
     requestVersion.current++;
     pendingSearch.current = null;
@@ -182,6 +223,41 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     const kw = keyword.trim();
     if (!kw) {
       setError('请输入剧名关键词');
+      return;
+    }
+    clearTimeout(suggestTimer.current);
+    setOnlineSuggestions([]);
+    if (/https?:\/\//i.test(kw) && window.electronAPI?.resolveShareLink) {
+      const request = ++requestVersion.current;
+      pendingSearch.current = { key: JSON.stringify(['share', kw]), request };
+      setLoading(true);
+      setError('');
+      setSearchWarning('');
+      try {
+        const parsed = await window.electronAPI.resolveShareLink(kw);
+        if (request !== requestVersion.current) return;
+        if (!parsed?.success || !parsed?.seriesId) {
+          setError(parsed?.error || '未能识别分享链接中的短剧信息，请确认链接完整');
+          return;
+        }
+        const resolved = await window.electronAPI.searchResolve(parsed.seriesId, { contentType: parsed.contentType });
+        if (request !== requestVersion.current) return;
+        if (resolved?.success && resolved.data) {
+          const handler = onViewSeries || onSelectSeries;
+          await handler?.({
+            ...resolved.data,
+            description: [resolved.data.description, resolved.data.intro, resolved.data.series_intro]
+              .find(value => typeof value === 'string' && value.trim())?.trim() || '',
+          });
+        } else {
+          setError(resolved?.error || '拉取分集失败');
+        }
+      } catch (e) {
+        if (request === requestVersion.current) setError(e?.message || '分享链接解析失败，请重试');
+      } finally {
+        if (pendingSearch.current?.request === request) pendingSearch.current = null;
+        if (request === requestVersion.current) setLoading(false);
+      }
       return;
     }
     const key = JSON.stringify([source, kw]);
@@ -437,7 +513,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
           ref={inputRef}
           list="local-search-suggestions"
           autoComplete="off"
-          placeholder={t("输入剧名或关键词")}
+          placeholder={t("输入剧名、关键词或粘贴分享链接")}
           value={keyword}
           onChange={(e) => changeKeyword(e.target.value)}
           onKeyDown={(e) => isSubmitKey(e) && doSearch()}
@@ -460,7 +536,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       <datalist id="local-search-suggestions">
         {suggestions.map(({ term, source: origin }) => <option key={term} value={term} label={origin} />)}
       </datalist>
-      <p className="settings-hint search-suggestions-hint" id="search-suggestions-hint">{t("本机联想：匹配搜索历史和本次浏览过的真实剧名。")}</p>
+      <p className="settings-hint search-suggestions-hint" id="search-suggestions-hint">{t("支持输入剧名、关键词或粘贴手机分享链接；输入时自动联想。")}</p>
       {history.length > 0 && <div className="search-history">
         <div className="search-history-heading">
           <span>{t("本机搜索历史")}</span>

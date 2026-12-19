@@ -8,7 +8,7 @@
  *   4. 下载管理：进度推送、暂停/取消、重试、删除、打开所在文件夹
  *   5. 设置：下载目录、命名规则、并发数（JSON 文件持久化）
  */
-const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, nativeImage, Tray } = require('electron');
+const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, powerSaveBlocker, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, nativeImage, Tray } = require('electron');
 const path = require('path');
 const appPackage = require('./package.json');
 const IS_PREVIEW = appPackage.name === 'hongguo-experience-preview';
@@ -57,7 +57,7 @@ const hardwareEncoding = require('./src/native/hardware-encoder');
 const { createDownloadTemporary, downloadTemporaryOwner, inspectDownloadTemporary, cleanupDownloadTemporary } = require('./src/native/download-temporary');
 const { readFileIdentity, readFileIdentityAsync, sameFileObject } = require('./src/native/file-identity');
 const { localMediaEnv } = require('./src/native/child-env');
-const { diagnoseLocalPlay, openFirewallSettings } = require('./src/native/diagnostics');
+const { diagnoseLocalPlay, openFirewallSettings, fixLoopbackProxy } = require('./src/native/diagnostics');
 const { safeErrorText, sanitizeLogValue, sanitizeIpcValue } = require('./src/native/error-text');
 const { createIpcBoundary } = require('./src/native/ipc-boundary');
 const { createMediaStreamCache, parseByteRange } = require('./src/native/media-stream-cache');
@@ -110,6 +110,8 @@ const { createStealthController } = require('./src/native/stealth-window');
 const { DEFAULT_STEALTH_WAKE_REGION, validateStealthWakeRegion, normalizeStealthWakeRegion } = require('./src/native/stealth-region');
 const { createBossKeyController } = require('./src/native/boss-key');
 const { createTrayController } = require('./src/native/tray-controller');
+const { createDesktopUxController } = require('./src/native/desktop-ux');
+const { resolveShareLink, fetchSearchSuggest, generateShareLink, normalizeTagList } = require('./src/native/discovery-extras');
 
 const casting = require('./src/native/casting').createCastingService();
 const castFileRefs = new Map();
@@ -286,7 +288,7 @@ function getDefaultSettings() {
     name_format: '剧名 集数',
     max_concurrent: 3,
     ui_zoom: 1,
-    app_icon: 'ruby-glass',
+    app_icon: 'oriental-seal',
     download_quality: 'auto',
     download_metadata: false,
     custom_sources: [],
@@ -5404,6 +5406,60 @@ ipcMain.handle('diagnose-local-play', async () => {
 ipcMain.handle('open-firewall-settings', () => openFirewallSettings({
   openExternal: target => shell.openExternal(target),
 }));
+ipcMain.handle('fix-loopback-proxy', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+    return { success: false, error: 'Window unavailable' };
+  }
+  try {
+    return await fixLoopbackProxy({
+      settings: getCurrentSettings(),
+      saveSettings: async (next) => { store.saveSettings(next); },
+      applyProxy: async (next) => { await applyProxySettings(next); },
+    });
+  } catch (error) {
+    return { success: false, error: safeErrorText(error?.message || '修复回环代理失败') };
+  }
+});
+ipcMain.handle('get-device-fingerprint', () => {
+  const playbackDevice = require('./src/native/playback-device');
+  const profile = playbackDevice.getCurrentDeviceProfile();
+  return {
+    success: true,
+    profile: { id: profile.id, brand: profile.device_brand, model: profile.device_model, osVersion: profile.os_version },
+    total: playbackDevice.DEVICE_PROFILES.length,
+    autoRotate: getCurrentSettings().auto_rotate_device_fingerprint !== false,
+  };
+});
+ipcMain.handle('set-auto-rotate-device-fingerprint', (_event, enabled) => enqueueSettingsMutation(async () => {
+  try {
+    const next = enabled !== false;
+    const playbackDevice = require('./src/native/playback-device');
+    playbackDevice.setAutoRotateProfile(next);
+    store.saveSettings({ ...getCurrentSettings(), auto_rotate_device_fingerprint: next });
+    return { success: true, autoRotate: next };
+  } catch (error) {
+    return { success: false, error: safeErrorText(error?.message || '设置保存失败，请重试') };
+  }
+}));
+ipcMain.handle('rotate-device-fingerprint', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+    return { success: false, error: 'Window unavailable' };
+  }
+  try {
+    const playbackDevice = require('./src/native/playback-device');
+    playbackDevice.resetPlaybackDevice({ rotateProfile: true });
+    clearHongguoSourceBackoff();
+    const profile = playbackDevice.getCurrentDeviceProfile();
+    return {
+      success: true,
+      profile: { id: profile.id, brand: profile.device_brand, model: profile.device_model, osVersion: profile.os_version },
+      total: playbackDevice.DEVICE_PROFILES.length,
+      autoRotate: getCurrentSettings().auto_rotate_device_fingerprint !== false,
+    };
+  } catch (error) {
+    return { success: false, error: safeErrorText(error?.message || '切换设备指纹失败') };
+  }
+});
 
 /** 报告本机是否能解码 HEVC（供界面提前提示） */
 ipcMain.handle('decode-capability', async () => ({
@@ -6993,7 +7049,7 @@ const APP_ICON_IDS = new Set([
   'cyber-neon',
   'oriental-seal',
 ]);
-const DEFAULT_APP_ICON = 'ruby-glass';
+const DEFAULT_APP_ICON = 'oriental-seal';
 
 function normalizeAppIcon(iconId) {
   return typeof iconId === 'string' && APP_ICON_IDS.has(iconId) ? iconId : DEFAULT_APP_ICON;
@@ -7098,6 +7154,29 @@ function suppressLayoutMemory(quietMs = 1500) {
 const stealth = createStealthController({ screen, BaseWindow, View, getWindow: () => mainWindow, getWakeRegion: () => getCurrentSettings().stealth_wake_region });
 const bossKey = createBossKeyController({ globalShortcut, getWindows: () => BaseWindow.getAllWindows(), getMainWindow: () => mainWindow, store,
   dock: process.platform === 'darwin' ? app.dock : undefined });
+const desktopUx = createDesktopUxController({
+  powerSaveBlocker,
+  globalShortcut,
+  screen,
+  getMainWindow: () => mainWindow,
+  getSettings: () => getCurrentSettings(),
+  saveSettingsPatch: async (patch) => { store.saveSettings({ ...getCurrentSettings(), ...patch }); },
+  sendToRenderer,
+  getConflictingShortcut: (acc) => {
+    const boss = bossKey.getState?.();
+    if (boss?.enabled && boss?.accelerator && boss.accelerator.toLowerCase() === acc.toLowerCase()) return '老板键';
+    return '';
+  },
+  getWindowLayout: () => windowLayout,
+  onPortraitFitLayout: (mode, bounds, win) => {
+    win.setMinimumSize(Math.min(mode === 'portrait' ? 420 : 900, bounds.width), Math.min(mode === 'portrait' ? 560 : 620, bounds.height));
+    win.setBounds(bounds);
+    windowLayout = mode;
+    syncMainWindowScale();
+    sendToRenderer('window-layout-changed', windowLayout);
+  },
+  onPassthroughChange: () => { trayController?.refreshMenu(); },
+});
 trayController = createTrayController({
   Tray,
   Menu,
@@ -7108,11 +7187,63 @@ trayController = createTrayController({
   createWindow: () => createWindow(),
   stealth,
   bossKey,
+  desktopUx,
   syncScale: () => syncMainWindowScale(),
   getIconPath: () => resolveAppIconPath(getCurrentSettings().app_icon),
   getLanguage: () => currentInterfaceLanguage,
   onQuit: () => app.quit(),
 });
+ipcMain.handle('get-window-opacity', () => desktopUx.getOpacity());
+ipcMain.handle('set-window-opacity', (_event, value) => desktopUx.setOpacity(value));
+ipcMain.handle('get-mouse-passthrough', () => desktopUx.getMousePassthrough());
+ipcMain.handle('set-mouse-passthrough', (_event, enabled) => desktopUx.setMousePassthrough(enabled));
+ipcMain.handle('toggle-mouse-passthrough', () => desktopUx.toggleMousePassthrough());
+ipcMain.handle('set-mouse-passthrough-key', (_event, key) => enqueueSettingsMutation(async () => {
+  try { return await desktopUx.setMousePassthroughKey(key); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '快捷键设置失败') }; }
+}));
+ipcMain.handle('set-keep-awake', (_event, enabled) => desktopUx.setKeepAwake(enabled));
+ipcMain.handle('get-portrait-fit', () => desktopUx.getPortraitFit());
+ipcMain.handle('fit-portrait-window', (_event, payload) => {
+  try { return desktopUx.fitPortraitWindow(payload && typeof payload === 'object' ? payload : {}); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '窗口贴合失败') }; }
+});
+ipcMain.handle('search-suggest', async (_event, keyword) => {
+  try { return await fetchSearchSuggest(keyword); }
+  catch { return { success: true, items: [] }; }
+});
+ipcMain.handle('resolve-share-link', async (_event, text) => {
+  try { return await resolveShareLink(text); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '解析分享链接失败') }; }
+});
+ipcMain.handle('generate-share-link', async (_event, payload) => {
+  try { return await generateShareLink(payload && typeof payload === 'object' ? payload : {}); }
+  catch (error) { return { success: false, error: safeErrorText(error?.message || '生成分享链接失败') }; }
+});
+ipcMain.handle('dislike-series', (_event, seriesId, disliked = true) => enqueueSettingsMutation(async () => {
+  try {
+    const sid = String(seriesId || '').trim();
+    if (!/^\d{4,30}$/.test(sid)) return { success: false, error: '剧集编号无效' };
+    const current = getCurrentSettings();
+    const list = Array.isArray(current.disliked_series_ids) ? [...current.disliked_series_ids] : [];
+    const next = disliked
+      ? [...new Set([sid, ...list])].slice(0, 300)
+      : list.filter(item => String(item) !== sid);
+    store.saveSettings({ ...current, disliked_series_ids: next });
+    return { success: true, disliked_series_ids: next };
+  } catch (error) { return { success: false, error: safeErrorText(error?.message || '更新偏好失败') }; }
+}));
+ipcMain.handle('save-taste-preferences', (_event, payload) => enqueueSettingsMutation(async () => {
+  try {
+    const { preferTags, blockTags, clearDisliked } = payload && typeof payload === 'object' ? payload : {};
+    const current = getCurrentSettings();
+    const nextPrefer = preferTags !== undefined ? normalizeTagList(preferTags) : (current.taste_prefer_tags || []);
+    const nextBlock = blockTags !== undefined ? normalizeTagList(blockTags) : (current.taste_block_tags || []);
+    const nextDisliked = clearDisliked === true ? [] : (current.disliked_series_ids || []);
+    store.saveSettings({ ...current, taste_prefer_tags: nextPrefer, taste_block_tags: nextBlock, disliked_series_ids: nextDisliked });
+    return { success: true, taste_prefer_tags: nextPrefer, taste_block_tags: nextBlock, disliked_series_ids: nextDisliked };
+  } catch (error) { return { success: false, error: safeErrorText(error?.message || '保存口味偏好失败') }; }
+}));
 ipcMain.handle('get-boss-key-state', () => bossKey.getState());
 ipcMain.handle('set-boss-key', (_event, value) => {
   const result = settingsSaveQueue.then(() => {
@@ -7123,7 +7254,7 @@ ipcMain.handle('set-boss-key', (_event, value) => {
   settingsSaveQueue = result.then(() => {});
   return result;
 });
-app.on('will-quit', () => { accountController?.stopProgressSync(); bossKey.dispose(); trayController?.dispose(); });
+app.on('will-quit', () => { accountController?.stopProgressSync(); desktopUx.dispose(); bossKey.dispose(); trayController?.dispose(); });
 function syncMainWindowScale() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const scale = getWindowScale(getCurrentSettings().ui_zoom);
@@ -7342,6 +7473,7 @@ function createWindow() {
     }
   });
   mainWindow.on('closed', () => {
+    desktopUx.onWindowClosed();
     stealth.dispose();
     if (process.platform === 'darwin' && !contents.isDestroyed()) contents.destroy();
     mediaAccess.clear();
@@ -7401,8 +7533,17 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     const settings = getCurrentSettings();
     playbackSourceOrder.setSourceOrder(playbackSourceOrder.normalizeUserSourceOrder(settings.playback_source_order));
     playbackSourceOrder.setDisabledSources(settings.playback_disabled_sources);
+    const playbackDeviceModule = require('./src/native/playback-device');
+    playbackDeviceModule.setAutoRotateProfile(settings.auto_rotate_device_fingerprint !== false);
+    playbackDeviceModule.onDeviceProfileChange?.((profile) => {
+      sendToRenderer('device-fingerprint-changed', {
+        profile: { id: profile.id, brand: profile.device_brand, model: profile.device_model, osVersion: profile.os_version },
+        total: playbackDeviceModule.DEVICE_PROFILES.length,
+      });
+    });
 
     bossKey.start();
+    desktopUx.start();
 
     // 代理必须在创建窗口、发起任何请求之前生效
     startupStage = '初始化网络';

@@ -134,6 +134,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   }, [portrait, active, actionsHidden]);
   const [autoNext, setAutoNext] = useState(true);
   const [autoNextSeason, setAutoNextSeason] = useState(false);
+  const [nextSeasonPrompt, setNextSeasonPrompt] = useState(null);
   const [sleepTimer, setSleepTimer] = useState(IDLE_SLEEP_TIMER);
   const sleepTimerRef = useRef(IDLE_SLEEP_TIMER);
   sleepTimerRef.current = sleepTimer;
@@ -199,6 +200,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const [playbackVersion, setPlaybackVersion] = useState(0);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const [mediaPlaying, setMediaPlaying] = useState(false);
+  const [windowOpacity, setWindowOpacity] = useState(1);
+  const [mousePassthrough, setMousePassthrough] = useState({ enabled: false, accelerator: '', registered: false });
+  const [portraitFit, setPortraitFit] = useState({ fitted: false });
   const [compatCache, setCompatCache] = useState({ files: 0, bytes: 0 });
   const [mergeAsk, setMergeAsk] = useState(false);            // 合并格式选择
   const [mergeError, setMergeError] = useState('');
@@ -459,6 +463,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     fallbackRef.current = null;
     completionHandledRef.current = '';
     grantedLocalRef.current = null;
+    setNextSeasonPrompt(null);
     setPlaybackRequested(true);
     pendingAutoplayRef.current = autoplay && activeRef.current && !bossHiddenRef.current;
     setAutoAdvancing(false);
@@ -1015,6 +1020,39 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   }, [activePlayback]);
   useEffect(() => () => {
     if (typeof CustomEvent === 'function') window.dispatchEvent?.(new CustomEvent('hongguo-playback-active', { detail: false }));
+  }, []);
+  useEffect(() => {
+    if (autoNextSeason) setNextSeasonPrompt(null);
+  }, [autoNextSeason]);
+  useEffect(() => {
+    const keepAwake = Boolean(playbackActive && mediaPlaying);
+    window.electronAPI?.setKeepAwake?.(keepAwake)?.catch?.(() => {});
+  }, [playbackActive, mediaPlaying]);
+  useEffect(() => () => {
+    window.electronAPI?.setKeepAwake?.(false)?.catch?.(() => {});
+  }, []);
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api) return undefined;
+    let cancelled = false;
+    Promise.resolve(api.getWindowOpacity?.()).then(val => {
+      if (!cancelled && Number.isFinite(val)) setWindowOpacity(val);
+    }).catch(() => {});
+    Promise.resolve(api.getMousePassthrough?.()).then(state => {
+      if (!cancelled && state && typeof state === 'object') setMousePassthrough(state);
+    }).catch(() => {});
+    Promise.resolve(api.getPortraitFit?.()).then(state => {
+      if (!cancelled && state && typeof state === 'object') setPortraitFit({ fitted: Boolean(state.fitted) });
+    }).catch(() => {});
+    const offOpacity = api.onWindowOpacityChanged?.(val => { if (Number.isFinite(val)) setWindowOpacity(val); });
+    const offPassthrough = api.onMousePassthroughState?.(state => { if (state && typeof state === 'object') setMousePassthrough(state); });
+    const offPortraitFit = api.onPortraitFitState?.(state => { if (state && typeof state === 'object') setPortraitFit({ fitted: Boolean(state.fitted) }); });
+    return () => {
+      cancelled = true;
+      offOpacity?.();
+      offPassthrough?.();
+      offPortraitFit?.();
+    };
   }, []);
   holdTransitionRef.current = holdingFrame || autoAdvancing;
   const holdSpeedVisible = holdSpeedActive && playbackActive && !playbackError && !decodeFailed && (canPlay || holdingFrame || autoAdvancing);
@@ -1866,7 +1904,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         setPlaybackRequested(false);
         pendingSeekRef.current = 0;
       }
-      if (an && ans && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
+      if (ans && an && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
         const expectedSelection = selectionVersion.current;
         (async () => {
           try {
@@ -1899,6 +1937,30 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           }
           showToast(episodes.some(ep => ep.locked) ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
         })();
+      } else if (!ans && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
+        const expectedSelection = selectionVersion.current;
+        (async () => {
+          try {
+            const res = await window.electronAPI.findSeriesSeasons(String(sid));
+            if (!activeRef.current || expectedSelection !== selectionVersion.current || String(stateRef.current.activeSeriesId) !== String(sid) || stateRef.current.autoNextSeason) return;
+            const candidate = findNextSeasonCandidate(res?.results, sid);
+            if (candidate?.playable === true && candidate.series_id) {
+              setNextSeasonPrompt({
+                series_id: candidate.series_id,
+                series_title: candidate.series_title || t('第 {0} 季', [candidate.season]),
+              });
+              return;
+            }
+            if (candidate?.upcoming) {
+              const nextTitle = candidate.series_title || t('第 {0} 季', [candidate.season]);
+              showToast(`本季已播完，下一季《${nextTitle}》待上线`);
+              return;
+            }
+          } catch {
+            if (!activeRef.current || expectedSelection !== selectionVersion.current) return;
+          }
+          if (an) showToast(episodes.some(ep => ep.locked) ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
+        })();
       } else if (an) {
         showToast(episodes.some(ep => ep.locked) ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
       }
@@ -1915,6 +1977,30 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       }).catch(error => showToast(`第 ${ci} 集自动清理失败：${error.message}`));
     }
   }, [findNext, goToEpisode, showToast, autoDelete, episodes, refreshCacheInfo, loadDetail, loadSeriesList, persistPosition, holdVideoFrame, resetPlayback, releaseOnline]);
+
+  const playPromptedNextSeason = useCallback(async () => {
+    const targetSeason = nextSeasonPrompt;
+    if (!targetSeason?.series_id) return;
+    setNextSeasonPrompt(null);
+    const expectedSelection = selectionVersion.current;
+    const known = (stateRef.current.seriesList || []).some(item => String(item.series_id) === String(targetSeason.series_id));
+    if (!known && typeof window.electronAPI?.searchResolve === 'function') {
+      try {
+        const resolved = await window.electronAPI.searchResolve(targetSeason.series_id);
+        if (!activeRef.current || expectedSelection !== selectionVersion.current) return;
+        if (!resolved?.success || !resolved.data?.episodes?.length) {
+          showToast('下一季加载失败，可在“系列剧”手动切换');
+          return;
+        }
+      } catch {
+        if (!activeRef.current || expectedSelection !== selectionVersion.current) return;
+        showToast('下一季加载失败，可在“系列剧”手动切换');
+        return;
+      }
+    }
+    switchSeriesRef.current?.(targetSeason.series_id, 1, false, true);
+    if (!known) loadSeriesList().catch(() => {});
+  }, [nextSeasonPrompt, loadSeriesList, showToast]);
 
   const changeSleepTimer = useCallback((mode) => {
     const next = createSleepTimerState(mode, Date.now());
@@ -2025,6 +2111,30 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       showToast(`截图失败：${error?.message || '请稍后重试'}`);
     }
   }, [canPlay, detail?.series_title, currentIndex, showToast]);
+
+  const sendLiveDanmaku = useCallback(async (text, offsetMs, durationMs) => {
+    if (!window.electronAPI?.publishAccountInteraction) return false;
+    if (!/^[0-9]{6,30}$/.test(String(activeSeriesId)) || !current?.vid) {
+      showToast('仅红果官方剧集支持发送时间轴弹幕');
+      return false;
+    }
+    try {
+      const res = await window.electronAPI.publishAccountInteraction({
+        kind: 'danmaku',
+        seriesId: activeSeriesId,
+        videoId: current.vid,
+        text,
+        offsetMs,
+        durationMs,
+      });
+      if (!res?.success) throw new Error(res?.error || '发送弹幕失败，请先登录红果账号');
+      showToast('弹幕已发送');
+      return true;
+    } catch (error) {
+      showToast(error?.message || '发送弹幕失败，请先登录红果账号');
+      return false;
+    }
+  }, [activeSeriesId, current?.vid, showToast]);
 
   // 离开页面、暂停和关闭窗口强制保存最后一秒；后台未播放时不空转定时器。
   useEffect(() => {
@@ -3103,11 +3213,59 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           sleepTimer={sleepTimer} onSleepTimerChange={changeSleepTimer}
           seriesSkip={seriesSkipSettings} onSeriesSkipChange={changeSeriesSkipSettings}
           onScreenshot={captureScreenshot}
+          windowOpacity={windowOpacity}
+          onWindowOpacityChange={window.electronAPI?.setWindowOpacity ? (value) => {
+            setWindowOpacity(value);
+            window.electronAPI.setWindowOpacity(value)?.catch?.(() => {});
+          } : undefined}
+          mousePassthrough={mousePassthrough}
+          onToggleMousePassthrough={window.electronAPI?.setMousePassthrough ? async () => {
+            try {
+              const res = await window.electronAPI.setMousePassthrough(!mousePassthrough.enabled);
+              if (res?.success) {
+                setMousePassthrough(res);
+                if (res.enabled) {
+                  const keyLabel = res.accelerator
+                    ? res.accelerator.replaceAll('CommandOrControl', navigator.platform?.includes('Mac') ? 'Cmd' : 'Ctrl').replaceAll('Command', 'Cmd').replaceAll('Control', 'Ctrl')
+                    : '';
+                  showToast(keyLabel ? t('已开启鼠标穿透，按 {0} 或托盘菜单恢复', [keyLabel]) : t('已开启鼠标穿透，请在系统托盘菜单恢复'));
+                }
+              } else if (res?.error) {
+                showToast(res.error);
+              }
+            } catch (error) {
+              showToast(error?.message || '操作失败，请重试');
+            }
+          } : undefined}
+          portraitFitted={portraitFit.fitted}
+          onTogglePortraitFit={window.electronAPI?.fitPortraitWindow ? async () => {
+            try {
+              const video = videoRef.current;
+              const payload = portraitFit.fitted
+                ? { restore: true }
+                : { videoWidth: video?.videoWidth || 0, videoHeight: video?.videoHeight || 0 };
+              const res = await window.electronAPI.fitPortraitWindow(payload);
+              if (!res?.success) showToast(res?.error || '窗口贴合失败');
+              else setPortraitFit({ fitted: Boolean(res.fitted) });
+            } catch (error) {
+              showToast(error?.message || '窗口贴合失败');
+            }
+          } : undefined}
+          onSendDanmaku={showDanmakuControls && /^[0-9]{6,30}$/.test(String(activeSeriesId)) && current?.vid && window.electronAPI?.publishAccountInteraction ? sendLiveDanmaku : undefined}
           onlineQuality={onlineQuality} supportsOnlineQuality={supportsOnlineQuality} onQualityChange={changeOnlineQuality}
           holdSpeedActive={holdSpeedVisible}
           pictureMode={pictureMode} onPictureModeChange={changePictureMode} rate={playbackRate} onRateChange={changePlaybackRate} onError={showToast} />
+        {nextSeasonPrompt && (
+          <div className="player-next-season-banner" role="status">
+            <span>{t('本季已播完 · 发现下一季《{0}》', [nextSeasonPrompt.series_title])}</span>
+            <div className="player-next-season-actions">
+              <button type="button" className="btn btn-primary btn-sm" onClick={playPromptedNextSeason}>{t('立即播放下一季')}</button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setNextSeasonPrompt(null)}>{t('暂不播放')}</button>
+            </div>
+          </div>
+        )}
         {!canPlay && (
-          <div className={`player-placeholder${holdingFrame && !playbackError ? ' player-placeholder-over-frame' : ''}${activeOnlineLoading ? ' player-placeholder-loading' : ''}`} style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
+          <div className={`player-placeholder${holdingFrame && !playbackError ? ' player-placeholder-over-frame' : ''}${(activeOnlineLoading || waitingFor != null) && !playbackError ? ' player-placeholder-loading' : ''}`} style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
             {t(playbackError ? (
               <><Film size={34} /><p role="alert">{t(playbackError)}</p><div className="player-placeholder-actions">
                 <button className="btn btn-primary" onClick={retryUserPlayback}>{t(current?.status === 'completed' ? '重试本集' : '重试本集（在线播放）')}</button>
@@ -3134,9 +3292,12 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                 </span>
               </div>
             ) : waitingFor != null ? (
-              <>
-                <RefreshCw size={30} className="spin" />
-                <p>{t("第 {0} 集正在下载，完成后自动播放…", [waitingFor])}</p>
+              <div className="player-loading-indicator player-loading-card" role="status">
+                <div className="player-loading-head">
+                  <RefreshCw size={15} className="spin" />
+                  <p>{t("第 {0} 集正在下载，完成后自动播放…", [waitingFor])}</p>
+                  <button type="button" className="player-loading-cancel" onClick={() => stopPlayback('已取消等待，下载会继续；可在下载管理查看')}>{t("取消等待")}</button>
+                </div>
                 {t((() => {
                   const ep = episodes.find((e) => e.vid_index === waitingFor);
                   return ep && ep.status === 'downloading' ? (
@@ -3146,8 +3307,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                   ) : null;
                 })())}
                 <span className="player-placeholder-sub">{t("下载完成后继续本集；取消等待不会停止下载")}</span>
-                <button className="btn btn-outline" onClick={() => stopPlayback('已取消等待，下载会继续；可在下载管理查看')}>{t("取消等待")}</button>
-              </>
+              </div>
             ) : current?.locked || (episodes.length > 0 && episodes.every((ep) => ep.locked)) ? (
               <><Film size={34} /><p>{t("需在来源平台解锁后观看")}</p><span className="player-placeholder-sub">{t("本应用不提供解锁")}</span></>
             ) : !playbackRequested && current ? (
@@ -3208,15 +3368,18 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
 
         {/* 兼容模式浮层：解码失败提示 / 转码进度 */}
         {compatProgress && compatProgress.vidIndex === currentIndex && (
-          <div className="compat-overlay">
-            <RefreshCw size={26} className="spin" />
-            <p>{t("正在转码为兼容格式（H.264）…")}</p>
+          <div className="player-loading-indicator player-loading-floating player-loading-card" role="status">
+            <div className="player-loading-head">
+              <RefreshCw size={15} className="spin" />
+              <p>{t("正在转码为兼容格式（H.264）…")}</p>
+              <button type="button" className="player-loading-cancel" onClick={() => stopPlayback('转码已取消，可重试本集继续观看')}>{t("取消转码")}</button>
+            </div>
             <div className="player-wait-bar">
               <div className="player-wait-fill" style={{ width: `${compatProgress.percent || 0}%` }} />
             </div>
-            <span className="compat-overlay-sub">
-              {compatProgress.percent || 0}{t("% · 正在处理当前视频，完成后切换到兼容片源")}</span>
-            <button className="btn btn-outline" onClick={() => stopPlayback('转码已取消，可重试本集继续观看')}>{t("取消转码")}</button>
+            <span className="player-placeholder-sub">
+              {compatProgress.percent || 0}{t("% · 正在处理当前视频，完成后切换到兼容片源")}
+            </span>
           </div>
         )}
 

@@ -4,6 +4,7 @@ import Player from './Player';
 import useMediaSources from './useMediaSources';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import { feedCacheKey, readFeedCache, writeFeedCache } from './feedCache.mjs';
+import { applyTasteFilter } from './tasteFilter.mjs';
 import { playRecommendedDrama, waitForRequest } from './randomDramaModel.mjs';
 import {
   filterHiddenItems,
@@ -82,6 +83,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [items, setItems] = useState([]);
   const [index, setIndex] = useState(0);
   const [hiddenIds, setHiddenIds] = useState(readHiddenIds);
+  const [tastePrefs, setTastePrefs] = useState({ preferTags: [], blockTags: [], dislikedIds: [] });
   const [library, setLibrary] = useState(readLocalLibrary);
   const [loading, setLoading] = useState(true);
   const [resolving, setResolving] = useState(false);
@@ -137,12 +139,19 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     return [...items.slice(offset), ...items.slice(0, offset)];
   }, [guessSeed, items, tab]);
   const visibleItems = useMemo(() => {
-    const filtered = filterHiddenItems(tab === 'follow' ? followedItems : orderedItems, hiddenIds);
-    if (pinnedItem && !filtered.some(item => item.series_id === pinnedItem.series_id)) {
-      return [pinnedItem, ...filtered];
+    const combinedDisliked = [...hiddenIds, ...tastePrefs.dislikedIds];
+    const base = tab === 'follow'
+      ? filterHiddenItems(followedItems, combinedDisliked)
+      : applyTasteFilter(orderedItems, {
+        preferTags: tastePrefs.preferTags,
+        blockTags: tastePrefs.blockTags,
+        dislikedIds: combinedDisliked,
+      });
+    if (pinnedItem && !base.some(item => item.series_id === pinnedItem.series_id)) {
+      return [pinnedItem, ...base];
     }
-    return filtered;
-  }, [followedItems, hiddenIds, orderedItems, pinnedItem, tab]);
+    return base;
+  }, [followedItems, hiddenIds, orderedItems, pinnedItem, tab, tastePrefs]);
   const currentIndex = playing ? visibleItems.findIndex(item => item.series_id === target?.seriesId) : -1;
   const selected = visibleItems[currentIndex >= 0 ? currentIndex : index] || null;
   const rank = tab === 'ranking' && selected ? items.findIndex(item => item.series_id === selected.series_id) + 1 : 0;
@@ -166,6 +175,24 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const likeCount = publicLikeCount == null ? (episodeLiked ? 1 : null) : publicLikeCount + (episodeLiked ? 1 : 0);
 
   useEffect(() => subscribeLocalLibrary(setLibrary), []);
+  useEffect(() => {
+    let cancelled = false;
+    const apply = (settings) => {
+      if (!settings || typeof settings !== 'object') return;
+      setTastePrefs({
+        preferTags: Array.isArray(settings.taste_prefer_tags) ? settings.taste_prefer_tags : [],
+        blockTags: Array.isArray(settings.taste_block_tags) ? settings.taste_block_tags : [],
+        dislikedIds: Array.isArray(settings.disliked_series_ids) ? settings.disliked_series_ids.map(String) : [],
+      });
+    };
+    window.electronAPI?.getSettings?.().then((data) => { if (!cancelled) apply(data); }).catch(() => {});
+    const onSettings = (event) => apply(event?.detail);
+    window.addEventListener('hongguo-playback-settings', onSettings);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hongguo-playback-settings', onSettings);
+    };
+  }, []);
   useEffect(() => {
     if (!playing) setHoldSpeedActive(false);
   }, [playing]);
@@ -647,7 +674,16 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const copyShare = async () => {
     if (!selected) return;
     try {
-      await navigator.clipboard.writeText(officialShareUrl(selected.series_id));
+      let shareUrl = officialShareUrl(selected.series_id);
+      if (/^\d{6,30}$/.test(String(selected.series_id)) && window.electronAPI?.generateShareLink) {
+        const res = await window.electronAPI.generateShareLink({
+          seriesId: selected.series_id,
+          seriesTitle: selected.series_title || '',
+          vidIndex: episodeIndex,
+        }).catch(() => null);
+        if (res?.success && res.url) shareUrl = res.url;
+      }
+      await navigator.clipboard.writeText(shareUrl);
       setNotice('分享链接已复制');
     } catch {
       setNotice('复制失败，请重试');
@@ -676,6 +712,11 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     if (pinnedItem?.series_id === id) setPinnedItem(null);
     setHiddenIds(nextHidden);
     writeHiddenIds(nextHidden);
+    setTastePrefs(prev => ({
+      ...prev,
+      dislikedIds: prev.dislikedIds.includes(id) ? prev.dislikedIds : [id, ...prev.dislikedIds],
+    }));
+    window.electronAPI?.dislikeSeries?.(id, true)?.catch?.(() => {});
     setIndex(nextIndex);
     if (!nextItem) {
       setPlaying(false);
@@ -690,6 +731,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const next = new Set();
     setHiddenIds(next);
     writeHiddenIds(next);
+    setTastePrefs(prev => ({ ...prev, dislikedIds: [] }));
+    window.electronAPI?.saveTastePreferences?.({ clearDisliked: true })?.catch?.(() => {});
     setIndex(0);
   };
 
@@ -807,7 +850,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         </div> : !selected ? <div className="immersive-empty">
             <Film size={30} />
             <p>{t(tab === 'follow' ? '还没有关注的短剧，点右侧收藏后会出现在这里' : error || '还没有可刷的短剧')}</p>
-            {hiddenIds.size > 0 && <button type="button" className="btn btn-outline" onClick={restoreHidden}>{t('恢复不想看的剧')}</button>}
+            {(hiddenIds.size > 0 || tastePrefs.dislikedIds.length > 0) && <button type="button" className="btn btn-outline" onClick={restoreHidden}>{t('恢复不想看的剧')}</button>}
             {tab !== 'follow' && <button type="button" className="btn btn-outline" onClick={() => loadList(true)}>{t('重新加载')}</button>}
           </div> : null}
       </div>}

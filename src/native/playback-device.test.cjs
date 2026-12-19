@@ -258,3 +258,27 @@ test('business rejection cannot be accepted even if IDs are present', async () =
         });
     }
 });
+
+test('device profile rotation and auto-rotate toggle work without breaking default resets', () => {
+    const mod = { exports: {} };
+    vm.runInNewContext(source, {
+        module: mod, Buffer, AbortSignal, Date,
+        require(name) {
+            assert.ok(['node:crypto', 'node:zlib', './request-signal'].includes(name));
+            return require(name);
+        },
+        console: { log() {}, warn() {}, error() {} },
+    }, { filename: 'playback-device.js' });
+    const api = mod.exports;
+    assert.equal(api.isAutoRotateEnabled(), true);
+    const first = api.getCurrentDeviceProfile();
+    api.resetPlaybackDevice();
+    assert.equal(api.getCurrentDeviceProfile().id, first.id);
+    api.resetPlaybackDevice({ rotateProfile: true });
+    const second = api.getCurrentDeviceProfile();
+    assert.notEqual(second.id, first.id);
+    api.setAutoRotateProfile(false);
+    assert.equal(api.isAutoRotateEnabled(), false);
+    api.setAutoRotateProfile(true);
+    assert.equal(api.isAutoRotateEnabled(), true);
+});

@@ -14,13 +14,15 @@ const UNGROUPED_FOLDER = '__ungrouped__';
 const DISPLAY_KEY = 'hongguo:release-calendar-display';
 const DISPLAY_MODES = [['cards', '卡片'], ['list', '列表']];
 
-export default function ReleaseCalendar({ onPlay, opening = '', active = true, accountLibrary }) {
+export default function ReleaseCalendar({ onPlay, opening = '', active = true, accountLibrary, embedded = false, viewOverride = '', onOpenDetail }) {
   useLanguage();
   const [library, setLibrary] = useState(readLocalLibrary);
   const [chosenView, setChosenView] = useState('recent');
   const [chosenFolder, setChosenFolder] = useState('');
+  const [folderEditor, setFolderEditor] = useState(null); // { mode: 'create'|'rename', id?, name }
+  const [folderBusy, setFolderBusy] = useState(false);
   const [completionFilter, setCompletionFilter] = useState('all');
-  const [reservationOnline, setReservationOnline] = useState(true);
+  const [reservationTab, setReservationTab] = useState('online'); // 'online' | 'pending' | 'upcoming'
   const [display, setDisplay] = useState(() => {
     try { return window.localStorage.getItem(DISPLAY_KEY) === 'list' ? 'list' : 'cards'; }
     catch { return 'cards'; }
@@ -33,7 +35,11 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const ready = accountLibrary?.ready !== false;
   const sessionId = accountLibrary?.sessionId;
   const watch = accountLibrary?.watch;
-  const view = signedIn || chosenView === 'favorites' ? chosenView : 'recent';
+  const effectiveChosenView = viewOverride
+    ? (viewOverride === 'reservation' && reservationTab === 'upcoming' ? 'upcoming' : viewOverride)
+    : chosenView;
+  const view = signedIn || effectiveChosenView === 'favorites' ? effectiveChosenView : 'recent';
+  const reservationOnline = reservationTab !== 'pending';
   const favoritesOnly = view === 'favorites';
   const localView = view === 'recent' || favoritesOnly;
   const kind = localView ? 'favorite' : view;
@@ -126,6 +132,47 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     if (!result.success && !result.cancelled) setFeedback(result.error);
   };
 
+  const canManageFolders = signedIn && favoritesOnly && !!window.electronAPI?.createAccountFolder;
+
+  const submitFolderEditor = async event => {
+    event?.preventDefault?.();
+    if (!folderEditor || folderBusy) return;
+    const name = folderEditor.name.trim();
+    if (!name) { setFeedback('收藏夹名称不能为空'); return; }
+    setFolderBusy(true);
+    setFeedback('');
+    try {
+      const result = folderEditor.mode === 'rename'
+        ? await window.electronAPI.renameAccountFolder(folderEditor.id, name)
+        : await window.electronAPI.createAccountFolder(name);
+      if (!result?.success) throw new Error(result?.error || '收藏夹操作失败，请重试');
+      setFolderEditor(null);
+      await accountLibrary.refresh('favorite', true);
+    } catch (error) {
+      setFeedback(error.message || '收藏夹操作失败，请重试');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const deleteCurrentFolder = async folder => {
+    if (!folder || folderBusy || !window.electronAPI?.deleteAccountFolders) return;
+    if (window.confirm && !window.confirm(t('确定删除收藏夹「{0}」吗？', [folder.name]))) return;
+    setFolderBusy(true);
+    setFeedback('');
+    try {
+      const result = await window.electronAPI.deleteAccountFolders([folder.id]);
+      if (!result?.success) throw new Error(result?.error || '删除收藏夹失败，请重试');
+      setChosenFolder('');
+      setFolderEditor(null);
+      await accountLibrary.refresh('favorite', true);
+    } catch (error) {
+      setFeedback(error.message || '删除收藏夹失败，请重试');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const renderRow = (item, { key = item.id, label, info, canPlay = true, actions }) => {
     const title = item.title || t('剧集信息暂未加载');
     const progress = localView && item.id ? progressById.get(String(item.id)) : null;
@@ -144,7 +191,18 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
         {isCloudLabel ? <Cloud size={12} /> : <HardDrive size={12} />}
       </small>
     ) : null;
-    return <li key={key} className="release-row">
+    const openItemDetail = () => onOpenDetail?.({
+      seriesId: item.id,
+      episodeId: item.episodeId,
+      title,
+      cover: item.cover || '',
+      vidIndex: progress?.vid_index || 0,
+      completed: progress?.completed === true,
+      info: typeof info === 'string' ? info : '',
+      canPlay: canPlay && !!item.id,
+      onPlay: canPlay && onPlay ? () => onPlay({ seriesId: item.id, episodeId: item.episodeId }) : undefined,
+    });
+    const itemMain = <>
       <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
       <div className="release-title">
         <strong title={title}>{title}</strong>
@@ -156,6 +214,11 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
           </span>
         )}
       </div>
+    </>;
+    return <li key={key} className="release-row">
+      {onOpenDetail && item.id
+        ? <button type="button" className="release-detail-trigger" aria-label={t('查看《{0}》详情', [title])} onClick={openItemDetail}>{itemMain}</button>
+        : itemMain}
       <div className="release-row-actions">
         {actions}
         {canPlay && item.id && <button type="button" className="btn btn-sm" disabled={!onPlay || !!opening || !active} aria-label={t(`播放《${title}》`)} onClick={() => onPlay?.({ seriesId: item.id, episodeId: item.episodeId })}>{t(opening === item.id ? '打开中…' : '播放')}</button>}
@@ -263,52 +326,97 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
         return true;
       })
       : cloud.items;
+  const manageableSelectedFolder = selectedFolder && !String(selectedFolder.id).startsWith('name:') ? selectedFolder : null;
+  const showReservationTabs = view === 'reservation' || (viewOverride === 'reservation' && view === 'upcoming');
+  const reservationTabsEl = showReservationTabs && (
+    <div className="account-history-views release-reservation-views" role="group" aria-label={t('预约状态')}>
+      {[['online', '已上线', releasedReservations.length], ['pending', '待上线', pendingReservations.length], ...(viewOverride === 'reservation' ? [['upcoming', '预约新剧', null]] : [])].map(([tabId, label, count]) =>
+        <button type="button" key={label} aria-pressed={(view === 'upcoming' ? 'upcoming' : reservationOnline ? 'online' : 'pending') === tabId} onClick={() => setReservationTab(tabId)}>
+          {t(label)}{count !== null && reservations.loaded && <span className="release-reservation-count"> · {t(count)}</span>}
+        </button>)}
+    </div>
+  );
+  const folderTabsEl = showCloudList && favoritesOnly && favoriteFolders.length > 0 && (
+    <div className="account-history-views release-reservation-views" role="group" aria-label={t('按收藏夹筛选')}>
+      <button type="button" aria-pressed={!activeFolder} onClick={() => setChosenFolder('')}>{t('全部收藏夹')}</button>
+      {favoriteFolders.map(folder => <button type="button" key={folder.id} aria-pressed={activeFolder === folder.id}
+        onClick={() => loadFolder(folder)}>{folder.name}{folder.loaded === false && t('（待加载）')}</button>)}
+      {hasUngroupedFavorites && <button type="button" aria-pressed={activeFolder === UNGROUPED_FOLDER} onClick={() => setChosenFolder(UNGROUPED_FOLDER)}>{t('未分组')}</button>}
+    </div>
+  );
+  const folderActionsEl = showCloudList && canManageFolders && (
+    <div className="release-folder-actions">
+      <button type="button" className="btn btn-sm btn-outline" disabled={folderBusy || cloud.busy}
+        onClick={() => setFolderEditor({ mode: 'create', name: '' })}>{t('新建收藏夹')}</button>
+      {manageableSelectedFolder && <>
+        <button type="button" className="btn btn-sm btn-outline" disabled={folderBusy || cloud.busy}
+          onClick={() => setFolderEditor({ mode: 'rename', id: manageableSelectedFolder.id, name: manageableSelectedFolder.name })}>{t('重命名收藏夹')}</button>
+        <button type="button" className="btn btn-sm btn-outline release-folder-delete" disabled={folderBusy || cloud.busy}
+          onClick={() => void deleteCurrentFolder(manageableSelectedFolder)}>{t('删除收藏夹')}</button>
+      </>}
+    </div>
+  );
   const cloudEmpty = view === 'reservation' ? (reservationOnline ? '暂无已上线的预约' : '暂无待上线的预约')
     : view === 'upcoming' ? '暂无可预约的新剧'
       : favoritesOnly && completionFilter !== 'all' ? (completionFilter === 'completed' ? '暂无已看完的收藏' : '暂无未看完的收藏')
         : '暂无云端记录';
 
-  return <section className="release-calendar" data-view={display}>
-    <header className="duplicate-page-title"><h2>{t("收藏与上新")}</h2></header>
+  return <section className={`release-calendar${embedded ? ' release-calendar-embedded' : ''}`} data-view={display}>
+    {!embedded && <header className="duplicate-page-title"><h2>{t("收藏与上新")}</h2></header>}
     {localView && library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
     <div className="release-toolbar">
-      <div className="release-filter" role="group" aria-label={t("日历范围")}>
-        {VIEWS.slice(0, signedIn ? VIEWS.length : 2).map(([id, label]) => <button type="button" key={id}
-          aria-pressed={view === id} onClick={() => setChosenView(id)}>{t(!signedIn && id === 'favorites' ? '本机收藏' : label)}{!signedIn && id === 'favorites' && ` ${favoritesCount}`}</button>)}
-      </div>
-      <div className="release-toolbar-actions">
-        {localView && <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
-          {COMPLETION_FILTERS.map(([id, label]) => <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>)}
-        </div>}
-        {localView && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
-        <div className="account-history-views" role="group" aria-label={t("显示方式")}>
-          {DISPLAY_MODES.map(([mode, label]) => <button type="button" key={mode} aria-pressed={display === mode} onClick={() => {
-            setDisplay(mode);
-            try { window.localStorage.setItem(DISPLAY_KEY, mode); } catch {}
-          }}>{t(label)}</button>)}
+      <div className="release-toolbar-main">
+        <div className="release-toolbar-left">
+          {!viewOverride && <div className="release-filter" role="group" aria-label={t("日历范围")}>
+            {VIEWS.slice(0, signedIn ? VIEWS.length : 2).map(([id, label]) => <button type="button" key={id}
+              aria-pressed={view === id} onClick={() => {
+                if (id === 'upcoming') setReservationTab('upcoming');
+                else if (id === 'reservation' && reservationTab === 'upcoming') setReservationTab('online');
+                setChosenView(id);
+              }}>{t(!signedIn && id === 'favorites' ? '本机收藏' : label)}{!signedIn && id === 'favorites' && ` ${favoritesCount}`}</button>)}
+          </div>}
+          {embedded && reservationTabsEl}
+          {localView && <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
+            {COMPLETION_FILTERS.map(([id, label]) => <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>)}
+          </div>}
+          {localView && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
         </div>
-        {signedIn && <button type="button" className="btn btn-sm btn-outline" disabled={cloud.busy || (view === 'upcoming' && reservations.busy)} onClick={() => {
-          void accountLibrary.refresh(kind);
-          if (view === 'upcoming') void accountLibrary.refresh('reservation');
-        }}>{t('刷新云端')}</button>}
+        <div className="release-toolbar-right">
+          {embedded && folderActionsEl}
+          <div className="account-history-views" role="group" aria-label={t("显示方式")}>
+            {DISPLAY_MODES.map(([mode, label]) => <button type="button" key={mode} aria-pressed={display === mode} onClick={() => {
+              setDisplay(mode);
+              try { window.localStorage.setItem(DISPLAY_KEY, mode); } catch {}
+            }}>{t(label)}</button>)}
+          </div>
+          {signedIn && <button type="button" className="btn btn-sm btn-outline" disabled={cloud.busy || (view === 'upcoming' && reservations.busy)} onClick={() => {
+            void accountLibrary.refresh(kind);
+            if (view === 'upcoming') void accountLibrary.refresh('reservation');
+          }}>{t('刷新云端')}</button>}
+        </div>
       </div>
+      {embedded && folderTabsEl && <div className="release-toolbar-sub">{folderTabsEl}</div>}
       {view === 'recent' && dated.length > 0 && <small className="release-coverage">{t("北京时间 · 已浏览剧集")}</small>}
     </div>
     {(feedback || cloudError || accountLibrary?.statusError) && <p className="release-error" role="alert">{t(feedback || cloudError || accountLibrary.statusError)}</p>}
     {showCloudList && <section className="release-undated">
-      {favoritesOnly && <h3>{t('云端收藏')}</h3>}
-      {favoritesOnly && favoriteFolders.length > 0 && <div className="account-history-views release-reservation-views" role="group" aria-label={t('按收藏夹筛选')}>
-        <button type="button" aria-pressed={!activeFolder} onClick={() => setChosenFolder('')}>{t('全部收藏夹')}</button>
-        {favoriteFolders.map(folder => <button type="button" key={folder.id} aria-pressed={activeFolder === folder.id}
-          onClick={() => loadFolder(folder)}>{folder.name}{folder.loaded === false && t('（待加载）')}</button>)}
-        {hasUngroupedFavorites && <button type="button" aria-pressed={activeFolder === UNGROUPED_FOLDER} onClick={() => setChosenFolder(UNGROUPED_FOLDER)}>{t('未分组')}</button>}
+      {!embedded && favoritesOnly && <div className="release-favorites-head">
+        <h3>{t('云端收藏')}</h3>
+        {folderActionsEl}
       </div>}
-      {view === 'reservation' && <div className="account-history-views release-reservation-views" role="group" aria-label={t('预约状态')}>
-        {[[true, '已上线', releasedReservations.length], [false, '待上线', pendingReservations.length]].map(([online, label, count]) =>
-          <button type="button" key={label} aria-pressed={reservationOnline === online} onClick={() => setReservationOnline(online)}>
-            {t(label)}{cloud.loaded && <span className="release-reservation-count"> · {t(count)}</span>}
-          </button>)}
-      </div>}
+      {embedded && favoritesOnly && showLocalList && <h3 className="release-cloud-heading">{t('云端收藏')}</h3>}
+      {favoritesOnly && folderEditor && <form className="official-folder-editor" onSubmit={submitFolderEditor}>
+        <input className="input-field" type="text" maxLength={20} value={folderEditor.name} disabled={folderBusy}
+          aria-label={t(folderEditor.mode === 'rename' ? '新收藏夹名称' : '收藏夹名称')}
+          placeholder={t(folderEditor.mode === 'rename' ? '输入新名称（最多 20 字）' : '输入收藏夹名称（最多 20 字）')}
+          onChange={event => setFolderEditor(prev => prev ? { ...prev, name: event.target.value } : null)} />
+        <button type="submit" className="btn btn-sm btn-primary" disabled={folderBusy || !folderEditor.name.trim()}>
+          {t(folderBusy ? '保存中…' : '保存')}
+        </button>
+        <button type="button" className="btn btn-sm btn-outline" disabled={folderBusy} onClick={() => setFolderEditor(null)}>{t('取消')}</button>
+      </form>}
+      {!embedded && folderTabsEl}
+      {!embedded && reservationTabsEl}
       {!cloud.loaded && !cloud.error && <p role="status">{t('正在同步云端记录…')}</p>}
       {selectedFolder?.loaded === false && (cloud.loadingFolder === activeFolder
         ? <p role="status">{t('正在读取收藏夹…')}</p>

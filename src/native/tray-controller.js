@@ -14,6 +14,7 @@ function createTrayController({
   createWindow,
   stealth,
   bossKey,
+  desktopUx,
   syncScale,
   getIconPath,
   getLanguage = () => 'zh-CN',
@@ -87,8 +88,12 @@ function createTrayController({
   function buildMenuTemplate() {
     const stealthActive = stealth?.enabled === true;
     const bossHidden = bossKey?.hidden === true;
+    const passthroughActive = desktopUx?.getMousePassthrough?.().enabled === true;
     return [
       { label: label('显示主窗口', 'Show Main Window', '顯示主視窗'), click: showMainWindow },
+      ...(passthroughActive ? [
+        { label: label('取消鼠标穿透', 'Disable Click-Through', '取消滑鼠穿透'), click: () => { desktopUx.setMousePassthrough(false); refreshMenu(); } },
+      ] : []),
       { type: 'separator' },
       {
         label: stealthActive

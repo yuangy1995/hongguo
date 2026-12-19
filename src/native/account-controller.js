@@ -357,6 +357,63 @@ function createAccountController({
     await clearCookies();
     return result;
   });
+  ipcMain.handle('get-account-login-regions', async () => action(current => current.getLoginRegions()));
+  ipcMain.handle('send-account-sms-code', async (_event, payload) => {
+    const regionCode = String(payload?.regionCode ?? '86');
+    const phone = String(payload?.phone ?? '');
+    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+    return action(current => current.sendSmsCode({ regionCode, phone }));
+  });
+  ipcMain.handle('login-account-sms', async (_event, payload) => {
+    const regionCode = String(payload?.regionCode ?? '86');
+    const phone = String(payload?.phone ?? '');
+    const code = String(payload?.code ?? '');
+    const result = await action(current => current.loginWithSms({ regionCode, phone, code }));
+    if (result?.status === 'signed-in') {
+      send('account-updated', { signedIn: true });
+      void syncProgress({ afterCurrent: true });
+    }
+    return result;
+  });
+  ipcMain.handle('verify-account-sms-mfa', async () => {
+    const result = await action(current => current.verifySmsMfa());
+    if (result?.status === 'signed-in') {
+      send('account-updated', { signedIn: true });
+      void syncProgress({ afterCurrent: true });
+    }
+    return result;
+  });
+  ipcMain.handle('cancel-account-sms-login', async () => action(current => current.cancelSmsLogin()));
+  ipcMain.handle('create-account-folder', (event, name) => action(async current => {
+    if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法修改账号收藏夹。');
+    return current.createFolder(name);
+  }));
+  ipcMain.handle('rename-account-folder', (event, folderId, name) => action(async current => {
+    if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法修改账号收藏夹。');
+    return current.renameFolder(folderId, name);
+  }));
+  ipcMain.handle('delete-account-folders', (event, folderIds) => action(async current => {
+    if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法修改账号收藏夹。');
+    return current.deleteFolders(folderIds);
+  }));
+  ipcMain.handle('publish-account-interaction', (_event, options) => action(current => (
+    current.publishInteraction(options && typeof options === 'object' ? options : {})
+  )));
+  ipcMain.handle('like-account-interaction', (_event, options) => action(current => (
+    current.likeInteraction(options && typeof options === 'object' ? options : {})
+  )));
+  ipcMain.handle('delete-account-interaction', (_event, options) => action(current => (
+    current.deleteInteraction(options && typeof options === 'object' ? options : {})
+  )));
+  ipcMain.handle('get-account-message-unread', () => action(current => current.getMessageUnread()));
+  ipcMain.handle('get-account-messages', (_event, options) => action(current => (
+    current.getMessages(options && typeof options === 'object' ? options : {})
+  )));
+  ipcMain.handle('get-creator-profile', (_event, userId) => action(current => current.getUserProfile(userId)));
+  ipcMain.handle('get-creator-works', (_event, userId, cursor) => action(current => current.getUserWorks(userId, cursor)));
+  ipcMain.handle('set-follow-creator', (_event, options) => action(current => (
+    current.setFollowUser(options && typeof options === 'object' ? options : {})
+  )));
   ipcMain.handle('logout-account', () => logoutRunning ||= (async () => {
     qrRequest++;
     progressCandidate = null;
