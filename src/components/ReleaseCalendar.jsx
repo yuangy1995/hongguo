@@ -100,7 +100,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     const byId = new Map();
     for (const folder of cloud.folders || []) {
       if (folder?.id && folder?.name && !byId.has(String(folder.id))) {
-        byId.set(String(folder.id), { id: String(folder.id), name: folder.name });
+        byId.set(String(folder.id), { ...folder, id: String(folder.id) });
       }
     }
     for (const item of cloud.items) {
@@ -229,25 +229,37 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const cloudError = cloud.error || (view === 'upcoming' ? reservations.error : '');
   const favoriteFolders = useMemo(() => {
     if (!favoritesOnly) return [];
-    const names = new Set(folderCatalog.map(folder => folder.name));
+    const folders = [...folderCatalog];
+    const known = new Set(folders.map(folder => folder.name));
     for (const item of cloud.items) {
       for (const name of (item.folderNames?.length ? item.folderNames : (item.folderName ? [item.folderName] : []))) {
-        names.add(name);
+        if (!known.has(name)) {
+          known.add(name);
+          folders.push({ id: `name:${name}`, name });
+        }
       }
     }
-    return [...names];
+    return folders;
   }, [favoritesOnly, folderCatalog, cloud.items]);
   const hasUngroupedFavorites = favoritesOnly && favoriteFolders.length > 0 && cloud.items.some(item => !(item.folderNames?.length || item.folderName));
+  const selectedFolder = favoriteFolders.find(folder => folder.id === chosenFolder);
   const activeFolder = chosenFolder === UNGROUPED_FOLDER && hasUngroupedFavorites
-    ? UNGROUPED_FOLDER
-    : favoriteFolders.includes(chosenFolder) ? chosenFolder : '';
+    ? UNGROUPED_FOLDER : selectedFolder?.id || '';
+  const loadFolder = folder => {
+    setChosenFolder(folder.id);
+    if (folder.loaded === false) void accountLibrary.refresh('favorite', true, folder.id);
+  };
   const cloudItems = view === 'reservation'
     ? (reservationOnline ? releasedReservations : pendingReservations)
     : favoritesOnly
       ? cloud.items.filter(item => {
         if (!matchesCompletion(item)) return false;
         if (activeFolder === UNGROUPED_FOLDER) return !(item.folderNames?.length || item.folderName);
-        if (activeFolder) return item.folderNames?.length ? item.folderNames.includes(activeFolder) : item.folderName === activeFolder;
+        if (selectedFolder) {
+          if (item.folderIds?.length) return item.folderIds.includes(activeFolder);
+          if (item.folderId) return item.folderId === activeFolder;
+          return item.folderNames?.length ? item.folderNames.includes(selectedFolder.name) : item.folderName === selectedFolder.name;
+        }
         return true;
       })
       : cloud.items;
@@ -287,7 +299,8 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       {favoritesOnly && <h3>{t('云端收藏')}</h3>}
       {favoritesOnly && favoriteFolders.length > 0 && <div className="account-history-views release-reservation-views" role="group" aria-label={t('按收藏夹筛选')}>
         <button type="button" aria-pressed={!activeFolder} onClick={() => setChosenFolder('')}>{t('全部收藏夹')}</button>
-        {favoriteFolders.map(folder => <button type="button" key={folder} aria-pressed={activeFolder === folder} onClick={() => setChosenFolder(folder)}>{folder}</button>)}
+        {favoriteFolders.map(folder => <button type="button" key={folder.id} aria-pressed={activeFolder === folder.id}
+          onClick={() => loadFolder(folder)}>{folder.name}{folder.loaded === false && t('（待加载）')}</button>)}
         {hasUngroupedFavorites && <button type="button" aria-pressed={activeFolder === UNGROUPED_FOLDER} onClick={() => setChosenFolder(UNGROUPED_FOLDER)}>{t('未分组')}</button>}
       </div>}
       {view === 'reservation' && <div className="account-history-views release-reservation-views" role="group" aria-label={t('预约状态')}>
@@ -297,7 +310,13 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
           </button>)}
       </div>}
       {!cloud.loaded && !cloud.error && <p role="status">{t('正在同步云端记录…')}</p>}
-      {cloud.loaded && !cloudItems.length && <p>{t(cloudEmpty)}</p>}
+      {selectedFolder?.loaded === false && (cloud.loadingFolder === activeFolder
+        ? <p role="status">{t('正在读取收藏夹…')}</p>
+        : <div className="release-error" role="status"><p>{t(cloudItems.length ? '该收藏夹仅读取了部分内容' : '该收藏夹暂未读取完整，请点击重试。')}</p>
+          <button type="button" className="btn btn-sm" disabled={cloud.busy} onClick={() => loadFolder(selectedFolder)}>{t('重新读取该收藏夹')}</button>
+        </div>)}
+      {cloud.loaded && !cloudItems.length && selectedFolder?.loaded !== false && <p>{t(!activeFolder && favoriteFolders.some(folder => folder.loaded === false)
+        ? '红果云端收藏未读取完整，请稍后重试' : cloudEmpty)}</p>}
       {!!cloudItems.length && <ul className="release-items">{cloudItems.map(cloudRow)}</ul>}
     </section>}
     {showLocalList && <>

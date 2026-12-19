@@ -266,7 +266,30 @@ function branchOf(url, body, khronos, preBodyMd5, preTsBytes) {
     const low = iv & 15;
     return low - (((low * 171) >> 9) * 3);
 }
-function playbackRequest(payload, identity, videoId = '', routeId = 'legacy') {
+function edgeUrl(base, host) {
+    if (!host) return base;
+    const parsed = new URL(base);
+    parsed.hostname = host;
+    return checkedUrl(parsed.href, ['fqnovel.com', 'snssdk.com']);
+}
+
+function buildRaceRequest(kind, identity, vid, contentType, host, batchVids) {
+    const vids = Array.isArray(batchVids) && batchVids.length ? batchVids : [vid];
+    if (kind === 'video_tab') return videoTabRequest(identity, vid, 'video_tab', host);
+    if (kind === 'preload') return preloadRequest(identity, vids, contentType, 'preload_current', host);
+    if (kind === 'model') return playbackModelRequest(identity, vid, edgeUrl(MODEL_APIS[0], host), contentType);
+    return playbackRequest(playerPayload(vids, contentType), identity, vid, 'player_b', host);
+}
+
+function playerPayload(vids, contentType) {
+    return JSON.stringify({
+        biz_param: { detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
+        mixed_video_id_map: { [contentType]: vids },
+        dr_scene: 'player',
+    });
+}
+
+function playbackRequest(payload, identity, videoId = '', routeId = 'legacy', host = '') {
     const route = { ...(routeId === 'legacy' ? { auth: 'player' } : {}), ...(sourcePolicy.route(routeId) || {}) };
     const body = gzipSync(Buffer.from(payload));
     const values = videoId
@@ -277,7 +300,7 @@ function playbackRequest(payload, identity, videoId = '', routeId = 'legacy') {
     const base = videoId
         ? (routeId === 'player_a' ? PLAYER_API.replace('sinfonlineb.', 'sinfonlinea.') : PLAYER_API)
         : VIDEO_API;
-    return signedRoute(base, values, body, route);
+    return signedRoute(edgeUrl(base, host), values, body, route);
 }
 
 function playbackModelRequest(identity, videoId, base, contentType = '1004', routeId = 'model_0') {
@@ -295,18 +318,18 @@ function playbackModelRequest(identity, videoId, base, contentType = '1004', rou
         update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }, body, route);
 }
 
-function preloadRequest(identity, videoId, contentType = '1004', routeId = 'preload_current') {
+function preloadRequest(identity, videoId, contentType = '1004', routeId = 'preload_current', host = '') {
     // Current-app profile from N3urda/hongguoTV ef328f3a: V5 preload + device_level=2.
     const route = sourcePolicy.route(routeId) || {};
     const payload = JSON.stringify(applyBodyOverrides({
         biz_param: { detail_page_version: 0, device_level: 2, disable_digg_stat: false,
             disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false,
             use_os_player: false, use_server_dns: false, video_platform: 1024 },
-        mixed_video_id_map: { [contentType]: [String(videoId)] },
+        mixed_video_id_map: { [contentType]: Array.isArray(videoId) ? videoId : [String(videoId)] },
         dr_scene: 'preload',
     }, route.body));
     const body = gzipSync(Buffer.from(payload));
-    return signedRoute(PRELOAD_API, {
+    return signedRoute(edgeUrl(PRELOAD_API, host), {
             aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
             update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
             channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
@@ -315,10 +338,10 @@ function preloadRequest(identity, videoId, contentType = '1004', routeId = 'prel
         }, body, route, { field21: 312 });
 }
 
-function videoTabRequest(identity, videoId, routeId = 'video_tab') {
-    // video_tab belongs to the player family; generic Argus/Ladon signing is rejected with an empty body.
-    const route = sourcePolicy.route(routeId) || {};
-    const signed = signedRoute(VIDEO_TAB_API, {
+function videoTabRequest(identity, videoId, routeId = 'video_tab', host = '') {
+    const route = { auth: 'player', ...sourcePolicy.route(routeId) };
+    if (sourcePolicy.getPolicy().revision <= 1 && route.auth === 'v5') route.auth = 'player';
+    const signed = signedRoute(edgeUrl(VIDEO_TAB_API, host), {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
             channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
             os_version: '12', update_version_code: '74332',
@@ -528,11 +551,12 @@ async function requestJson(url, options, deadline, signal) {
         const timeout = deadline - Date.now();
         if (timeout <= 0) throw Object.assign(new Error('App 片源请求超时'), { code: 'ETIMEDOUT' });
         let response;
+        const maxContentLength = Math.min(16 * 1024 * 1024, Math.max(1024 * 1024, Number(requestOptions.maxContentLength) || 2 * 1024 * 1024));
         try {
             response = await axios({
                 ...requestOptions, url, timeout, signal, maxRedirects: 0,
                 responseType: 'text', transformResponse: [(data) => data],
-                maxContentLength: 2 * 1024 * 1024, maxBodyLength: 1024 * 1024,
+                maxContentLength, maxBodyLength: 1024 * 1024,
                 validateStatus: () => true,
             });
         } catch (error) {
@@ -610,16 +634,7 @@ async function fetchAppPlayUrl(vid, options = {}) {
         if (preferred) return preferred;
     }
     const v8Options = allowSdk ? options : { ...options, v8Fallback: true };
-    // Playback, prefetch and downloads share one paced turn, including registration.
-    const pending = playbackQueue.then(async () => {
-        throwIfAborted(options.signal);
-        if (playbackRejection !== previousRejection) throw playbackRejection;
-        const wait = playbackReadyAt - Date.now();
-        if (wait > 0) {
-            try { await delay(wait, undefined, { signal: options.signal }); }
-            catch (error) { throwIfAborted(options.signal); throw error; }
-        }
-        throwIfAborted(options.signal);
+    return enqueuePlayback(options.signal, async () => {
         let identityRotated = false;
         try {
             // Downloads may run SDK-first in parallel; online playback takes a paced queue slot first.
@@ -630,7 +645,6 @@ async function fetchAppPlayUrl(vid, options = {}) {
             for (;;) {
                 try {
                     const result = await fetchAppPlayUrlFresh(vid, v8Options);
-                    playbackRejection = null;
                     if (sdkFailure) result.sdkFailure = sdkFailure;
                     return result;
                 }
@@ -678,33 +692,50 @@ async function fetchAppPlayUrl(vid, options = {}) {
                 return result;
             }
             if (sdkFailure) error.sdkFailure = sdkFailure;
+            throw error;
+        }
+    }, previousRejection).finally(() => settleV8Probe('ok'));
+}
+
+async function enqueuePlayback(signal, work, previousRejection = playbackRejection) {
+    // Playback, prefetch and downloads share one paced turn, including registration.
+    const pending = playbackQueue.then(async () => {
+        throwIfAborted(signal);
+        if (playbackRejection && playbackRejection !== previousRejection) throw playbackRejection;
+        const wait = playbackReadyAt - Date.now();
+        if (wait > 0) {
+            try { await delay(wait, undefined, { signal }); }
+            catch (error) { throwIfAborted(signal); throw error; }
+        }
+        throwIfAborted(signal);
+        try {
+            const result = await work();
+            playbackRejection = null;
+            return result;
+        } catch (error) {
             // 仅在网关级限流/封禁或设备注册被拒时中止同批排队请求，单集业务不可用不牵连其他分集
-            if ([403, 429].includes(error.status)
+            if ([401, 403, 429].includes(error.status)
                 || (error.code === 'DEVICE_REGISTRATION_FAILED'
-                  && ['BUSINESS_REJECTED', 'HTTP_403', 'HTTP_429'].includes(error.registrationFailure))) playbackRejection = error;
+                  && ['BUSINESS_REJECTED', 'HTTP_401', 'HTTP_403', 'HTTP_429'].includes(error.registrationFailure))) playbackRejection = error;
             throw error;
         }
         finally { playbackReadyAt = Math.max(playbackReadyAt, Date.now() + 1000); }
-    }).finally(() => settleV8Probe('ok'));
+    });
     playbackQueue = pending.catch(() => {});
-    if (!options.signal) return pending;
+    if (!signal) return pending;
     let cancel;
     try {
         return await Promise.race([pending, new Promise((resolve, reject) => {
-            cancel = () => reject(abortError(options.signal));
-            options.signal.addEventListener('abort', cancel, { once: true });
-            if (options.signal.aborted) cancel();
+            cancel = () => reject(abortError(signal));
+            signal.addEventListener('abort', cancel, { once: true });
+            if (signal.aborted) cancel();
         })]);
-    } finally { options.signal.removeEventListener('abort', cancel); }
+    } finally { signal.removeEventListener('abort', cancel); }
 }
 
 async function fetchAppPlayUrlFresh(vid, options) {
     const contentType = options.contentType || '1004';
-    const payload = JSON.stringify({
-        biz_param: { detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false, need_all_video_definition: true, need_mp4_align: false, use_os_player: false, use_server_dns: false, video_platform: 1024 },
-        mixed_video_id_map: { [contentType]: [vid] },
-        dr_scene: 'player',
-    });
+    const payload = playerPayload([vid], contentType);
     // Reusing one identity avoids turning a transient upstream refusal into an
     // identity-registration storm. Rotation is paced by fetchAppPlayUrl.
     const getIdentity = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
@@ -720,9 +751,9 @@ async function fetchAppPlayUrlFresh(vid, options) {
             preferredPlaybackRoute = '';
             preferredPlaybackPolicyRevision = policyRevision;
         }
-        const candidates = sourcePolicy.applyRoutes([
+        let candidates = sourcePolicy.applyRoutes([
+            { id: 'video_tab', order: 5, auth: 'player', create: () => videoTabRequest(identity, vid) },
             { id: 'preload_current', order: 10, auth: 'v5', create: () => preloadRequest(identity, vid, contentType, 'preload_current') },
-            { id: 'video_tab', order: 20, auth: 'v5', create: () => videoTabRequest(identity, vid, 'video_tab') },
             { id: 'player_b', order: 30, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_b') },
             { id: 'player_a', order: 40, auth: 'v5', create: () => playbackRequest(payload, identity, vid, 'player_a') },
             ...MODEL_APIS.map((base, index) => ({
@@ -735,6 +766,14 @@ async function fetchAppPlayUrlFresh(vid, options) {
                 return legacy;
             } },
         ]);
+        // Legacy revision 1 policy packs ranked offline V5 preload_current ahead of video_tab;
+        // keep video_tab first until a newer policy revision explicitly supersedes it.
+        if (policyRevision === 1) {
+            const tabIndex = candidates.findIndex(route => route.id === 'video_tab');
+            if (tabIndex > 0) {
+                candidates = [candidates[tabIndex], ...candidates.slice(0, tabIndex), ...candidates.slice(tabIndex + 1)];
+            }
+        }
         const preferred = candidates.find(route => route.id === preferredPlaybackRoute);
         const routes = preferred ? [preferred, ...candidates.filter(route => route !== preferred)] : candidates;
         let response, lastError, successfulRoute = '', model = null;
@@ -743,8 +782,8 @@ async function fetchAppPlayUrlFresh(vid, options) {
         });
         for (const routeCandidate of routes) {
             throwIfAborted(signal);
-            const route = routeCandidate.create();
             for (let attempt = 0; attempt < 2; attempt++) {
+                const route = routeCandidate.create(attempt);
                 try {
                     response = await requestJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, signal);
                     lastError = undefined;
@@ -790,70 +829,9 @@ async function fetchAppPlayUrlFresh(vid, options) {
         }
         playbackV8CooldownUntil = 0;
         playbackEmptyRounds = 0;
-        const inline = model.video_list && typeof model.video_list === 'object' && Object.keys(model.video_list).length > 0;
-        const readFallback = async ({ codec = '', forceCodec = '' } = {}) => {
-            let fallback = parseFallback(model.fallback_api);
-            if (!fallback) throw Object.assign(new Error('App 接口未返回本集片源地址'), { code: 'MISSING_MODEL' });
-            if (codec) {
-                const target = new URL(fallback);
-                target.searchParams.set('codec_type', codec);
-                if (forceCodec) target.searchParams.set('force_codec', forceCodec);
-                fallback = target.href;
-            }
-            const outer = await requestJson(fallback, { headers: { 'User-Agent': VIDEO_UA } }, deadline, signal);
-            throwIfAborted(signal);
-            if ([outer, outer.video_info].some(value => Number(value?.Code || value?.code || 0) !== 0)) {
-                throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
-            }
-            return outer?.video_info?.data;
-        };
-        if (!inline) {
-            const info = await readFallback();
-            throwIfAborted(signal);
-            const parsed = parseAppPlayModel(info, vid, options, false);
-            rememberPreferredRoute();
-            return parsed;
-        }
-        try {
-            const parsed = parseAppPlayModel(model, vid, options, true);
-            rememberPreferredRoute();
-            return parsed;
-        } catch (error) {
-            const duration = Number(model.video_duration);
-            const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE'].includes(error.code);
-            if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback)
-                || typeof model.video_id !== 'string' || !model.video_id.trim()
-                || !Number.isFinite(duration) || duration <= 0 || !model.fallback_api) throw error;
-            const validateFallback = info => {
-                const fallbackDuration = Number(info?.video_duration);
-                if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
-                    || Math.abs(fallbackDuration - duration) > 0.5) {
-                    throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
-                }
-                return info;
-            };
-            if (error.incompleteEncryptionMetadata) {
-                const info = validateFallback(await readFallback());
-                throwIfAborted(signal);
-                const parsed = parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
-                rememberPreferredRoute();
-                return parsed;
-            }
-            let lastError = error;
-            for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
-                try {
-                    const info = validateFallback(await readFallback(attempt));
-                    throwIfAborted(signal);
-                    const parsed = parseAppPlayModel(info, vid, options, false);
-                    rememberPreferredRoute();
-                    return parsed;
-                } catch (fallbackError) {
-                    throwIfAborted(signal);
-                    lastError = fallbackError;
-                }
-            }
-            throw lastError;
-        }
+        const parsed = await resolveAppPlayModel(model, vid, options, deadline, signal);
+        rememberPreferredRoute();
+        return parsed;
     } finally {
         request.dispose();
     }
@@ -879,9 +857,101 @@ async function resolveSdkAppPlayUrl(vid, options, onFailure) {
     }
 }
 
+async function resolveAppPlayModel(model, vid, options = {}, deadline = Date.now() + 10000, signal) {
+    const inline = model.video_list && typeof model.video_list === 'object' && Object.keys(model.video_list).length > 0;
+    const readFallback = async ({ codec = '', forceCodec = '' } = {}) => {
+        let fallback = parseFallback(model.fallback_api);
+        if (!fallback) throw Object.assign(new Error('App 接口未返回本集片源地址'), { code: 'MISSING_MODEL' });
+        if (codec) {
+            const target = new URL(fallback);
+            target.searchParams.set('codec_type', codec);
+            if (forceCodec) target.searchParams.set('force_codec', forceCodec);
+            fallback = target.href;
+        }
+        const outer = await requestJson(fallback, { headers: { 'User-Agent': VIDEO_UA } }, deadline, signal);
+        throwIfAborted(signal);
+        if ([outer, outer.video_info].some(value => Number(value?.Code || value?.code || 0) !== 0)) {
+            throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
+        }
+        return outer?.video_info?.data;
+    };
+    if (!inline) {
+        const info = await readFallback();
+        throwIfAborted(signal);
+        return parseAppPlayModel(info, vid, options, false);
+    }
+    const duration = Number(model.video_duration);
+    const canUseFallback = typeof model.video_id === 'string' && Boolean(model.video_id.trim())
+        && Number.isFinite(duration) && duration > 0 && Boolean(model.fallback_api);
+    const validateFallback = info => {
+        const fallbackDuration = Number(info?.video_duration);
+        if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0
+            || Math.abs(fallbackDuration - duration) > 0.5) {
+            throw Object.assign(new Error('备用片源编号或完整时长无法确认，已停止取址'), { code: 'INVALID_RESPONSE' });
+        }
+        return info;
+    };
+    try {
+        const parsed = parseAppPlayModel(model, vid, options, true);
+        const requestedQuality = normalizeDownloadQuality(options.quality);
+        const targetQuality = requestedQuality === 'auto'
+            ? (options.preferH264 === true ? '' : '1080p')
+            : (options.allowLowerQuality === true ? requestedQuality : '');
+        if (targetQuality && !meetsDownloadQuality(parsed, targetQuality) && canUseFallback) {
+            const inlinePixels = Math.min(Number(parsed.width) || 0, Number(parsed.height) || 0);
+            const upgradeOptions = { ...options, quality: targetQuality, allowLowerQuality: true };
+            let bestUpgraded = null;
+            let bestPixels = inlinePixels;
+            let bestIsBytevc2 = parsed.codec === 'bytevc2';
+            for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+                try {
+                    const info = validateFallback(await readFallback(attempt));
+                    throwIfAborted(signal);
+                    const upgraded = parseAppPlayModel(info, vid, upgradeOptions, false);
+                    if (meetsDownloadQuality(upgraded, targetQuality)) return upgraded;
+                    const upgradedPixels = Math.min(Number(upgraded.width) || 0, Number(upgraded.height) || 0);
+                    const upgradedIsBytevc2 = upgraded.codec === 'bytevc2';
+                    if (upgradedPixels > bestPixels || (upgradedPixels === bestPixels && bestIsBytevc2 && !upgradedIsBytevc2)) {
+                        bestUpgraded = upgraded;
+                        bestPixels = upgradedPixels;
+                        bestIsBytevc2 = upgradedIsBytevc2;
+                    }
+                } catch (fallbackError) {
+                    throwIfAborted(signal);
+                    if ([401, 403, 429].includes(fallbackError.status) || ['BUSINESS_REJECTED', 'SECURITY_BLOCKED'].includes(fallbackError.code)) throw fallbackError;
+                }
+            }
+            if (bestUpgraded) return bestUpgraded;
+        }
+        return parsed;
+    } catch (error) {
+        const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE'].includes(error.code);
+        if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback) || !canUseFallback) throw error;
+        if (error.incompleteEncryptionMetadata) {
+            const info = validateFallback(await readFallback());
+            throwIfAborted(signal);
+            return parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
+        }
+        let lastError = error;
+        for (const attempt of [{ codec: '1' }, { codec: '0', forceCodec: 'h264' }]) {
+            try {
+                const info = validateFallback(await readFallback(attempt));
+                throwIfAborted(signal);
+                return parseAppPlayModel(info, vid, options, false);
+            } catch (fallbackError) {
+                throwIfAborted(signal);
+                if ([401, 403, 429].includes(fallbackError.status) || ['BUSINESS_REJECTED', 'SECURITY_BLOCKED'].includes(fallbackError.code)) throw fallbackError;
+                lastError = fallbackError;
+            }
+        }
+        throw lastError;
+    }
+}
+
 function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata = inline, minimumPixels = 0) {
     const requestedQuality = normalizeDownloadQuality(options.quality);
     const allowLowerQuality = options.allowLowerQuality === true && requestedQuality !== 'auto';
+    const preferH264 = options.preferH264 === true;
     if (!info) throw Object.assign(new Error('App 接口未返回本集片源模型'), { code: 'MISSING_MODEL' });
     const compatibleRows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
         const codec = str(item.codec_type || item.video_meta?.codec_type).toLowerCase();
@@ -891,17 +961,24 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         const [width, height] = [[item.vwidth, item.vheight], [item.width, item.height], [meta.vwidth, meta.vheight], [meta.width, meta.height]]
             .map(pair => pair.map(Number)).find(pair => pair.every(value => Number.isFinite(value) && value > 0)) || [0, 0];
         const pixels = width && height ? Math.min(width, height) : Number(quality.match(/\d+/)?.[0] || 0);
-        return { item, codec, codecRank, quality, pixels, width, height };
+        const defPixels = Number(quality.match(/(\d+)\s*p/i)?.[1] || 0);
+        const bitrate = Number(item.bitrate || item.real_bitrate || meta.bitrate || meta.real_bitrate || 0) || 0;
+        return { item, codec, codecRank, quality, pixels, defPixels, bitrate, width, height };
     }).filter(row => row.codecRank < 3 && (!minimumPixels || Math.min(row.width, row.height) >= minimumPixels)
         && (row.codecRank !== 2 || (row.width > 0 && row.height > 0 && typeof info.video_id === 'string'
             && info.video_id.trim() && Number.isFinite(Number(info.video_duration)) && Number(info.video_duration) > 0)));
     const rows = compatibleRows.filter(row => allowLowerQuality || meetsDownloadQuality(row, requestedQuality)).sort((a, b) => {
-        if (requestedQuality === 'auto') return a.codecRank - b.codecRank || b.pixels - a.pixels;
+        if (requestedQuality === 'auto') {
+            if ((a.codecRank === 2) !== (b.codecRank === 2)) return Number(a.codecRank === 2) - Number(b.codecRank === 2);
+            return preferH264
+                ? a.codecRank - b.codecRank || b.pixels - a.pixels || b.defPixels - a.defPixels || b.bitrate - a.bitrate
+                : b.pixels - a.pixels || a.codecRank - b.codecRank || b.defPixels - a.defPixels || b.bitrate - a.bitrate;
+        }
         const aMeets = meetsDownloadQuality(a, requestedQuality), bMeets = meetsDownloadQuality(b, requestedQuality);
         if (aMeets !== bMeets) return Number(bMeets) - Number(aMeets);
         const aPixels = Math.min(a.width, a.height), bPixels = Math.min(b.width, b.height);
         if (aMeets && (a.codecRank === 2) !== (b.codecRank === 2)) return Number(a.codecRank === 2) - Number(b.codecRank === 2);
-        return (aMeets ? aPixels - bPixels : bPixels - aPixels) || a.codecRank - b.codecRank;
+        return (aMeets ? aPixels - bPixels : bPixels - aPixels) || a.codecRank - b.codecRank || b.defPixels - a.defPixels || b.bitrate - a.bitrate;
     });
     if (!rows.length) {
         const strictQuality = compatibleRows.length > 0 && requestedQuality !== 'auto' && !allowLowerQuality;
@@ -918,10 +995,11 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
     let incompleteEncryptionMetadata = false;
     const variants = [];
     const seen = new Set();
-    // Auto means "best available". Keep every compatible encoding at the same
-    // resolution tier, but never silently fall through to a lower rendition.
+    // Auto and allowLowerQuality mean "best available tier". Keep every compatible
+    // encoding at the same highest resolution tier, and never mix lower tiers into
+    // variants where media recovery could silently fall down to 360p.
     const bestPixels = rows[0].pixels;
-    const selectedRows = requestedQuality === 'auto'
+    const selectedRows = (requestedQuality === 'auto' || allowLowerQuality)
         ? (bestPixels > 0 ? rows.filter(row => row.pixels === bestPixels) : rows.slice(0, 1))
         : rows;
     for (const selected of selectedRows) {
@@ -948,7 +1026,7 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
                     variants.push({ url, contentKey, codec: selected.codec === 'bytevc1' ? 'hevc' : selected.codec,
                         source: 'app', sourceProvider: options.sourceProvider || 'official', vid,
                         userAgent: inline ? PLAYBACK_UA : VIDEO_UA, quality: allowLowerQuality ? (selected.width && selected.height ? `${Math.min(selected.width, selected.height)}p` : '') : requestedQuality === 'auto' ? selected.quality : requestedQuality,
-                        ...(requestedQuality === 'auto' ? {} : { width: selected.width, height: selected.height }) });
+                        ...(selected.width > 0 && selected.height > 0 ? { width: selected.width, height: selected.height } : {}) });
                     if (selected.codec === 'bytevc2') Object.assign(variants[variants.length - 1], {
                         width: selected.width, height: selected.height, duration: Number(info.video_duration),
                     });
@@ -967,7 +1045,14 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         });
 }
 
-function videoDetailRequest(identity, seriesId) {
+const APP_DETAIL_EDGE_HOSTS = Object.freeze([
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-sinfonlinec.fqnovel.com',
+]);
+
+function videoDetailRequest(identity, seriesId, host) {
+    const apiUrl = edgeUrl(VIDEO_DETAIL_API, host);
     const payload = JSON.stringify({
         series_id: String(seriesId),
         biz_param: {
@@ -981,13 +1066,13 @@ function videoDetailRequest(identity, seriesId) {
         },
     });
     const body = gzipSync(Buffer.from(payload));
-    return signedRoute(VIDEO_DETAIL_API, {
+    return signedRoute(apiUrl, {
         aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
         update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
         channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
         device_brand: 'Redmi', os_version: '16', os_api: '36', ac: 'wifi', language: 'zh',
         host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
-    }, body, { auth: 'v5' }, { field21: 312 });
+    }, body, { auth: 'player' });
 }
 
 function safeDetailCover(value) {
@@ -999,25 +1084,62 @@ function detailContentType(value, fallback = '1004') {
     return ['1001', '1004'].includes(normalized) ? normalized : fallback;
 }
 
+function detailBusinessCode(response) {
+    const raw = response?.code ?? response?.Code ?? response?.BaseResp?.StatusCode ?? response?.base_resp?.StatusCode;
+    if (raw == null || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+}
+
+function isRetryableAppDetailError(error) {
+    const code = String(error?.code || '');
+    if (code === 'EMPTY_RESPONSE' || code === 'ETIMEDOUT' || code === 'ECONNABORTED'
+        || code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN'
+        || code === 'ENOTFOUND' || code === 'EPIPE' || code === 'ERR_NETWORK') {
+        return true;
+    }
+    if (/^HTTP_5\d\d$/.test(code)) return true;
+    const status = Number(error?.status || error?.response?.status);
+    return Number.isFinite(status) && status >= 500 && status <= 599;
+}
+
 async function fetchAppEpisodeList(seriesId, options = {}) {
     throwIfAborted(options.signal);
     const sid = String(seriesId || '');
     if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error('红果剧集编号无效'), { code: 'INVALID_OPTIONS' });
     const deadline = Number(options.deadline) || (Date.now() + 9000);
     if (deadline <= Date.now()) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
-    const identity = await playbackDevice.registerPlaybackDevice(requestJson, { signal: options.signal });
-    throwIfAborted(options.signal);
-    const req = videoDetailRequest(identity, sid);
-    const response = await requestJson(req.url, {
-        method: 'POST',
-        headers: req.headers,
-        data: req.body,
-        maxContentLength: 8 * 1024 * 1024,
-        preserveLargeIntegerFields: ['series_id', 'vid'],
-    }, deadline, options.signal);
-    throwIfAborted(options.signal);
-    if (!response || Number(response.code) !== 0) {
-        throw Object.assign(new Error('App 详情接口拒绝请求'), { code: 'BUSINESS_REJECTED' });
+    const getIdentity = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
+    const identity = await getIdentity(requestJson, { signal: options.signal });
+    const maxAttempts = APP_DETAIL_EDGE_HOSTS.length;
+    let response;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        throwIfAborted(options.signal);
+        if (Date.now() >= deadline) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
+        const req = videoDetailRequest(identity, sid, APP_DETAIL_EDGE_HOSTS[attempt]);
+        try {
+            response = await requestJson(req.url, {
+                method: 'POST',
+                headers: req.headers,
+                data: req.body,
+                maxContentLength: 8 * 1024 * 1024,
+                preserveLargeIntegerFields: ['series_id', 'vid'],
+            }, deadline, options.signal);
+        } catch (error) {
+            throwIfAborted(options.signal);
+            if (isRetryableAppDetailError(error) && attempt + 1 < maxAttempts && Date.now() + 250 < deadline) {
+                await delay(250, undefined, { signal: options.signal }).catch(error => { throwIfAborted(options.signal); throw error; });
+                continue;
+            }
+            throw error;
+        }
+        throwIfAborted(options.signal);
+        const businessCode = detailBusinessCode(response);
+        if (businessCode === 0) break;
+        throw Object.assign(new Error('App 详情接口拒绝请求'), {
+            code: 'BUSINESS_REJECTED',
+            ...(businessCode != null ? { businessCode } : {}),
+        });
     }
     const vd = response.data?.video_data;
     if (!vd || String(vd.series_id || '') !== sid) {
@@ -1029,6 +1151,11 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
     const seriesType = detailContentType(vd.content_type, '');
     const seriesTitle = typeof vd.series_title === 'string' && vd.series_title ? vd.series_title : '未命名短剧';
     const seriesCover = safeDetailCover(vd.series_cover || vd.cover_url);
+    const nonNegativeInt = value => {
+        if (value === null || value === undefined || value === '') return null;
+        const num = Number(value);
+        return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+    };
     const episodes = rows.map((item, index) => {
         const vid = String(item?.vid || '');
         if (!/^\d{1,30}$/.test(vid) || (item?.series_id != null && String(item.series_id) !== sid)) {
@@ -1036,6 +1163,8 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         }
         const contentType = requestedType || detailContentType(item?.content_type, seriesType || '1004');
         const vidIndex = Number(item.vid_index);
+        const epLikeCount = nonNegativeInt(item.digged_count ?? item.digg_count ?? item.like_count);
+        const epCommentCount = nonNegativeInt(item.comment_count);
         return {
             vid,
             vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
@@ -1046,6 +1175,8 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
             content_type: contentType,
             web_available: null,
             locked: item.disable_play === true,
+            ...(epLikeCount !== null ? { like_count: epLikeCount } : {}),
+            ...(epCommentCount !== null ? { comment_count: epCommentCount } : {}),
         };
     }).sort((a, b) => a.vid_index - b.vid_index);
     if (new Set(episodes.map(item => item.vid)).size !== episodes.length
@@ -1053,6 +1184,7 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         || Number(vd.episode_cnt) > episodes.length) {
         throw Object.assign(new Error('App 详情分集列表不完整'), { code: 'INVALID_RESPONSE' });
     }
+    const seriesDigg = nonNegativeInt(vd.digg_cnt ?? vd.series_like_count ?? vd.like_count);
     return {
         series_id: sid,
         series_title: seriesTitle,
@@ -1062,8 +1194,9 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
         total: episodes.length,
         web_accessible_episodes: null,
         episodes,
+        ...(seriesDigg !== null && seriesDigg > 0 ? { like_count: seriesDigg } : {}),
         source: 'app',
     };
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, enqueuePlayback, buildRaceRequest, resolveAppPlayModel, jsonBody, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

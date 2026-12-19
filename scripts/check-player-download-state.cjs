@@ -52,6 +52,7 @@ function mountApp() {
   const context = { module: { exports: {} }, window: { electronAPI: api }, navigator: { platform: 'Mac' }, require: name => {
     if (name === 'react') return react;
     if (name === './i18n') return i18nStub;
+    if (name === './sidebarModules.mjs') return require('../src/sidebarModules.mjs');
     if (name === './appIcons') return { getAppIcon: () => 'default', getAppIconOption: () => ({ id: 'default' }), setLocalAppIcon() {}, subscribeAppIcon: () => () => {} };
     if (name.endsWith('useStealthWindow')) return () => ({ stealthMode: false });
     if (name.endsWith('useAccountLibrary')) return () => ({});

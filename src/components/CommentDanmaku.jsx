@@ -1,7 +1,8 @@
 import { t, useLanguage } from '../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_DANMAKU_SETTINGS, normalizeDanmakuSettings, createCommentFeed, appendCommentPage, commentIsBlocked, advanceDanmaku, resizeDanmaku } from './danmakuModel.mjs';
+import { DEFAULT_DANMAKU_SETTINGS, normalizeDanmakuSettings, resolveDanmakuReducedMotion, createCommentFeed, appendCommentPage, commentIsBlocked, advanceDanmaku, resizeDanmaku, danmakuWidth } from './danmakuModel.mjs';
 import './CommentDanmaku.css';
+import renderDanmaku from './DanmakuText.jsx';
 
 const STORAGE_KEY = 'hongguo:comment-danmaku:v1';
 const EMPTY = [];
@@ -10,12 +11,13 @@ const readPreferences = () => {
   catch { return { enabled: false, ...DEFAULT_DANMAKU_SETTINGS }; }
 };
 
-export function useCommentDanmaku({ seriesId, episodeId, active }) {
+export function useCommentDanmaku({ seriesId, episodeId, active, preferOffline = false, localPath = '' }) {
   const [preferences, setPreferences] = useState(readPreferences);
   const [saveError, setSaveError] = useState('');
   const [visible, setVisible] = useState(() => !document.hidden);
   const [, refresh] = useState(0);
-  const feed = useMemo(() => createCommentFeed(seriesId, episodeId), [seriesId, episodeId]);
+  const feed = useMemo(() => ({ ...createCommentFeed(seriesId, episodeId), preferOffline, localPath }),
+    [seriesId, episodeId, preferOffline, localPath]);
   const currentFeed = useRef(feed);
   currentFeed.current = feed;
   const preferencesRef = useRef(preferences);
@@ -49,7 +51,10 @@ export function useCommentDanmaku({ seriesId, episodeId, active }) {
       feed.lastRequest = Date.now();
       refresh(value => value + 1);
       try {
-        const data = await window.electronAPI?.getEpisodeComments?.({ seriesId: feed.seriesId, episodeId: feed.episodeId, cursor: feed.cursor, limit: 30 });
+        const data = await window.electronAPI?.getEpisodeComments?.({
+          seriesId: feed.seriesId, episodeId: feed.episodeId, cursor: feed.cursor, limit: 30,
+          preferOffline: feed.preferOffline, localPath: feed.localPath,
+        });
         if (currentFeed.current !== feed) return;
         appendCommentPage(feed, data, preferencesRef.current);
       } catch {
@@ -98,16 +103,19 @@ export default function CommentDanmaku({ videoRef, source, available, danmaku })
   const layerRef = useRef(null);
   const nodes = useRef(new Map());
   const [items, setItems] = useState([]);
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [systemReducedMotion, setSystemReducedMotion] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true);
   const { running, settings, comments, feed } = danmaku;
+  const reducedMotion = resolveDanmakuReducedMotion(settings, systemReducedMotion);
+  const hasComments = comments.length > 0;
   const commentsRef = useRef(comments);
   commentsRef.current = comments;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
   useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => setReducedMotion(media.matches);
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!media) return undefined;
+    const sync = () => setSystemReducedMotion(media.matches);
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);
@@ -117,12 +125,23 @@ export default function CommentDanmaku({ videoRef, source, available, danmaku })
     state.items = state.items.filter(item => !commentIsBlocked(item.content, settings));
     let nextY = 12;
     for (const item of [...state.items].sort((a, b) => a.y - b.y)) {
-      item.width = (Array.from(item.text).length + 1) * settings.fontSize;
+      item.width = danmakuWidth(item, settings.fontSize);
       item.y = Math.max(item.y, nextY);
       nextY = item.y + settings.fontSize + 12;
     }
     setItems([...state.items]);
   }, [feed, settings.fontSize, settings.sensitiveFilter, settings.blockedWords]);
+
+  useEffect(() => {
+    // 切换静态模式时立即收拢已有滚动项，保留已读位置。
+    const state = feed.animation;
+    state.cooldown = 0;
+    if (!reducedMotion || !state.items.length) return;
+    const first = state.items[0];
+    Object.assign(first, { x: 12, y: 12, lane: 0, age: 0 });
+    state.items = [first];
+    setItems([...state.items]);
+  }, [feed, reducedMotion]);
 
   useEffect(() => {
     const state = feed.animation;
@@ -164,7 +183,7 @@ export default function CommentDanmaku({ videoRef, source, available, danmaku })
       if (advanceDanmaku(state, commentsRef.current, delta, options())) dirtyRender = true;
       if (dirtyRender && now - lastCommit >= 100) flushDirty(now);
       paint();
-      if (comments.length > 0 || state.items.length > 0) frame = requestAnimationFrame(tick);
+      if (hasComments || state.items.length > 0) frame = requestAnimationFrame(tick);
     };
     const start = () => { if (!frame && canAdvance()) { previous = 0; frame = requestAnimationFrame(tick); } };
     const stop = () => { cancelAnimationFrame(frame); frame = 0; previous = 0; flushDirty(); };
@@ -186,13 +205,13 @@ export default function CommentDanmaku({ videoRef, source, available, danmaku })
     const events = { playing: start, play: start, seeked: start, canplay: start, pause: stop, ended: stop, waiting: start, seeking: start, emptied };
     Object.entries(events).forEach(([name, handler]) => video.addEventListener(name, handler));
     return () => { stop(); observer.disconnect(); Object.entries(events).forEach(([name, handler]) => video.removeEventListener(name, handler)); };
-  }, [running, available, reducedMotion, source, videoRef, feed]);
+  }, [running, available, reducedMotion, source, videoRef, feed, hasComments]);
 
   if (!running || !available) return null;
   return <div ref={layerRef} className={`comment-danmaku ${reducedMotion ? 'comment-danmaku-static' : ''}`}>
     <div aria-hidden="true" style={{ opacity: settings.opacity / 100, fontSize: settings.fontSize }}>
       {(comments.length ? items : EMPTY).map(item => <span className="comment-danmaku-item" key={item.id} ref={node => { if (node) nodes.current.set(item.id, node); else nodes.current.delete(item.id); }}
-        style={{ transform: `translate(${item.x}px, ${item.y}px)` }}>{item.text}</span>)}
+        style={{ transform: `translate(${item.x}px, ${item.y}px)` }}>{renderDanmaku(item)}</span>)}
     </div>
   </div>;
 }
@@ -212,10 +231,11 @@ export function DanmakuSettings({ danmaku, onClose, panelRef, maxHeight }) {
     <label>{t("滚动速度 ")}<output>{settings.speed}×</output><input aria-label={t("弹幕滚动速度")} type="range" min="0.5" max="2" step="0.25" value={settings.speed} onChange={event => update({ speed: Number(event.target.value) })} /></label>
     <label>{t("显示区域")}<select aria-label={t("弹幕显示区域")} value={settings.area} onChange={event => update({ area: event.target.value })}><option value="quarter">{t("四分之一屏")}</option><option value="half">{t("半屏")}</option><option value="full">{t("全屏")}</option></select></label>
     <label>{t("弹幕密度")}<select aria-label={t("弹幕密度")} value={settings.density} onChange={event => update({ density: event.target.value })}><option value="sparse">{t("稀疏")}</option><option value="normal">{t("适中")}</option><option value="dense">{t("密集")}</option></select></label>
+    <label>{t("展示方式")}<select className="danmaku-motion-mode" aria-label={t("弹幕展示方式")} value={settings.motionMode || 'scroll'} onChange={event => update({ motionMode: event.target.value })}><option value="scroll">{t("滚动弹幕")}</option><option value="system">{t("跟随系统减少动态")}</option><option value="static">{t("静态轮换")}</option></select></label>
     <label className="danmaku-filter-toggle">{t("内置敏感词过滤")}<input aria-label={t("内置敏感词过滤")} type="checkbox" checked={settings.sensitiveFilter} onChange={event => update({ sensitiveFilter: event.target.checked })} /></label>
     <label>{t("自定义屏蔽词")}<textarea aria-label={t("自定义屏蔽词")} rows="3" maxLength="10000" value={settings.blockedWords} placeholder={t("每行一个词，也可用逗号分隔")} onChange={event => update({ blockedWords: event.target.value })} /></label>
     <p>{t("内置词含常见涉政及辱骂词；自定义词始终生效。命中后整条隐藏，仅保存在本机。词库无法覆盖所有表达或变体。")}</p>
-    <p>{t("默认在上半屏显示。跟随播放暂停与倍速；系统开启减少动态效果时，改为静态轮换。")}</p>
+    <p>{t("默认在上半屏滚动显示，跟随播放暂停与倍速；需要减少动态时可在上方切换静态轮换。")}</p>
     <p role="status">{t(danmaku.saveError || danmaku.status)}</p>
     <div className="danmaku-settings-actions">{danmaku.error && <button type="button" onClick={danmaku.retry}>{t("重试加载")}</button>}<button type="button" onClick={danmaku.reset}>{t("恢复默认")}</button></div>
   </div>;

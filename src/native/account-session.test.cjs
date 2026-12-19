@@ -683,6 +683,7 @@ test('official favorites reads bookshelf/video/list first, falls back to info/v1
         assert.equal(options.method, 'POST');
         assert.ok(options.headers['x-ss-stub']);
         assert.ok(options.data.toString().includes(`"folder_id":${folderId}`));
+        if (mode === 'folder-timeout') throw Object.assign(new Error('timeout'), { status: 504 });
         return {
           code: 0,
           data: {
@@ -702,6 +703,7 @@ test('official favorites reads bookshelf/video/list first, falls back to info/v1
   const sessionId = service.librarySessionId();
 
   const merged = await service.readLibrary(sessionId, 'favorite');
+  await assert.rejects(service.readFavoriteFolder('stale-session', folderId), /账号已变更/);
   assert.deepEqual(merged.map(item => ({ id: item.id, title: item.title, folderName: item.folderName })), [
     { id: shelfId, title: '书架剧', folderName: '待追清单' },
     { id: folderOnlyId, title: '收藏夹独有剧', folderName: '待追清单' },
@@ -713,6 +715,16 @@ test('official favorites reads bookshelf/video/list first, falls back to info/v1
   const fallback = await service.readLibrary(sessionId, 'favorite');
   assert.equal(fallback[0].title, '旧接口回退剧');
   assert.equal(fallback[1].id, folderOnlyId);
+
+  mode = 'folder-timeout';
+  assert.deepEqual((await service.readLibrary(sessionId, 'favorite')).map(item => item.id), [shelfId]);
+  assert.equal(service.favoriteFolders(sessionId)[0].loaded, false);
+  mode = 'list-and-folder';
+  const beforeRetry = calls.length;
+  const recovered = await service.readFavoriteFolder(sessionId, folderId);
+  assert.deepEqual(calls.slice(beforeRetry).map(call => call.path), ['/reading/distribution/bookshelf_folder/detail/v1/']);
+  assert.deepEqual(recovered.map(item => item.id), [shelfId, folderOnlyId]);
+  assert.equal(service.favoriteFolders(sessionId)[0].loaded, true);
 
   mode = 'empty-both';
   assert.deepEqual(await service.readLibrary(sessionId, 'favorite'), []);

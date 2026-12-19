@@ -140,6 +140,7 @@ function mergeFavoriteRows(shelfRows, folderRows) {
 
 function createAccountLibrary({ request, cleanText, cleanCover, now, signal, userId = () => '' }) {
   let latestFavoriteFolders = [];
+  let pendingFavorites = null;
 
   function parseShelfRows(payload) {
     const data = checkResponse(payload);
@@ -192,86 +193,135 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
     }
   }
 
+  function appendFolderItems(items, rows, folder) {
+    for (const row of rows) {
+      const detail = asObject(row?.video_detail) ? row.video_detail : {};
+      const video = asObject(detail.video_data) ? detail.video_data : {};
+      const id = idOf(video.series_id_str || video.series_id || video.book_id_str || video.book_id
+        || detail.series_id_str || detail.series_id || detail.book_id_str || detail.book_id
+        || row?.series_id_str || row?.series_id || row?.book_id_str || row?.book_id);
+      if (!isId(id)) continue;
+      const card = seriesCard(id, { ...row, ...detail, ...video }, cleanText, cleanCover);
+      const itemId = idOf(row?.item_id_str || row?.item_id || row?.book_id_str || row?.book_id) || id;
+      const bookType = Math.max(1, Math.floor(Number(row?.book_type ?? detail.book_type ?? video.book_type) || 2));
+      const contentType = Math.max(1, Math.floor(Number(row?.content_type ?? detail.content_type ?? video.content_type) || 1));
+      items.push({
+        ...card,
+        title: card.title || `剧集 ${id}`,
+        itemId,
+        onShelf: false,
+        bookType,
+        contentType,
+        folderMemberships: [{ folderId: folder.id, folderName: folder.name, itemId, contentType, bookType }],
+        folderIds: [folder.id],
+        folderNames: [folder.name],
+        folderId: folder.id,
+        folderName: folder.name,
+      });
+    }
+  }
+
+  async function readFolderDetail(folder, deadline) {
+    const items = [];
+    let offset = 0, limit = 20, streak = 0;
+    for (let page = 0; page < 500 && now() < deadline;) {
+      let data;
+      try {
+        data = checkResponse(await request(FAVORITE_FOLDERS_DETAIL, {}, {
+          folder_id: JSON.rawJSON(folder.id), offset, limit, has_detail: true,
+        }, deadline));
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error?.status === 401) throw error;
+        const retry = [502, 503, 504].includes(error?.status)
+          || ['ETIMEDOUT', 'ECONNABORTED', 'ERR_NETWORK'].includes(error?.code);
+        if (!retry || limit <= 5) break;
+        limit = Math.max(5, Math.floor(limit / 2));
+        streak = 0;
+        continue;
+      }
+      if (!Array.isArray(data?.items) && data?.items !== null) break;
+      appendFolderItems(items, data.items || [], folder);
+      if (data.has_more == null || isFalse(data.has_more)) return { items, loaded: true };
+      const next = Number(data.next_offset);
+      if (!isTrue(data.has_more) || !Number.isSafeInteger(next) || next <= offset) break;
+      offset = next;
+      page++;
+      if (++streak >= 2) { limit = Math.min(20, limit * 2); streak = 0; }
+    }
+    return { items, loaded: false };
+  }
+
   async function readFavoriteFolders() {
+    const start = now();
     const folders = [];
     const seenFolders = new Set();
     let offset = 0;
-    for (let page = 0; page < 10; page += 1) {
+    for (let page = 0; page < 10; page++) {
       const data = checkResponse(await request(FAVORITE_FOLDERS_LIST, {}, {
         offset, count: 50, preview_items_limit: 4, has_detail: true,
-      }));
-      const rows = Array.isArray(data?.folders) ? data.folders : [];
-      for (const row of rows) {
+      }, start + 20000));
+      if (data === null && !offset) break;
+      for (const row of list(data, 'folders')) {
         const folderId = idOf(row?.folder_id_str || row?.folder_id);
         const folderName = cleanText(row?.folder_name || row?.name);
         if (!isId(folderId) || !folderName || seenFolders.has(folderId)) continue;
         seenFolders.add(folderId);
-        folders.push({ id: folderId, name: folderName });
+        folders.push({ id: folderId, name: folderName, count: Math.max(0, Number(row.item_count) || 0) });
       }
-      if (!isTrue(data?.has_more)) break;
-      const next = Number(data?.next_offset);
-      if (!Number.isSafeInteger(next) || next <= offset) break;
+      if (!hasMore(data.has_more, true)) break;
+      const next = Number(data.next_offset);
+      if (!Number.isSafeInteger(next) || next <= offset || page === 9 || now() >= start + 20000) {
+        throw new Error('红果云端收藏未读取完整，请稍后重试');
+      }
       offset = next;
     }
-    latestFavoriteFolders = folders;
-    const items = [];
-    for (const folder of folders) {
-      let itemOffset = 0;
-      for (let page = 0; page < 10; page += 1) {
-        const data = checkResponse(await request(FAVORITE_FOLDERS_DETAIL, {}, {
-          folder_id: JSON.rawJSON(folder.id), offset: itemOffset, limit: 50, has_detail: true,
-        }));
-        const rows = Array.isArray(data?.items) ? data.items : [];
-        for (const row of rows) {
-          const detail = asObject(row?.video_detail) ? row.video_detail : {};
-          const video = asObject(detail.video_data) ? detail.video_data : {};
-          const id = idOf(video.series_id_str || video.series_id || video.book_id_str || video.book_id
-            || detail.series_id_str || detail.series_id || detail.book_id_str || detail.book_id
-            || row?.series_id_str || row?.series_id || row?.book_id_str || row?.book_id);
-          if (!isId(id)) continue;
-          const card = seriesCard(id, { ...row, ...detail, ...video }, cleanText, cleanCover);
-          const itemId = idOf(row?.item_id_str || row?.item_id || row?.book_id_str || row?.book_id) || id;
-          const bookType = Math.max(1, Math.floor(Number(row?.book_type ?? detail.book_type ?? video.book_type) || 2));
-          const contentType = Math.max(1, Math.floor(Number(row?.content_type ?? detail.content_type ?? video.content_type) || 1));
-          items.push({
-            ...card,
-            title: card.title || `剧集 ${id}`,
-            itemId,
-            onShelf: false,
-            bookType,
-            contentType,
-            folderMemberships: [{ folderId: folder.id, folderName: folder.name, itemId, contentType, bookType }],
-            folderIds: [folder.id],
-            folderNames: [folder.name],
-            folderId: folder.id,
-            folderName: folder.name,
-          });
-        }
-        if (!isTrue(data?.has_more)) break;
-        const next = Number(data?.next_offset);
-        if (!Number.isSafeInteger(next) || next <= itemOffset) break;
-        itemOffset = next;
+    const count = folders.reduce((sum, folder) => sum + folder.count, 0);
+    const deadline = start + Math.min(120000, Math.max(20000, count ? count * 60 : folders.length * 4000));
+    let cursor = 0;
+    async function worker() {
+      while (cursor < folders.length) {
+        const folder = folders[cursor++];
+        Object.assign(folder, await readFolderDetail(folder, deadline));
       }
     }
-    return items;
+    await Promise.all(Array.from({ length: folders.length > 2 ? 3 : 1 }, worker));
+    return folders;
   }
 
-  async function readFavorites() {
-    const shelfRows = await readShelf();
-    let folderRows = [];
-    let folderError = null;
-    try {
-      folderRows = await readFavoriteFolders();
-    } catch (error) {
-      if (error?.status === 401) throw error;
-      folderError = error;
+  function favoriteItems(snapshot) {
+    const { shelf, folders } = snapshot;
+    latestFavoriteFolders = folders.map(({ id, name, loaded, items }) => ({ id, name, loaded, loadedCount: items.length }));
+    pendingFavorites = folders.some(folder => !folder.loaded) ? snapshot : null;
+    return mergeFavoriteRows(shelf, folders.flatMap(folder => folder.items));
+  }
+
+  async function readFavorites(requireComplete = true) {
+    const [shelf, catalog] = await Promise.allSettled([readShelf(), readFavoriteFolders()]);
+    for (const result of [shelf, catalog]) {
+      if (result.reason?.status === 401) throw result.reason;
     }
-    const merged = mergeFavoriteRows(shelfRows, folderRows);
-    // 书架为空且收藏夹接口非 404/405 失败时如实报错，避免把异常误判为空收藏。
-    if (!merged.length && folderError && ![404, 405].includes(Number(folderError?.status))) {
-      throw folderError;
+    const folders = catalog.value || [];
+    const unavailable = [404, 405].includes(catalog.reason?.status);
+    const folderError = !unavailable && catalog.reason;
+    // 移动、删除及写后确认必须看到全部成员，不能把超时当成收藏已移除。
+    if (shelf.reason && (requireComplete || !folders.some(folder => !folder.loaded || folder.items.length))) throw shelf.reason;
+    if (folderError && (requireComplete || !shelf.value?.length)) throw folderError;
+    if (requireComplete && folders.some(folder => !folder.loaded)) {
+      throw new Error('红果云端收藏未读取完整，请稍后重试');
     }
-    return merged;
+    return favoriteItems({ shelf: shelf.value || [], folders });
+  }
+
+  async function readFavoriteFolder(id) {
+    const snapshot = pendingFavorites;
+    const folder = snapshot?.folders.find(item => item.id === id);
+    if (!folder || folder.loaded) throw new Error('目标收藏夹不存在，请刷新后重试');
+    const result = await readFolderDetail(folder, now() + 60000);
+    if (pendingFavorites !== snapshot) throw new Error('红果云端收藏未读取完整，请稍后重试');
+    folder.loaded = result.loaded;
+    folder.items = result.loaded ? result.items : mergeFavoriteRows(folder.items, result.items);
+    return favoriteItems(snapshot);
   }
 
   async function readLikes() {
@@ -374,7 +424,7 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
   }
 
   const readers = new Map([
-    ['favorite', readFavorites],
+    ['favorite', () => readFavorites(false)],
     ['like', readLikes],
     ['reservation', async () => (await Promise.all([readReservations(false), readReservations(true)])).flat()],
     ['pendingReservations', () => readReservations(false)],
@@ -383,6 +433,7 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
   const writes = new Set();
 
   return {
+    readFavoriteFolder,
     favoriteFolders() {
       return latestFavoriteFolders.map(folder => ({ ...folder }));
     },

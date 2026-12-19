@@ -24,7 +24,7 @@ function listHistory(series, playback) {
     const finalEpisode = item.episodes?.find(entry => Number(entry.vid_index) === total);
     return {
       series_id: item.series_id, series_title: item.series_title, cover: normalizeCoverUrl(item.cover),
-      total, completed: total > 0 && (record.completedEpisodeId
+      total, completed: total > 0 && (record.completedEpisodeId && item.episodes?.length
         ? !!finalEpisode && String(finalEpisode.vid) === record.completedEpisodeId
         : record.completedEpisode === total),
       vid_index: episode?.vid_index || record.vid_index, episode_id: record.episode_id || episode?.vid || '',

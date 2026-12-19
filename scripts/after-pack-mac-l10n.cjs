@@ -45,7 +45,9 @@ exports.default = async function afterPackMacL10n(context) {
 
   if (!fs.existsSync(plistPath)) return;
 
-  for (const [locale, displayName] of Object.entries(LOCALIZED_NAMES)) {
+  const preview = context.packager.appInfo.id === 'io.github.yuangy1995.hongguo.preview';
+  for (const [locale, name] of Object.entries(LOCALIZED_NAMES)) {
+    const displayName = preview ? name + (locale === 'en' ? ' Preview' : name === '紅果短劇' ? '預覽' : '预览') : name;
     const lprojDir = path.join(resourcesPath, `${locale}.lproj`);
     fs.mkdirSync(lprojDir, { recursive: true });
     const stringsContent = [

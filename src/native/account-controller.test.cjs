@@ -41,6 +41,7 @@ test('account controller scopes resume positions and registers the existing IPC 
     cancelLogin() {},
   };
   const entries = [{ series_id: '1000001', series_title: 'Fixture', episodes: [{ vid: 'v1', vid_index: 1 }] }];
+  const fullEntry = entries[0];
   const controller = createAccountController({
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     app: { getPath: () => '/fixture' },
@@ -57,9 +58,9 @@ test('account controller scopes resume positions and registers the existing IPC 
       return service;
     },
     safeMessage: error => error.message,
-    hongguo: { fetchEpisodeList: async () => entries[0] },
+    hongguo: { fetchEpisodeList: async () => fullEntry },
     getSeriesRegistry: () => entries,
-    upsertSeriesRegistry: () => entries[0],
+    upsertSeriesRegistry: entry => { entries[0] = entry; return entry; },
     saveSeriesRegistry() {},
     navigateToPlayer: value => { navigation = value; return { success: true }; },
     send: (...value) => sent.push(value),
@@ -74,6 +75,10 @@ test('account controller scopes resume positions and registers the existing IPC 
   assert.deepEqual(navigation, { seriesId: '1000001', vidIndex: 1, resume: true });
   assert.deepEqual(controller.takeResumePosition('1000001'), { episode_id: 'v1', vid_index: 1, currentTime: 12, updatedAt: 1 });
   assert.equal(controller.takeResumePosition('1000001'), null);
+  entries[0] = { ...fullEntry, episodes: [], total: 1 };
+  assert.deepEqual(await handlers.get('play-account-history')({}, '1000001'), { success: true });
+  assert.equal(controller.takeResumePosition('1000001').episode_id, 'v1');
+  assert.equal((await handlers.get('get-account-folder-favorites')({}, 'stale', '7')).success, false);
   assert.equal((await handlers.get('start-account-login')({})).success, true);
   assert.equal(partitionProxied, 1);
   assert.ok(partitionCleared >= 1, 'starting a new login must clear the dedicated partition cookies');

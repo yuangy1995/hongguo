@@ -135,3 +135,59 @@ test('preload text export subscription removes its own listener', () => {
   emitter.emit('text-export-done', {}, { requestId: 'one' });
   assert.equal(calls, 1);
 });
+
+test('unchecked text export does not auto-download danmaku or comments sidecars', async t => {
+  const h = fixture(t);
+  const result = await h.handlers['hongguo-download-batch']({}, payload({
+    export: { danmaku: false, comments: false, reviews: false },
+  }));
+  await flush();
+  assert.equal(result.success, true);
+  assert.equal(result.exportRequested, false);
+  assert.equal(h.calls.length, 0);
+  const mainSource = fs.readFileSync(source, 'utf8');
+  assert.doesNotMatch(mainSource, /download_save_extras/);
+  assert.doesNotMatch(mainSource, /saveOfflineExtras\s*\(/);
+});
+
+test('checked text export updates task offline extra flags when sidecar files exist', async t => {
+  const h = fixture(t, async options => {
+    const savePath = options.episodes[0].savePath;
+    const stem = savePath.replace(/\.mp4$/i, '');
+    fs.mkdirSync(path.dirname(savePath), { recursive: true });
+    fs.writeFileSync(`${stem}.danmaku.json`, JSON.stringify({ items: [{ text: 'hi' }] }), 'utf8');
+    return { danmaku: { ok: 1, fail: 0, skipped: 0, partial: 0 } };
+  });
+  const result = await h.handlers['hongguo-download-batch']({}, payload({
+    export: { danmaku: true, comments: false, reviews: false },
+  }));
+  await flush();
+  assert.equal(result.success, true);
+  assert.equal(result.exportRequested, true);
+  assert.equal(h.run('downloadTasks[0].hasDanmaku'), true);
+  assert.equal(h.run('downloadTasks[0].hasComments'), false);
+});
+
+test('offline extras require a completed matching task and both exported identifiers', async t => {
+  const h = fixture(t);
+  const file = path.join(h.root, 'episode.mp4');
+  fs.writeFileSync(file, Buffer.alloc(120000));
+  h.context.offlinePath = file;
+  h.run("downloadTasks = [{ status: 'completed', savePath: offlinePath, fileIdentity: readFileIdentity(offlinePath), hongguoInfo: { series_id: '" + sid + "', vid: '" + vid + "' } }]");
+  for (const kind of ['comments', 'danmaku']) {
+    const options = { seriesId: sid, preferOffline: true, localPath: file, [kind === 'comments' ? 'episodeId' : 'vid']: vid };
+    const sidecar = file.replace(/\.mp4$/, `.${kind}.json`);
+    const doc = { kind, series_id: sid, episode_id: vid, items: [{ text: 'offline' }] };
+    fs.writeFileSync(sidecar, JSON.stringify(doc));
+    const result = await h.handlers[`get-episode-${kind}`]({}, options);
+    assert.equal(result.offline, true);
+    assert.equal(result.series_id, sid);
+    assert.equal(result.episode_id, vid);
+    assert.equal(result.has_more, false);
+    for (const override of [{ series_id: 'wrong' }, { episode_id: 'wrong' }]) {
+      fs.writeFileSync(sidecar, JSON.stringify({ ...doc, ...override }));
+      const fallback = await h.context.withOfflineExtras(options, kind, () => null);
+      assert.equal(fallback, null);
+    }
+  }
+});

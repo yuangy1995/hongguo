@@ -77,10 +77,12 @@ if (process.argv[2] !== 'main') {
       assert.equal(select(ui).props.value, 'compat');
       assert.equal(storage.get('hongguo:online-quality'), 'compat');
       assert.equal(ui.prepares.at(-1).quality, 'auto', 'do not request HEVC-only 1080 tier');
+      assert.equal(ui.prepares.at(-1).preferH264, true);
       ui.metadata(); await ui.flush();
       assert.equal(ui.media.currentTime, 24); assert.equal(ui.media.paused, true);
       await ui.media.play(); await ui.flush();
       assert.equal(ui.prepares.filter(p => p.prefetch).at(-1).quality, 'auto');
+      assert.equal(ui.prepares.filter(p => p.prefetch).at(-1).preferH264, true);
       ui.episode(2); await ui.flush();
       assert.equal(select(ui).props.value, 'compat'); assert.equal(ui.transcodes.length, 0);
     } finally { ui.unmount(); }
@@ -103,6 +105,26 @@ if (process.argv[2] !== 'main') {
       assert.equal(ui.find(n => n.type === 'video').props.src, 'file:///compatible.mp4');
       ui.metadata(); await ui.flush(); ui.episode(2); await ui.flush();
       assert.equal(ui.transcodes.length, 2, 'next episode uses the same proactive path');
+    } finally { ui.unmount(); }
+  });
+  for (const failure of ['response', 'throw']) await check(`missing transcode tool retries the original HEVC stream with software decoding (${failure})`, async () => {
+    const storage = new Map([['hongguo:online-quality', 'compat']]);
+    const ui = mount({ storage, props: { target: { seriesId: 'A', vidIndex: 1, ts: 1 } },
+      prepare: async () => ({ success: true, url: 'hongguo-stream://hevc', codec: 'bytevc1' }),
+      transcode: async () => {
+        if (failure === 'throw') throw new Error('未找到 ffmpeg');
+        return { success: false, code: 'LOCAL_MEDIA_TOOL_ERROR' };
+      } });
+    try {
+      await ui.flush();
+      const video = ui.find(n => n.type === 'video');
+      assert.equal(video.props.src, 'hongguo-stream://hevc');
+      assert.ok(video.props.videoRef, 'uses software adapter');
+      assert.equal(ui.transcodes.length, 1);
+      assert.equal(ui.prepares.length, 1);
+      assert.equal(storage.has('hongguo:software-decode'), false, 'temporary fallback keeps saved preference');
+      ui.metadata(); await ui.flush();
+      assert.equal(ui.media.paused, false);
     } finally { ui.unmount(); }
   });
   await check('old computer mode respects disabled automatic conversion and retains downloaded originals', async () => {
@@ -151,6 +173,7 @@ if (process.argv[2] !== 'main') {
       assert.match(text(select(ui)), /1080[Pp]/);
       ui.metadata(); await ui.flush();
       assert(ui.prepares.some(p => p.prefetch && p.quality === '1080p'));
+      assert.ok(ui.prepares.every(p => p.preferH264 === false));
     } finally { ui.unmount(); }
   });
   for (const failure of ['response', 'throw']) await check(`${failure} 1080 preparation failure automatically selects 720 without downloading`, async () => {

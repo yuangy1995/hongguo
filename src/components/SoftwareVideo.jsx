@@ -13,15 +13,20 @@ const loadPlayer = async () => {
   return (await playerModule).default;
 };
 
-export default function SoftwareVideo({ videoRef, src, extension = 'mp4', onBeforeDestroy, ...props }) {
+export default function SoftwareVideo({ videoRef, src, extension = 'mp4', softBackend, onBackendChange, onBeforeDestroy, ...props }) {
   const elementRef = useRef(null);
   const controller = useRef(null);
   const onBeforeDestroyRef = useRef(onBeforeDestroy);
+  const onBackendChangeRef = useRef(onBackendChange);
   onBeforeDestroyRef.current = onBeforeDestroy;
+  onBackendChangeRef.current = onBackendChange;
   useLayoutEffect(() => {
     const video = elementRef.current;
     videoRef.current = video;
-    controller.current = attachSoftwareVideo(video, loadPlayer, new URL('software', document.baseURI).href.replace(/\/$/, ''));
+    controller.current = attachSoftwareVideo(video, loadPlayer, new URL('software', document.baseURI).href.replace(/\/$/, ''), {
+      backend: softBackend,
+      onBackendChange: (backend, reason) => onBackendChangeRef.current?.(backend, reason),
+    });
     return () => {
       // Save the decoder-clock position before destroy removes the currentTime accessor.
       onBeforeDestroyRef.current?.();
@@ -29,7 +34,7 @@ export default function SoftwareVideo({ videoRef, src, extension = 'mp4', onBefo
       controller.current = null;
       if (videoRef.current === video) videoRef.current = null;
     };
-  }, [videoRef]);
-  useLayoutEffect(() => { controller.current.load(src, extension); }, [src, extension]);
+  }, [videoRef, softBackend]);
+  useLayoutEffect(() => { controller.current.load(src, extension); }, [src, extension, videoRef, softBackend]);
   return <video {...props} ref={elementRef} />;
 }

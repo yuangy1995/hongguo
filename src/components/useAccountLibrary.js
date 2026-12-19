@@ -62,7 +62,7 @@ export default function useAccountLibrary() {
     setLists(previous => ({ ...previous, [kind]: { ...(previous[kind] || EMPTY_ACCOUNT_LIST), ...change } }));
   }, []);
 
-  const refresh = useCallback(async (kind, force = true) => {
+  const refresh = useCallback(async (kind, force = true, folderId = '') => {
     const session = current.current;
     const writeKind = kind === 'pendingReservations' ? 'reservation' : kind;
     if (!session.id || session.writes.has(writeKind) || session.requests.has(kind)) return;
@@ -70,9 +70,11 @@ export default function useAccountLibrary() {
     const request = {};
     session.requests.set(kind, request);
     const valid = () => session === current.current && session.requests.get(kind) === request;
-    updateList(kind, { busy: true, error: '' });
+    updateList(kind, { busy: true, error: '', loadingFolder: folderId });
     try {
-      const result = await api.getAccountLibrary(session.id, kind);
+      const result = kind === 'favorite' && folderId && api.getAccountFolderFavorites
+        ? await api.getAccountFolderFavorites(session.id, folderId)
+        : await api.getAccountLibrary(session.id, kind);
       if (!valid()) return;
       if (!result?.success || !Array.isArray(result.items)) throw new Error(result?.error || '云端列表读取失败，请重试');
       session.updatedAt.set(kind, Date.now());
@@ -80,10 +82,11 @@ export default function useAccountLibrary() {
         items: result.items,
         ...(Array.isArray(result.folders) ? { folders: result.folders } : {}),
         loaded: true,
+        loadingFolder: '',
         busy: false,
       });
     } catch (error) {
-      if (valid()) updateList(kind, { busy: false, error: error.message || '云端列表读取失败，请重试' });
+      if (valid()) updateList(kind, { busy: false, loadingFolder: '', error: error.message || '云端列表读取失败，请重试' });
     } finally {
       if (valid()) session.requests.delete(kind);
     }
@@ -116,7 +119,7 @@ export default function useAccountLibrary() {
     session.writes.add(kind);
     session.requests.delete(kind);
     if (updatesPending) session.requests.delete('pendingReservations');
-    updateList(kind, { busy: true, error: '' });
+    updateList(kind, { busy: true, error: '', loadingFolder: '' });
     try {
       const result = await api.changeAccountLibrary(session.id, movingFolder ? {
         kind, action: 'moveFolder', seriesId: item.id, targetFolderId: String(targetFolderId || ''),

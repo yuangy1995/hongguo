@@ -21,7 +21,7 @@ class Window extends EventEmitter {
     super(); this.options = options; this.bounds = { x: 100, y: 100, width: options.width, height: options.height };
     Window.current = this; this.contentView = new View();
     this.webContents = new EventEmitter();
-    Object.assign(this.webContents, { mainFrame: { url: pathToFileURL(path.join(path.dirname(file), 'dist-react/index.html')).href }, setWindowOpenHandler: fn => { this.openHandler = fn; }, send() {}, loadFile() {}, setZoomFactor: value => { this.zoomFactor = value; } });
+    Object.assign(this.webContents, { isDestroyed: () => false, mainFrame: { url: pathToFileURL(path.join(path.dirname(file), 'dist-react/index.html')).href }, setWindowOpenHandler: fn => { this.openHandler = fn; }, send() {}, loadFile() {}, setZoomFactor: value => { this.zoomFactor = value; } });
   }
   isDestroyed() { return false; }
   getContentSize() { return [this.bounds.width, this.bounds.height]; }

@@ -47,7 +47,13 @@ function fixture({ web = true, api = false, app = false, blockedVids = [], html 
       : name === './openhongguo-source' ? { fetchPlayUrlSingle: async () => { throw Error('openhongguo unavailable'); } }
       : require(name.startsWith('.') ? path.join(path.dirname(sourcePath), name) : name),
     Date: class extends Date { static now() { return now; } },
-    setTimeout: (fn, ms) => { if (ms === 600) return setTimeout(fn, 0); state.waits++; fn(); },
+    setTimeout: (fn, ms) => {
+      // Keep the delayed fallback alive even when production calls unref().
+      if (ms === 600) return { timer: setTimeout(fn, 0) };
+      state.waits++;
+      fn();
+    },
+    clearTimeout: handle => clearTimeout(handle?.timer ?? handle),
     console: { warn() {}, log() {} },
   };
   vm.runInNewContext(source, context, { filename: sourcePath });

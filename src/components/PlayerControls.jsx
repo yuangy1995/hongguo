@@ -17,7 +17,7 @@ const formatTime = seconds => {
 const Icon = ({ children }) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{t(children)}</svg>;
 const PLAYBACK_RATES = Array.from({ length: 16 }, (_, index) => (index + 1) / 4);
 
-export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, cachedEpisodeIndexes, onEpisodeMenuOpen, onEpisodeDownload, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onControlsHiddenChange, immersive = false, seriesLocked = false, onToggleSeriesLock, sleepTimer = null, onSleepTimerChange, onScreenshot, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange }) {
+export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, holdSpeedActive = false, rate, onRateChange, onSeek, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, lightsOff = false, onToggleLightsOff, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, cachedEpisodeIndexes, onEpisodeMenuOpen, onEpisodeDownload, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onControlsHiddenChange, immersive = false, seriesLocked = false, onToggleSeriesLock, sleepTimer = null, onSleepTimerChange, onScreenshot, seriesSkip = { intro: 0, outro: 0 }, onSeriesSkipChange }) {
   const languageKey = useLanguage();
   const controlsIdleMs = immersive ? 2500 : 1000;
   const [media, setMedia] = useState({ paused: true, ended: false, time: 0, duration: 0, muted: false, volume: 1 });
@@ -44,7 +44,9 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const [danmakuHeight, setDanmakuHeight] = useState(300);
   const [menuHeight, setMenuHeight] = useState(240);
   const [controlsHidden, setControlsHidden] = useState(false);
-  useEffect(() => { onControlsHiddenChange?.(controlsHidden); }, [controlsHidden, onControlsHiddenChange]);
+  const explicitPlayKeyAtRef = useRef(-Infinity);
+  const effectiveControlsHidden = holdSpeedActive || controlsHidden;
+  useEffect(() => { onControlsHiddenChange?.(effectiveControlsHidden); }, [effectiveControlsHidden, onControlsHiddenChange]);
   const controlsRef = useRef(null);
   const menuRef = useRef(null);
   const menuButtonRef = useRef(null);
@@ -113,6 +115,18 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   }, [windowFill, onWindowFill, floating, stageRef]);
 
   useEffect(() => {
+    if (!holdSpeedActive) return;
+    explicitPlayKeyAtRef.current = -Infinity;
+    idleDeadlineRef.current = 0;
+    setMenuOpen(false);
+    setDanmakuOpen(false);
+    setSelectionPanel(null);
+    setControlsHidden(true);
+    const stageDocument = stageRef.current?.ownerDocument || document;
+    if (controlsRef.current?.contains(stageDocument.activeElement)) stageDocument.activeElement.blur?.();
+  }, [holdSpeedActive, stageRef]);
+
+  useEffect(() => {
     const stage = stageRef.current;
     const stageDocument = stage?.ownerDocument || document;
     const stageWindow = stageDocument.defaultView || window;
@@ -134,7 +148,13 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
         timer = setTimeout(hide, Math.max(0, idleDeadlineRef.current - Date.now()));
       }
     };
-    const reveal = () => { clearTimeout(pauseTimer); idleDeadlineRef.current = Date.now() + controlsIdleMs; setControlsHidden(false); scheduleHide(); };
+    const reveal = () => {
+      if (holdSpeedActive) return;
+      clearTimeout(pauseTimer);
+      idleDeadlineRef.current = Date.now() + controlsIdleMs;
+      setControlsHidden(false);
+      scheduleHide();
+    };
     const onPointerLeave = () => { pointerRef.current = null; clearTimeout(timer); hide(); };
     const onKey = event => {
       const physicalKey = event.code || event.key;
@@ -146,7 +166,16 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
       const key = shortcutKey(event);
       const action = key && SHORTCUT_ACTIONS.find(item => shortcuts[item.id] === key);
       if (!action) return;
-      if (action.id === 'play') { reveal(); return; }
+      if (action.id === 'play') {
+        if (shortcuts.holdSpeed === key) {
+          // Shared Space key separates short tap (play/pause) from long hold (pure 2x):
+          // avoid flashing controls on keydown while still revealing immediately when paused.
+          if (event.type === 'keydown' && !event.repeat) explicitPlayKeyAtRef.current = Date.now();
+          return;
+        }
+        reveal();
+        return;
+      }
       if (event.type === 'keydown') {
         navigationKeysRef.current.add(physicalKey);
         // Keyboard-only playback actions must not extend pointer inactivity.
@@ -178,14 +207,24 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
     const onBlur = () => { navigationKeysRef.current.clear(); stopDrag(); onPointerLeave(); };
     stageWindow.addEventListener('blur', onBlur);
     // Source changes and automatic handoffs are not user activity.
-    if (menuOpen || danmakuOpen || selectionPanel || (!continuing && !available)) reveal();
+    if (holdSpeedActive) {
+      idleDeadlineRef.current = 0;
+      setControlsHidden(true);
+    } else if (menuOpen || danmakuOpen || selectionPanel || (!continuing && !available)) reveal();
     else if (!continuing && media.paused && !(media.ended && autoContinue)) {
       // A native pause can precede ended; explicit key/click pauses already reveal immediately.
-      if (autoContinue && controlsHidden) pauseTimer = setTimeout(() => {
+      const explicitPlayKey = Date.now() - explicitPlayKeyAtRef.current <= 1000;
+      if (autoContinue && controlsHidden && !explicitPlayKey) pauseTimer = setTimeout(() => {
         if (videoRef.current?.paused && !videoRef.current.ended) reveal();
       }, 120);
-      else reveal();
-    } else scheduleHide();
+      else {
+        explicitPlayKeyAtRef.current = -Infinity;
+        reveal();
+      }
+    } else {
+      explicitPlayKeyAtRef.current = -Infinity;
+      scheduleHide();
+    }
     return () => {
       clearTimeout(timer);
       clearTimeout(pauseTimer);
@@ -200,7 +239,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
       stageWindow.removeEventListener('pointercancel', stopDrag);
       stageWindow.removeEventListener('blur', onBlur);
     };
-  }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, menuOpen, danmakuOpen, selectionPanel, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
+  }, [portrait, expanded, available, media.paused, media.ended, continuing, autoContinue, holdSpeedActive, menuOpen, danmakuOpen, selectionPanel, source, floating, stageRef, shortcuts, controlsIdleMs, episodesOpen]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -415,7 +454,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
   const episodeButtons = episodeMemoRef.current.value;
 
   return (
-    <div className={`player-controls ${immersive ? 'player-controls-immersive' : ''} ${controlsHidden ? 'controls-hidden' : ''}`} role="group" aria-label={t("视频播放控制")}>
+    <div className={`player-controls ${immersive ? 'player-controls-immersive' : ''} ${effectiveControlsHidden ? 'controls-hidden' : ''}`} role="group" aria-label={t("视频播放控制")}>
       {expanded && <div className="player-now-playing" aria-label={t("当前播放信息")}>
         <div className="player-now-title"><strong title={seriesTitle}>{(seriesTitle || t('正在播放'))}</strong><span>{t("第 {0} 集", [currentIndex])}</span></div>
         <div className="player-now-meta">{t(formatQualityMeta(media.width, media.height))}</div>

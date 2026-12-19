@@ -1,12 +1,72 @@
+const SOFT_BACKEND_KEY = 'hongguo.softBackend';
+const WEBCODECS_CACHE_KEY = 'hongguo.hevc.webcodecs';
+export const SOFT_BACKENDS = ['auto', 'webcodecs', 'wasm'];
+
+export function normalizeSoftBackend(value) {
+  return SOFT_BACKENDS.includes(value) ? value : 'auto';
+}
+
+function defaultStorage() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readHevcWebCodecsCache(storage = defaultStorage()) {
+  try {
+    const raw = storage?.getItem?.(WEBCODECS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && (parsed.status === 'ok' || parsed.status === 'bad')) return parsed;
+  } catch {}
+  return null;
+}
+
+export function writeHevcWebCodecsCache(status, reason = '', storage = defaultStorage()) {
+  try {
+    if (!status) {
+      storage?.removeItem?.(WEBCODECS_CACHE_KEY);
+      return null;
+    }
+    const entry = { status, reason: String(reason || ''), updatedAt: Date.now() };
+    storage?.setItem?.(WEBCODECS_CACHE_KEY, JSON.stringify(entry));
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSoftBackend({
+  preference,
+  hasWebCodecs = typeof VideoDecoder !== 'undefined',
+  storage = defaultStorage(),
+} = {}) {
+  if (preference == null) {
+    try { preference = storage?.getItem?.(SOFT_BACKEND_KEY); } catch {}
+  }
+  const pref = normalizeSoftBackend(preference);
+  if (pref === 'wasm') return 'wasm';
+  if (!hasWebCodecs) return 'wasm';
+  if (pref === 'webcodecs') return 'webcodecs';
+  const cached = readHevcWebCodecsCache(storage);
+  if (cached?.status === 'bad') return 'wasm';
+  return 'webcodecs';
+}
+
 // Feed decoded frames/audio to a real video element, so fullscreen, PiP and frame capture still work.
-export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
+export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl, options = {}) {
   const nativePlay = video.play.bind(video), nativePause = video.pause.bind(video);
   const removeAttribute = video.removeAttribute.bind(video);
+  const storage = options.storage ?? defaultStorage();
+  const hasWebCodecs = typeof options.hasWebCodecs === 'boolean' ? options.hasWebCodecs : (typeof VideoDecoder !== 'undefined');
   // StrictMode re-runs layout effects on the same element; clear a previous destroy flag
   // so the fresh adapter can persist positions again.
   try { delete video.__softwareDestroyed; } catch {}
   let session, source = '', rate = video.playbackRate || 1, seeking = false, ended = false, error = null;
   let destroyed = false, desiredPlayback = false, playPromise, playIntent = 0;
+  let activeBackend = resolveSoftBackend({ preference: options.backend, hasWebCodecs, storage });
   const emit = name => video.dispatchEvent(new Event(name));
   const current = state => !destroyed && session === state && !state?.failed;
   const bounded = promise => {
@@ -24,15 +84,6 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
     if (state) state.operations = pending.catch(() => {});
     return pending;
   };
-  const fail = (state, reason) => {
-    if (!current(state)) return;
-    state.position = video.currentTime;
-    state.failed = true;
-    desiredPlayback = false; playIntent++; nativePause();
-    release(state);
-    error = { code: 3, message: reason?.message || '软件解码失败，请切回自动解码或尝试转码播放' };
-    emit('error');
-  };
   const release = state => {
     if (!state) return;
     if (state.released) return state.released;
@@ -40,13 +91,48 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
     state.released = state.player ? bounded(state.player.destroy()).catch(() => {}) : Promise.resolve();
     return state.released;
   };
-  const load = (nextSource, extension = 'mp4') => {
+  const fail = (state, reason) => {
+    if (!current(state)) return;
+    const resumePosition = video.currentTime;
+    const shouldResume = desiredPlayback;
+    if (state.backend === 'webcodecs') {
+      state.failed = true;
+      const msg = reason?.message || 'WebCodecs 解码失败';
+      // Decoder errors can contain source addresses. Only persist the backend verdict.
+      writeHevcWebCodecsCache('bad', 'WebCodecs 解码失败', storage);
+      activeBackend = 'wasm';
+      options.onBackendChange?.('wasm', msg);
+      load(state.source, state.ext, {
+        forceBackend: 'wasm', resumeAt: resumePosition || state.resumeAt,
+        autoPlay: shouldResume, preserveMetadata: state.loaded,
+      });
+      return;
+    }
+    state.position = resumePosition;
+    state.failed = true;
+    desiredPlayback = false; playIntent++; nativePause();
+    release(state);
+    error = { code: 3, message: reason?.message || '软件解码失败，请切回自动解码或尝试转码播放' };
+    emit('error');
+  };
+  const load = (nextSource, extension = 'mp4', loadOpts = {}) => {
     source = nextSource || '';
     const ext = extension || 'mp4';
-    desiredPlayback = false; playIntent++; ended = false; error = null; seeking = false; playPromise = null;
+    const backend = loadOpts.forceBackend || resolveSoftBackend({ preference: options.backend, hasWebCodecs, storage });
+    activeBackend = backend;
+    desiredPlayback = Boolean(loadOpts.autoPlay); playIntent++; ended = false; error = null; seeking = false; playPromise = null;
     nativePause(); video.srcObject = null;
     const previous = session;
-    const state = session = { source, ext, player: null, stream: null };
+    const state = session = {
+      source,
+      ext,
+      backend,
+      player: null,
+      stream: null,
+      position: loadOpts.resumeAt,
+      resumeAt: loadOpts.resumeAt ?? null,
+      markedOk: false,
+    };
     const released = release(previous);
     emit('emptied');
     state.ready = bounded((async () => {
@@ -55,12 +141,18 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
       const AVPlayer = await loadPlayer();
       if (!current(state)) return;
       state.stream = new MediaStream();
+      const useWebCodecs = backend === 'webcodecs';
       const player = state.player = new AVPlayer({ container: state.stream, wasmBaseUrl,
-        enableHardware: false, enableWebCodecs: false, enableWebGPU: false,
+        enableHardware: useWebCodecs, enableWebCodecs: useWebCodecs, enableWebGPU: false,
         enableWorker: true, checkUseMSE: () => false });
       let lastTimeEmit = 0;
       player.on('time', () => {
         if (!current(state)) return;
+        if (useWebCodecs && !state.markedOk) {
+          state.markedOk = true;
+          writeHevcWebCodecsCache('ok', 'webcodecs verified', storage);
+          options.onBackendChange?.('webcodecs', '');
+        }
         if (desiredPlayback && !video.paused && !seeking) state.position = null;
         const now = Date.now();
         if (now - lastTimeEmit >= 200) {
@@ -81,13 +173,16 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
       if (!current(state)) { release(state); return; }
       state.duration = Number(player.getDuration()) / 1000;
       state.loaded = true;
-      emit('durationchange'); emit('loadedmetadata');
+      emit('durationchange');
+      if (!loadOpts.preserveMetadata) emit('loadedmetadata');
+      if (loadOpts.autoPlay && desiredPlayback && current(state)) video.play().catch(() => {});
     })());
     state.ready.catch(reason => fail(state, reason));
   };
   const descriptors = {
     src: { get: () => source, set: value => { source = value || ''; } },
     currentSrc: { get: () => session?.source || '' },
+    softBackend: { get: () => activeBackend },
     duration: { get: () => session?.duration || 0 },
     currentTime: { get: () => session?.position ?? (session?.loaded ? Number(session.player.currentTime) / 1000 : 0), set: value => {
       if (!Number.isFinite(value) || value < 0) return;
@@ -149,7 +244,7 @@ export function attachSoftwareVideo(video, loadPlayer, wasmBaseUrl) {
   };
   for (const descriptor of Object.values(descriptors)) descriptor.configurable = true;
   Object.defineProperties(video, descriptors);
-  return { load, destroy() {
+  return { load, getBackend: () => activeBackend, destroy() {
     destroyed = true; desiredPlayback = false;
     // Player persists the position after unmount; once these accessors are removed the
     // element falls back to its native (media-free) clock, so flag the transition first.

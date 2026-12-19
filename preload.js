@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rollbackSourcePack: () => ipcRenderer.invoke('rollback-source-pack'),
   getPlaybackSourceOrder: () => ipcRenderer.invoke('get-playback-source-order'),
   setPlaybackSourceOrder: order => ipcRenderer.invoke('set-playback-source-order', order),
+  testPlaybackSource: sourceId => ipcRenderer.invoke('test-playback-source', sourceId),
   onSourcePackStatus: cb => {
     const listener = (_event, status) => cb(status);
     ipcRenderer.on('source-pack-status', listener);
@@ -101,12 +102,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeWatchHistory: (seriesId) => ipcRenderer.invoke('remove-watch-history', seriesId),
   cleanupWatchedEpisode: (seriesId, vidIndex, episodeId) => ipcRenderer.invoke('cleanup-watched-episode', seriesId, vidIndex, episodeId),
   rescanDownloads: () => ipcRenderer.invoke('rescan-downloads'),
+  relinkDownloads: customDir => ipcRenderer.invoke('relink-downloads', customDir),
+  diagnoseLocalPlay: () => ipcRenderer.invoke('diagnose-local-play'),
+  openFirewallSettings: () => ipcRenderer.invoke('open-firewall-settings'),
 
   // 在线播放（内存或临时磁盘缓存 + 自定义流协议）
   prepareOnlinePlay: (payload) => ipcRenderer.invoke('prepare-online-play', payload),
   promoteOnlinePlay: (payload) => ipcRenderer.invoke('promote-online-play', payload),
   releaseOnlinePlay: (payload) => ipcRenderer.invoke('release-online-play', payload),
   onlineCacheStatus: () => ipcRenderer.invoke('online-cache-status'),
+  getMediaStreamStats: () => ipcRenderer.invoke('media-stream-stats'),
   discoverCastDevices: () => ipcRenderer.invoke('discover-cast-devices'),
   startCasting: payload => ipcRenderer.invoke('start-casting', payload),
   controlCasting: action => ipcRenderer.invoke('control-casting', action),
@@ -123,6 +128,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   promoteTranscodeForPlayback: (payload) => ipcRenderer.invoke('promote-transcode-for-playback', payload),
   cancelTranscodeForPlayback: (payload) => ipcRenderer.invoke('cancel-transcode-for-playback', payload),
   compatCacheStatus: () => ipcRenderer.invoke('compat-cache-status'),
+  checkCompatCache: payload => ipcRenderer.invoke('check-compat-cache', payload),
   clearCompatCache: () => ipcRenderer.invoke('clear-compat-cache'),
   onTranscodeProgress: (cb) => {
     const listener = (_e, data) => cb(data);
@@ -188,6 +194,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 红果账号和云端观看记录
   getAccountStatus: () => ipcRenderer.invoke('get-account-status'),
   getAccountLibrary: (sessionId, kind) => ipcRenderer.invoke('get-account-library', sessionId, kind),
+  getAccountFolderFavorites: (sessionId, folderId) => ipcRenderer.invoke('get-account-folder-favorites', sessionId, folderId),
   changeAccountLibrary: (sessionId, change) => ipcRenderer.invoke('change-account-library', sessionId, change),
   openAccountWebLogin: () => ipcRenderer.invoke('open-account-web-login'),
   startAccountLogin: () => ipcRenderer.invoke('start-account-login'),
@@ -253,6 +260,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 设置
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getWindowLayout: () => ipcRenderer.invoke('get-window-layout'),
+  onWindowLayoutChanged: cb => {
+    const listener = (_event, mode) => cb(mode);
+    ipcRenderer.on('window-layout-changed', listener);
+    return () => ipcRenderer.removeListener('window-layout-changed', listener);
+  },
   setWindowLayout: (mode) => ipcRenderer.invoke('set-window-layout', mode),
   setWindowButtonsVisible: (visible) => ipcRenderer.invoke('set-window-buttons-visible', visible),
   changeWindowZoom: (direction) => ipcRenderer.invoke('change-window-zoom', direction),

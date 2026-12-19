@@ -5,6 +5,32 @@ const ITEM_TIMEOUT = 10 * 1000;
 const GROUP_CONCURRENCY = 2;
 const EPISODE_CONCURRENCY = 2;
 const SCOPES = new Set(['all', 'latest', 'unfinished', 'skip-completed-low']);
+const STALE_STORE_LIMIT_RE = /本地记录超过\s*\d+\s*MB\s*上限/;
+
+function isStaleStoreLimitError(message) {
+  return typeof message === 'string' && STALE_STORE_LIMIT_RE.test(message);
+}
+
+function clearStaleStoreLimitErrors(playbackMap) {
+  if (!playbackMap || typeof playbackMap !== 'object') return false;
+  let cleaned = false;
+  for (const record of Object.values(playbackMap)) {
+    if (!record || typeof record !== 'object') continue;
+    const staleEpisode = isStaleStoreLimitError(record.lastEpisodeCheckError);
+    const staleCheck = isStaleStoreLimitError(record.lastCheckError);
+    if (staleEpisode || staleCheck) {
+      if (staleEpisode) {
+        record.lastEpisodeCheckError = '';
+        record.lastCheckedAt = 0;
+      }
+      if (staleCheck) {
+        record.lastCheckError = '';
+      }
+      cleaned = true;
+    }
+  }
+  return cleaned;
+}
 
 function createHistoryService({
   ipcMain,
@@ -26,7 +52,13 @@ function createHistoryService({
   const itemChecks = new Map();
 
   function rows() {
-    return watchHistory.listHistory(getSeriesRegistry(), store.getPlayback());
+    const playback = store.getPlayback();
+    if (clearStaleStoreLimitErrors(playback)) {
+      try {
+        store.updatePlayback(map => { clearStaleStoreLimitErrors(map); });
+      } catch {}
+    }
+    return watchHistory.listHistory(getSeriesRegistry(), playback);
   }
 
   function options(value) {
@@ -84,6 +116,37 @@ function createHistoryService({
     }));
   }
 
+  function syncCheckedSeries(series, fresh) {
+    const total = fresh.episodes.length;
+    const cached = series.episodes?.length || 0;
+    try {
+      if (series.dismissed || series.forgotten || !cached) {
+        // 只补足摘要，不让后台检查恢复已移除或瘦身后的分集。
+        const changes = {};
+        if (total > (Number(series.total) || 0)) changes.total = total;
+        if (!series.series_title && fresh.series_title) changes.series_title = fresh.series_title;
+        if (!series.cover && fresh.cover) changes.cover = fresh.cover;
+        if (!Object.keys(changes).length) return;
+        const registry = getSeriesRegistry();
+        const index = registry.indexOf(series);
+        if (index < 0) return;
+        registry[index] = { ...series, ...changes, updatedAt: Date.now() };
+        try { saveSeriesRegistry(); }
+        catch (error) { registry[index] = series; throw error; }
+      } else if (total > cached) {
+        const registry = getSeriesRegistry();
+        const index = registry.indexOf(series);
+        try { upsertSeriesRegistry(fresh, { bindPlayback: false }); }
+        catch (error) {
+          if (index >= 0 && registry[index]?.series_id === series.series_id) registry[index] = series;
+          throw error;
+        }
+      }
+    } catch (error) {
+      console.warn('[History] 同步剧库分集缓存失败:', safeErrorText(error.message));
+    }
+  }
+
   async function checkRow(row, runDeadline) {
     const sid = String(row.series_id);
     if (itemChecks.has(sid)) return itemChecks.get(sid);
@@ -104,19 +167,11 @@ function createHistoryService({
           next.lastSequelCheckError = '';
           next.lastCheckError = '';
           newEpisodes = next.knownTotal > (previousRecord.knownTotal ?? currentSeries.total ?? currentSeries.episodes?.length ?? 0);
-          if (fresh.episodes.length >= (currentSeries.episodes?.length || 0)) {
-            const wasDismissed = currentSeries.dismissed === true;
-            const wasForgotten = currentSeries.forgotten === true;
-            upsertSeriesRegistry(fresh, { bindPlayback: false });
-            if (wasDismissed) {
-              Object.assign(getSeriesRegistry().find(item => String(item.series_id) === sid), { dismissed: true, forgotten: wasForgotten });
-              saveSeriesRegistry();
-            }
-          }
           map[sid] = next;
           return true;
         });
         if (!updated) return { status: 'skipped' };
+        syncCheckedSeries(currentSeries, fresh);
         const settings = getSettings();
         if (newEpisodes && settings.watch_notifications_enabled === true && Notification?.isSupported()) {
           try {

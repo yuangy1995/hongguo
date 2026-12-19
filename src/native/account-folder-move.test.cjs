@@ -134,3 +134,65 @@ test('account-library lists empty official folders and moves favorites between f
     /目标收藏夹不存在/,
   );
 });
+
+test('large favorites load concurrently and retry smaller pages without skipping any offset', async () => {
+  let clock = 0, active = 0, peak = 0;
+  const limits = [];
+  const library = createAccountLibrary({
+    now: () => clock, cleanText: String, cleanCover: String,
+    request: async (path, _params, raw) => {
+      if (path.includes('/bookshelf/video/')) return { code: 0, data: null };
+      if (path.includes('/list/')) return { code: 0, data: {
+        folders: Array.from({ length: 6 }, (_, i) => ({ folder_id: i + 1, folder_name: `夹${i}`, item_count: 60 })),
+      } };
+      const { folder_id: id, limit, offset } = JSON.parse(JSON.stringify(raw));
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      if (id === 1) {
+        limits.push([offset, limit]);
+        if (offset === 0 && limit > 5) throw Object.assign(new Error('timeout'), { status: 504 });
+      }
+      clock += 1000;
+      const end = Math.min(60, offset + limit);
+      return { code: 0, data: {
+        items: Array.from({ length: end - offset }, (_, i) => ({ series_id: id * 1000 + offset + i })),
+        has_more: end < 60, next_offset: end,
+      } };
+    },
+  });
+  const items = await library.read('favorite');
+  assert.equal(peak, 3);
+  assert.deepEqual(limits.slice(0, 5), [[0, 20], [0, 10], [0, 5], [5, 5], [10, 10]]);
+  assert.equal(items.length, 360);
+  assert.ok(library.favoriteFolders().every(folder => folder.loaded && folder.loadedCount === 60));
+});
+
+test('timed-out folders recover independently and partial reads cannot confirm destructive changes', async () => {
+  let clock = 0, writes = 0;
+  const calls = [];
+  const library = createAccountLibrary({
+    now: () => clock, cleanText: String, cleanCover: String,
+    request: async (path, _params, raw) => {
+      if (path.includes('/update/')) writes++;
+      if (path.includes('/bookshelf/video/')) return { code: 0, data: { video_shelf_info: [{ series_id: 77 }] } };
+      if (path.includes('/list/')) return { code: 0, data: { folders: [
+        { folder_id: 7, folder_name: '同名' }, { folder_id: 8, folder_name: '同名' },
+      ] } };
+      const id = JSON.parse(JSON.stringify(raw)).folder_id;
+      calls.push(id);
+      if (id === 7) clock += 21000;
+      return { code: 0, data: { items: [{ series_id: 77 }, { series_id: id * 100 }] } };
+    },
+  });
+  assert.deepEqual((await library.read('favorite')).map(row => row.id), ['77', '700']);
+  assert.deepEqual(library.favoriteFolders().map(folder => folder.loaded), [true, false]);
+  await assert.rejects(library.readFavoriteFolder('9'), /目标收藏夹不存在/);
+  const items = await library.readFavoriteFolder('8');
+  assert.deepEqual(calls, [7, 8]);
+  assert.deepEqual(items.map(row => row.id), ['77', '700', '800']);
+  assert.deepEqual(items[0].folderIds, ['7', '8']);
+  assert.ok(items[0].onShelf);
+  await assert.rejects(library.change({ kind: 'favorite', seriesId: '77', value: false }), /未读取完整/);
+  assert.equal(writes, 0);
+});

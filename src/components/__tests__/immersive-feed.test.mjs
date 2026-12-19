@@ -12,7 +12,7 @@ import {
 } from '../immersiveFeedModel.mjs';
 
 test('immersive tabs keep the product order', () => {
-  assert.deepEqual(IMMERSIVE_TABS.map(([, label]) => label), ['关注', '推荐', '漫剧', '真人剧', '猜你喜欢']);
+  assert.deepEqual(IMMERSIVE_TABS.map(([, label]) => label), ['关注', '排行榜', '推荐', '漫剧', '真人剧', '猜你喜欢']);
 });
 
 test('immersive feed keeps valid unique Hongguo dramas', () => {
@@ -116,6 +116,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
   };
 
   const playCalls = [];
+  const searches = [];
   let browseCalls = 0;
   const storage = new Map();
   const windowStub = {
@@ -123,6 +124,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
     addEventListener() {},
     removeEventListener() {},
     electronAPI: {
+      searchSeries: (keyword, { source }) => new Promise(resolve => searches.push({ keyword, source, resolve })),
       browseList: async () => {
         browseCalls += 1;
         return {
@@ -145,7 +147,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
     exports: mod.exports,
     require: id => {
       if (id === 'react') return react;
-      if (id === '../i18n') return { getLanguage: () => 'zh-CN', t: value => value, useLanguage() {} };
+      if (id === '../i18n') return { getLanguage: () => 'zh-CN', t: (value, args) => value.replace('{0}', args?.[0]), useLanguage() {} };
       if (id === './Player') return { __esModule: true, default: () => null };
       if (id === './useMediaSources') return { __esModule: true, default: () => ({ revision: 1 }) };
       if (id === '../localLibrary') return {
@@ -219,5 +221,50 @@ test('switching tabs while resolving aborts the in-flight play request without d
   playCalls[1].resolve({ seriesId: '200001', vidIndex: 1, ts: 2 });
   await flush();
   assert.equal(targets.at(-1)?.seriesId, '200001');
+
+  const button = label => findAll(tree, node => node.type === 'button' && node.props['aria-label'] === label)[0];
+  const byClass = name => findAll(tree, node => node.props.className === name)[0];
+  button('排行榜').props.onClick();
+  await flush();
+  assert.equal(playCalls.at(-1).item.series_id, '100001', 'ranking starts with the first result in source order');
+  playCalls.at(-1).resolve({ seriesId: '100001', vidIndex: 1, ts: 3 });
+  await flush();
+  assert.match(nodeText(byClass('immersive-title-row')), /榜单第 1 名/);
+  const player = () => findAll(tree, node => node.props.immersive)[0];
+  player().props.onHoldSpeedChange(true); render();
+  assert.match(tree.props.className, /chrome-hidden/);
+  player().props.onHoldSpeedChange(false); render();
+  assert.doesNotMatch(tree.props.className, /chrome-hidden/);
+
+  button('搜索短剧').props.onClick(); render();
+  const query = value => { findAll(tree, node => node.type === 'input' && node.props.type === 'search')[0].props.onChange({ target: { value } }); render(); };
+  const submit = () => byClass('immersive-search-form').props.onSubmit();
+  query('旧搜索');
+  const stale = submit(); render();
+  byClass('immersive-search-clear').props.onClick(); render();
+  searches[0].resolve({ success: true, results: [{ series_id: '300001', series_title: '已清空' }] });
+  await stale; await flush();
+  assert.equal(byClass('immersive-search-item'), undefined);
+  for (const seriesId of ['300002', '300003']) {
+    query('第三部');
+    const result = submit();
+    assert.equal(searches.at(-1).source, 'hongguo');
+    searches.at(-1).resolve({ success: true, results: [{ series_id: seriesId, series_title: '第三部', like_count: 666 }] });
+    await result; await flush();
+    const open = byClass('immersive-search-item').props.onClick();
+    await flush();
+    assert.equal(playCalls.at(-1).item.series_id, seriesId);
+    assert.equal(playCalls.at(-1).signal.aborted, false);
+    playCalls.at(-1).resolve({ seriesId, vidIndex: 1 });
+    await open; await flush();
+    assert.equal(targets.at(-1)?.seriesId, seriesId);
+    assert.doesNotMatch(nodeText(byClass('immersive-title-row')), /榜单第/);
+    assert.match(nodeText(byClass('immersive-actions')), /666/);
+    if (seriesId === '300002') { button('搜索短剧').props.onClick(); render(); }
+  }
+  button('排行榜').props.onClick(); await flush();
+  playCalls.at(-1).resolve({ seriesId: '100001', vidIndex: 1 });
+  await flush();
+  assert.match(nodeText(byClass('immersive-title-row')), /榜单第 1 名/, 'a pinned search result does not shift real rankings');
   cleanups.forEach(fn => fn?.());
 });

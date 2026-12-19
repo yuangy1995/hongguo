@@ -28,7 +28,7 @@ function harness(api,{tasks=[],mergeTasks=[],active=false}={}){
   return scope&&find(node=>node.type==='button'&&node.props.title===title,scope);
  })();
  const toast=()=>find(node=>node.props?.className?.startsWith?.('dm-toast '));
- return{render,findButton,findTitled,toast,slots,timers,unmount:()=>timers.splice(0).forEach(timer=>{clearTimeout(timer.id);clearInterval(timer.id);})};
+ return{render,find,findButton,findTitled,toast,slots,timers,unmount:()=>timers.splice(0).forEach(timer=>{clearTimeout(timer.id);clearInterval(timer.id);})};
 }
 
 test('folder actions surface backend failures and rejected IPC calls',async()=>{
@@ -83,5 +83,17 @@ test('periodic refresh does not stack slow task scans',async()=>{
  interval.fn();await tick();interval.fn();
  assert.equal(calls,2);
  finish?.([]);await tick();
+ ui.unmount();
+});
+
+test('queue bar shows post-processing and the local resume action during cooldown', () => {
+ const ui=harness({});
+ ui.slots[4]={ active:0, queued:1, postProcessing:1, cooldownUntil:Date.now()+60000 };
+ ui.render();
+ assert.ok(ui.find(node=>node.children?.includes('取源冷却中，')));
+ assert.ok(ui.find(node=>node.children?.includes('点「全部开始」可立即恢复下载')));
+ ui.slots[4]={ active:0, queued:0, postProcessing:1, cooldownUntil:0 };
+ ui.render();
+ assert.ok(ui.find(node=>node.children?.includes('正在转码/后处理 ')));
  ui.unmount();
 });

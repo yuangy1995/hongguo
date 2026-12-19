@@ -16,6 +16,7 @@ assert(moved.height <= 700);
 const small = fitWindowBounds('portrait', current, { x: 0, y: 0, width: 800, height: 600 });
 assert(small.width < small.height && small.height <= 600);
 assert.deepEqual(fitImmersiveBounds(screen), { x: 80, y: 150, width: 1280, height: 600 }, 'normal displays retain the immersive layout and margin');
+assert.deepEqual(fitImmersiveBounds({ x: 0, y: 0, width: 3840, height: 2160 }), { x: 1280, y: 780, width: 1280, height: 600 });
 for (const workArea of [
   { x: 0, y: 0, width: 600, height: 600 },
   { x: -800, y: 25, width: 600, height: 600 },
@@ -95,8 +96,47 @@ for (const file of fs.readdirSync(sourceRoot, { recursive: true }).filter(file =
 }
 console.log('PASS responsive CSS preserves font sizes across window dimensions');
 
-// Appearance preferences use the same local profile as the existing theme.
 const vm = require('node:vm');
+async function checkImmersiveTransition() {
+  for (const state of ['maximized', 'fullscreen']) {
+    const events = [];
+    const win = {
+      webContents: {}, getNormalBounds: () => portrait,
+      isMaximized: () => state === 'maximized', isFullScreen: () => state === 'fullscreen',
+    };
+    let handler;
+    const context = { mainWindow: win, stealth: { enabled: false }, layoutChanging: false, windowLayout: 'portrait',
+      ipcMain: { handle: (_channel, fn) => { handler = fn; } },
+      episodePanel: { close: () => events.push('close') }, syncMainWindowScale: () => events.push('zoom'),
+      sendToRenderer: (name, mode) => events.push([name, mode]),
+    };
+    vm.runInNewContext(setWindowLayout, context);
+    const result = await handler({ sender: win.webContents }, 'immersive');
+    assert.equal(result.success, true, result.error);
+    assert.equal(context.windowLayout, 'landscape');
+    assert.equal(context.layoutChanging, false);
+    assert.deepEqual(context.portraitBounds, portrait);
+    assert.deepEqual(events, ['close', 'zoom', ['window-layout-changed', 'landscape']]);
+  }
+  console.log('PASS immersive switch preserves maximized and fullscreen state');
+}
+checkImmersiveTransition().catch(error => { console.error(error); process.exitCode = 1; });
+
+const { rememberMainWindowBounds } = require('../src/native/window-layout');
+const { EventEmitter } = require('node:events');
+const maxWindow = Object.assign(new EventEmitter(), {
+  isDestroyed: () => false, isMaximized: () => maxWindow.maximized,
+  getBounds: () => portrait, getNormalBounds: () => portrait,
+});
+let rememberedLayout = 'portrait';
+rememberMainWindowBounds(maxWindow, { store, screen: { getDisplayMatching: () => ({ id: 1 }) },
+  isNormal: () => true, getLayout: () => rememberedLayout });
+maxWindow.maximized = true;
+rememberedLayout = 'landscape';
+maxWindow.emit('close');
+assert.equal(saved.main_window_state.layout, 'portrait', 'maximized switch cannot relabel old portrait bounds as landscape');
+
+// Appearance preferences use the same local profile as the existing theme.
 const { transformSync } = require('esbuild');
 const memory = new Map();
 let failStorage = false;

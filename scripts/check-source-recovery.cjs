@@ -102,6 +102,10 @@ function routeFixture() {
       if (!state.app) throw new Error('secret https://signed.invalid/?token=private');
       return { url: media('app'), source: 'app' };
     } },
+    './app-race-source': { fetchAppRacePlayUrl: async () => {
+      state.calls.push('app_race');
+      return { url: media('app_race'), source: 'app', sourceProvider: 'app_race' };
+    } },
     './openhongguo-source': { fetchPlayUrlSingle: async () => {
       state.calls.push('openhongguo');
       if (!state.openhongguo) throw new Error('unavailable');
@@ -428,7 +432,7 @@ const checks = [
         const url = new URL(config.url);
         assert.equal(url.pathname, '/novel/player/video_detail/v1/');
         assert.equal(config.method, 'POST');
-        assert.ok(config.headers['x-medusa'] && config.headers['x-helios'] && config.headers['x-khronos']);
+        assert.ok(config.headers['x-argus'] && config.headers['x-ladon'] && config.headers['x-khronos']);
         const raw = `{"code":0,"data":{"video_data":{"series_id":${sid},"series_title":"完整真剧","series_cover":"https://img.example/c.jpg","series_intro":"简介","episode_cnt":3,"content_type":1001,"video_list":[{"vid":7706910230088518718,"vid_index":1,"title":"第1集"},{"vid":7706910230088518719,"vid_index":2,"title":"第2集"},{"vid":7706910230088518720,"vid_index":3,"title":"第3集","disable_play":true}]}}}`;
         return { status: 200, headers: {}, data: raw };
       },
@@ -664,6 +668,13 @@ const checks = [
     } finally {
       sourceOrder.setSourceOrder(['app', 'sdk', 'web']);
     }
+  }],
+  ['An explicit single-source diagnostic can test the disabled race provider without enabling it', async () => {
+    const f = routeFixture();
+    const result = await f.fetchPlayUrlSingle('11', '1', { sourceOrder: ['app_race'], strictSourceOrder: true, bypassCache: true });
+    assert.equal(result.sourceProvider, 'app_race');
+    assert.deepEqual(f.state.calls, ['app_race']);
+    assert.deepEqual(require('../src/native/source-order').getDisabledSources(), ['app_race']);
   }],
   ['Explicit quality moves the lower-quality web provider behind HD-capable providers', async () => {
     const sourceOrder = require('../src/native/source-order');

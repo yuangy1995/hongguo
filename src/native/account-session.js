@@ -274,7 +274,7 @@ function createAccountService({
       library: createAccountLibrary({
         cleanText, cleanCover, now, signal: controller.signal,
         userId: () => profile?.id || '',
-        request: (apiPath, params, payload) => accountJson(current, apiPath, params, payload, undefined, controller.signal),
+        request: (apiPath, params, payload, deadline) => accountJson(current, apiPath, params, payload, undefined, controller.signal, deadline),
       }),
     };
   }
@@ -340,7 +340,7 @@ function createAccountService({
     onAccountExpired();
   }
 
-  async function accountJson(targetCredentials, apiPath, params = {}, payload, beforeWrite, librarySignal) {
+  async function accountJson(targetCredentials, apiPath, params = {}, payload, beforeWrite, librarySignal, libraryDeadline = Infinity) {
     librarySignal?.throwIfAborted();
     // Website authentication does not depend on anonymous App device availability.
     const identity = targetCredentials.deviceId && targetCredentials.installId && targetCredentials.cdid ? {
@@ -350,8 +350,10 @@ function createAccountService({
     librarySignal?.throwIfAborted();
     beforeWrite?.();
     const signed = signedAccountRequest(apiPath, params, identity, payload);
-    const deadline = Date.now() + 12000;
-    const timeout = AbortSignal.timeout(12000);
+    const remaining = Math.min(12000, libraryDeadline - now());
+    if (remaining <= 0) throw Object.assign(new Error('红果云端收藏未读取完整，请稍后重试'), { code: 'ETIMEDOUT' });
+    const deadline = Date.now() + remaining;
+    const timeout = AbortSignal.timeout(remaining);
     return accountRequest(signed.url, {
       method: signed.body ? 'POST' : 'GET',
       ...(signed.body ? { data: signed.body } : {}),
@@ -458,6 +460,7 @@ function createAccountService({
 
     librarySessionId() { return librarySession?.id || ''; },
     readLibrary(id, kind) { return libraryAction(id, library => library.read(kind)); },
+    readFavoriteFolder(id, folderId) { return libraryAction(id, library => library.readFavoriteFolder(folderId)); },
     changeLibrary(id, change) { return libraryAction(id, library => library.change(change)); },
     favoriteFolders(id) {
       if (!librarySession || !id || librarySession.id !== id) return [];

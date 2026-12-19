@@ -334,3 +334,53 @@ test('moving a favorite changes only the selected local favorite after current-a
     assert.equal(ui.result().lists.favorite.items[0].id, c.id);
   } finally { ui.unmount(); }
 });
+
+test('folder retry targets the selected id, keeps partial rows visible and discards results after account changes', async () => {
+  const h = fixture(), library = h.load('localLibrary.js');
+  let token = 'account-1', onAccount, resolveFolder;
+  const calls = [];
+  const folders = [{ id: '7', name: '同名', loaded: true }, { id: '8', name: '同名', loaded: false }];
+  const items = [{ id: '701', title: '剧甲', folderIds: ['7'], folderNames: ['同名'] },
+    { id: '801', title: '剧乙', folderIds: ['8'], folderNames: ['同名'] }];
+  h.window.electronAPI = {
+    getAccountStatus: async () => ({ success: true, signedIn: !!token, librarySession: token }),
+    onAccountUpdated: fn => { onAccount = fn; },
+    getAccountLibrary: async (_, kind) => kind === 'favorite' ? { success: true, items, folders } : { success: true, items: [] },
+    getAccountFolderFavorites: (id, folderId) => {
+      calls.push([id, folderId]);
+      return new Promise(resolve => { resolveFolder = resolve; });
+    },
+    changeAccountLibrary: async () => ({ success: false }),
+  };
+  const hook = h.mount('components/useAccountLibrary.js', { '../localLibrary': library });
+  await hook.flush();
+  const props = { accountLibrary: { ...hook.result(), watch: undefined } };
+  const ui = h.mount('components/ReleaseCalendar.jsx', { '../localLibrary': library, './useAccountLibrary': h.load('components/useAccountLibrary.js') }, props);
+  const render = async () => {
+    await hook.flush();
+    props.accountLibrary = { ...hook.result(), watch: undefined };
+    ui.render();
+  };
+  const button = text => ui.find(node => node.type === 'button' && node.children.includes(text));
+  const visible = text => ui.find(node => node.children.includes(text));
+  try {
+    button('收藏').props.onClick();
+    ui.render();
+    button('（待加载）').props.onClick();
+    await render();
+    assert.deepEqual(calls, [['account-1', '8']]);
+    assert.ok(visible('正在读取收藏夹…'));
+    assert.ok(visible('剧乙'));
+    assert.ok(!visible('剧甲'));
+    resolveFolder({ success: true, items, folders });
+    await render();
+    assert.ok(visible('该收藏夹仅读取了部分内容'));
+    button('重新读取该收藏夹').props.onClick();
+    token = '';
+    onAccount({ signedIn: false });
+    resolveFolder({ success: true, items, folders });
+    await render();
+    assert.equal(hook.result().lists.favorite, undefined);
+    assert.ok(!visible('剧乙'));
+  } finally { ui.unmount(); hook.unmount(); }
+});

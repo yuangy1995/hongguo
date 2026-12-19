@@ -1,4 +1,4 @@
-import { t, useLanguage } from '../i18n';
+import { getLanguage, t, useLanguage } from '../i18n';
 import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
 import { Search, Film, RefreshCw, ExternalLink } from './icons';
@@ -7,9 +7,21 @@ import { readSearchHistory, saveSearchTerm, removeSearchTerm, clearSearchHistory
 
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
-import { rankSearchResults } from './searchRanking.mjs';
+import { rankSearchResults, formatSearchRating, formatSearchHeat } from './searchRanking.mjs';
 
 const SEARCH_SAFETY_TIMEOUT_MS = 25000;
+
+function localizedMetric(text) {
+  const match = /^([\d.,]+)\s*([万亿]?)\s*(分|热度|在看|播放|人看|赞|收藏)$/.exec(text);
+  if (!match) return text;
+  const [, number, unit, label] = match;
+  let amount = unit ? t(`{0}${unit}`, [number]) : number;
+  if (getLanguage() === 'en' && unit) {
+    const value = Number(number.replace(/,/g, '')) * (unit === '亿' ? 1e8 : 1e4);
+    if (Number.isFinite(value)) amount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  }
+  return t(`{0}${label}`, [amount]);
+}
 
 /**
  * SearchPanel —— 按所选来源搜索短剧
@@ -21,7 +33,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const { sources: mediaSources, revision: sourceRevision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
   const requestVersion = useRef(0);
   const pendingSearch = useRef(null);
-  useEffect(() => () => { requestVersion.current++; cancelMore(); }, []);
+  useEffect(() => () => { requestVersion.current++; metricsVersion.current++; cancelMore(); }, []);
   const [keyword, setKeyword] = useState('');
   const [history, setHistory] = useState(readSearchHistory);
   const [historyError, setHistoryError] = useState('');
@@ -55,6 +67,9 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const [moreError, setMoreError] = useState('');
   const moreRequest = useRef(null);
   const [pickingId, setPickingId] = useState('');
+  const [metricsById, setMetricsById] = useState({});
+  const metricsVersion = useRef(0);
+  const metricsAttempted = useRef(new Set());
   const cancelMore = () => {
     clearTimeout(moreRequest.current?.timer);
     moreRequest.current = null;
@@ -63,12 +78,53 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   useEffect(() => {
     if (!active) {
       requestVersion.current++;
+      metricsVersion.current++;
       pendingSearch.current = null;
       setPickingId('');
       setLoading(false);
       cancelMore(); setMoreLoading(false); setMoreError('');
     }
   }, [active]);
+
+  useEffect(() => {
+    if (!active || loading || !results?.length || typeof window.electronAPI?.getPublicDetails !== 'function') return undefined;
+    const matchedHongguo = results.filter(item => item.source === 'hongguo'
+      && /^\d{6,30}$/.test(String(item.series_id || ''))
+      && item.relevance <= 1);
+    // 仅当存在多部同名/同关键词短剧需要区分时，才对缺失评分/热度的条目后台补拉公开指标，避免单结果场景发多余请求。
+    if (matchedHongguo.length < 2) return undefined;
+    const targets = matchedHongguo
+      .filter(item => !formatSearchRating(item.rating)
+        && !formatSearchHeat(item)
+        && !metricsAttempted.current.has(String(item.series_id)))
+      .slice(0, 8);
+    if (!targets.length) return undefined;
+    const version = ++metricsVersion.current;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targets.length && version === metricsVersion.current) {
+        const item = targets[cursor++];
+        const id = String(item.series_id);
+        if (metricsAttempted.current.has(id)) continue;
+        try {
+          const data = await window.electronAPI.getPublicDetails(id);
+          if (version !== metricsVersion.current) return;
+          metricsAttempted.current.add(id);
+          if (!data?.success || (data.series_id && String(data.series_id) !== id)) continue;
+          const patch = {};
+          if (formatSearchRating(data.rating)) patch.rating = data.rating;
+          if (Number.isFinite(Number(data.like_count)) && Number(data.like_count) > 0) patch.like_count = Number(data.like_count);
+          if (Number.isFinite(Number(data.favorite_count)) && Number(data.favorite_count) > 0) patch.favorite_count = Number(data.favorite_count);
+          if (Object.keys(patch).length) {
+            setMetricsById(prev => ({ ...prev, [id]: patch }));
+          }
+        } catch {}
+      }
+    };
+    const concurrency = Math.min(2, targets.length);
+    for (let i = 0; i < concurrency; i++) void worker();
+    return () => { metricsVersion.current++; };
+  }, [active, loading, results]);
 
   useEffect(() => {
     requestVersion.current++; pendingSearch.current = null;
@@ -132,6 +188,9 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     if (pendingSearch.current?.key === key) return;
     const request = ++requestVersion.current;
     pendingSearch.current = { key, request };
+    metricsVersion.current++;
+    metricsAttempted.current.clear();
+    setMetricsById({});
     setPickingId('');
     setLoading(true);
     setError('');
@@ -316,6 +375,16 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const primaryResults = matchedCount ? results.filter(item => item.relevance < 2) : results;
   const secondaryResults = matchedCount ? results.filter(item => item.relevance >= 2) : [];
   const sourcePicker = <label className="source-control"><select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}><option value="all">{t("全部来源")}</option>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>;
+  const renderMetrics = item => {
+    const extra = item.source === 'hongguo' ? metricsById[item.series_id] : null;
+    const rating = formatSearchRating(item.rating) || formatSearchRating(extra?.rating);
+    const heat = formatSearchHeat(item) || formatSearchHeat(extra);
+    if (!rating && !heat) return null;
+    return <div className="search-card-metrics">
+      {rating && <span className="badge-rating" title={t('评分')}>★ {localizedMetric(rating)}</span>}
+      {heat && <span className="badge-heat" title={t('热度')}>{localizedMetric(heat)}</span>}
+    </div>;
+  };
   const renderResults = items => <div className="search-grid">
     {items.map((item) => (
       <div className="search-card-item" key={`${item.source}:${item.series_id}`}>
@@ -335,6 +404,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
         </div>
         <div className="search-card-body">
           <div className="search-card-title">{item.series_title}</div>
+          {renderMetrics(item)}
           <div className="search-card-sub">
             {pickingId === item.series_id ? (
               <>

@@ -113,14 +113,18 @@ function rememberMainWindowBounds(win, { store, screen, isNormal, getLayout }) {
     if (win.isDestroyed() || enteringFullScreen || !isNormal()
       || win.isFullScreen?.() || win.isMinimized?.() || win.isVisible?.() === false) return;
     // macOS emits intermediate resize events before maximize; its final normal bounds undo those frames.
-    const bounds = win.isMaximized?.() ? win.getNormalBounds?.() : win.getBounds?.();
+    const layout = getLayout?.() || 'landscape';
+    const maximized = win.isMaximized?.();
+    // An immersive switch can leave the old portrait bounds behind the maximized window.
+    if (maximized && lastNormal && lastNormal.layout !== layout) return;
+    const bounds = maximized ? win.getNormalBounds?.() : win.getBounds?.();
     if (!validBounds(bounds)) return;
     const display = screen.getDisplayMatching(bounds);
     if (!Number.isSafeInteger(display.id)) return;
     lastNormal = {
       bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
       displayId: display.id,
-      layout: getLayout?.() || 'landscape',
+      layout,
     };
   };
   const persist = () => {

@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { formatMessage } from '../../i18n/translator.mjs';
 const i18n = { t: formatMessage, useLanguage: () => 'zh-CN:zh-CN', getLanguage: () => 'zh-CN' };
 import { transformSync } from 'esbuild';
-import { rankSearchResults } from '../searchRanking.mjs';
+import { rankSearchResults, formatSearchRating, formatSearchHeat } from '../searchRanking.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const qualityOptions = JSON.parse(fs.readFileSync(new URL('../../native/quality-options.json', import.meta.url), 'utf8'));
@@ -56,12 +56,12 @@ function mount(file, props, api) {
   react.useLayoutEffect = react.useEffect;
   const modules = {
     '../i18n': i18n,
-    react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel',
+    react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel', './SeasonSwitcher': 'SeasonSwitcher',
     './Browse.css': {}, './useDialogKeyboard': () => {},
     './icons': Object.fromEntries(['Film', 'Download', 'CheckSquare', 'Square', 'RefreshCw', 'Folder', 'Link2', 'Search', 'Play', 'ExternalLink', 'Check', 'X'].map(name => [name, name])),
     './useMediaSources': () => sources,
     './mediaSourcesModel.mjs': { mediaSourceLabel: () => '红果' },
-    './searchRanking.mjs': { rankSearchResults },
+    './searchRanking.mjs': { rankSearchResults, formatSearchRating, formatSearchHeat },
     './episodeRange': {},
     '../searchHistory': { readSearchHistory: () => [], saveSearchTerm: () => [], rememberCatalogTitles() {}, getSearchSuggestions: () => [] },
     './qualityModel.mjs': qualityModel,
@@ -243,4 +243,29 @@ test('a stale batch download success does not close a newer drawer or navigate',
   page.render();
   assert.equal(navigated, null, 'stale success must not force navigation');
   assert.ok(page.find(node => node.type === 'span' && node.children?.includes('《剧2》')), 'stale success must not close the newer drawer');
+});
+
+test('matching Hongguo titles display source metrics and fill gaps with bounded detail requests', async () => {
+  const pending = [];
+  const rows = Array.from({ length: 12 }, (_, i) => ({ series_id: String(100001 + i), series_title: '同名', rating: null }));
+  rows[0] = { ...rows[0], rating: 8.3, heat: '38万热度' };
+  const search = mount('SearchPanel.jsx', {}, {
+    searchSeries: async () => ({ success: true, results: rows }),
+    getPublicDetails: id => new Promise(resolve => pending.push({ id, resolve })),
+  });
+  search.find(node => node.type === 'input').props.onChange({ target: { value: '同名' } });
+  search.render();
+  await search.find(node => node.props.className === 'btn btn-primary').props.onClick();
+  search.render();
+  assert.deepEqual(pending.map(row => row.id), ['100002', '100003']);
+  const badge = text => search.find(node => node.type === 'span' && node.children.includes(text));
+  assert.ok(badge('8.3分'));
+  assert.ok(badge('38万热度'));
+  for (let index = 0; index < 8; index++) {
+    pending[index].resolve({ success: true, rating: 9, like_count: 53000 });
+    await tick(); search.render();
+  }
+  assert.equal(pending.length, 8);
+  assert.ok(badge('9.0分'));
+  assert.ok(badge('5.3万赞'));
 });

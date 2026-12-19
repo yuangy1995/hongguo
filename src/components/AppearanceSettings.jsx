@@ -21,6 +21,12 @@ export default function AppearanceSettings({ active = true, showZoom = true }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    const sync = () => setPreference(getThemePreference());
+    window.addEventListener('hongguo-theme-preference-changed', sync);
+    return () => window.removeEventListener('hongguo-theme-preference-changed', sync);
+  }, []);
+
+  useEffect(() => {
     if (!active) return undefined;
     let cancelled = false;
     let changed = false;

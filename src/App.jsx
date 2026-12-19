@@ -1,15 +1,17 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Download, Settings, Play, Home, Search, Clock, Moon, Sun, Sparkles } from './components/icons';
+import { Download, Settings, Play, Home, Search, Clock, Moon, Sun, Sparkles, Activity } from './components/icons';
 import HongguoDownload from './components/HongguoDownload';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
+import DiagnosticsSettings from './components/DiagnosticsSettings';
 import Player from './components/Player';
 import Browse from './components/Browse';
 import PageMenu from './components/PageMenu';
 import WatchHistory from './components/WatchHistory';
-import { initializeTheme } from './theme';
+import { initializeTheme, setThemePreference } from './theme';
+import { SIDEBAR_VISIBILITY_EVENT, readHiddenSidebarItems, resolveInitialPage } from './sidebarModules.mjs';
 import { getAppIcon, getAppIconOption, setLocalAppIcon, subscribeAppIcon } from './appIcons';
 import useStealthWindow from './components/useStealthWindow';
 import './components/StealthWindow.css';
@@ -27,6 +29,7 @@ const MENU = [
   { id: 'history', label: '观看记录', icon: Clock },
   { id: 'calendar', label: '收藏与上新', icon: Clock },
   { id: 'manager', label: '下载管理', icon: Download },
+  { id: 'diagnostics', label: '播放诊断', icon: Activity },
   { id: 'settings', label: '设置', icon: Settings },
 ];
 
@@ -48,18 +51,60 @@ export default function App({ platformPages = {} }) {
   const [lightsDimmed, setLightsDimmed] = useState(false);
   const [lightsButtonSettled, setLightsButtonSettled] = useState(false);
   const layoutLock = useRef(false);
-  const [page, setPage] = useState('browse');
+  const [isDarkTheme, setIsDarkTheme] = useState(() => typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark');
+  useEffect(() => {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    if (!root) return undefined;
+    const syncTheme = () => setIsDarkTheme(root.dataset.theme === 'dark');
+    syncTheme();
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(syncTheme) : null;
+    observer?.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    window.addEventListener?.('hongguo-theme-preference-changed', syncTheme);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener?.('hongguo-theme-preference-changed', syncTheme);
+    };
+  }, []);
+  const toggleThemeStyle = () => {
+    try { setThemePreference(isDarkTheme ? 'light' : 'dark'); }
+    catch { setStorageError('外观保存失败，请重试。'); }
+  };
+  const [hiddenSidebarItems, setHiddenSidebarItems] = useState(() => readHiddenSidebarItems());
+  useEffect(() => {
+    const sync = () => setHiddenSidebarItems(readHiddenSidebarItems());
+    window.addEventListener?.(SIDEBAR_VISIBILITY_EVENT, sync);
+    window.addEventListener?.('storage', sync);
+    return () => {
+      window.removeEventListener?.(SIDEBAR_VISIBILITY_EVENT, sync);
+      window.removeEventListener?.('storage', sync);
+    };
+  }, []);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('hongguo:sidebar-collapsed:v1') === '1'; }
+    catch { return false; }
+  });
+  useEffect(() => {
+    if (hiddenSidebarItems.has('collapse') && sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      try { window.localStorage.setItem('hongguo:sidebar-collapsed:v1', '0'); } catch {}
+    }
+  }, [hiddenSidebarItems, sidebarCollapsed]);
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed(!sidebarCollapsed);
+    try { window.localStorage.setItem('hongguo:sidebar-collapsed:v1', sidebarCollapsed ? '0' : '1'); } catch {}
+  };
+  const [page, setPage] = useState(() => resolveInitialPage(hiddenSidebarItems));
   const [immersiveStage, setImmersiveStage] = useState(false);
-  const pageRef = useRef('browse');
+  const pageRef = useRef(page);
   const calendarRequest = useRef(0);
   const calendarOpeningRef = useRef(false);
   const [calendarOpening, setCalendarOpening] = useState('');
-  const [visited, setVisited] = useState(['browse']);
+  const [visited, setVisited] = useState(() => [page]);
   const [storageError, setStorageError] = useState('');
   const [appInfo, setAppInfo] = useState(null); // { version, brand, appName }
   const [appIconId, setAppIconId] = useState(getAppIcon);
   const currentAppIcon = getAppIconOption(appIconId);
-  const [playerMounted, setPlayerMounted] = useState(false);
+  const [playerMounted, setPlayerMounted] = useState(page === 'player');
   const accountCheckpoint = useRef(null);
   const captureAccountCheckpoint = useCallback((freeze = false) => accountCheckpoint.current?.(freeze), []);
   useEffect(() => window.electronAPI.onCaptureAccountCheckpoint?.(() => captureAccountCheckpoint(true)), [captureAccountCheckpoint]);
@@ -73,6 +118,9 @@ export default function App({ platformPages = {} }) {
 
   useEffect(() => {
     window.electronAPI.getWindowLayout?.().then(setLayout);
+    const offLayout = window.electronAPI.onWindowLayoutChanged?.(mode => {
+      if (mode === 'portrait' || mode === 'landscape') setLayout(mode);
+    });
     window.electronAPI.getAlwaysOnTop?.().then(setAlwaysOnTop);
     window.electronAPI.getAppInfo().then((info) => {
       setAppInfo(info);
@@ -88,6 +136,7 @@ export default function App({ platformPages = {} }) {
     return () => {
       unsubLocal();
       unsubMain?.();
+      if (typeof offLayout === 'function') offLayout();
     };
   }, []);
 
@@ -200,10 +249,12 @@ export default function App({ platformPages = {} }) {
         return <WatchHistory active={page === id} onNavigate={navigate} accountLibrary={accountLibrary} />;
       case 'manager':
         return <DownloadManager active={page === id} onNavigate={navigate} />;
+      case 'diagnostics':
+        return <DiagnosticsSettings />;
       case 'settings':
         if (platformPages.settings) return React.createElement(platformPages.settings, { active: page === id, appInfo });
         return <><SettingsPage active={page === id} preview={appInfo?.preview} configNote={appInfo?.configNote} wakeRegionFocus={wakeRegionFocus} />
-          {layout === 'portrait' && page === id && <AccountSidebar onCheckpoint={captureAccountCheckpoint} />}</>;
+          {(layout === 'portrait' || sidebarCollapsed) && page === id && <AccountSidebar onCheckpoint={captureAccountCheckpoint} />}</>;
       case 'download':
       default:
         return <HongguoDownload active={page === id} onNavigate={navigate} />;
@@ -244,43 +295,73 @@ export default function App({ platformPages = {} }) {
     };
   }, [immersiveStage, isMac, page]);
   const currentPage = MENU.find((item) => item.id === page);
+  const visibleMenu = MENU.filter(item => !hiddenSidebarItems.has(item.id));
   const versionLabel = appInfo?.version;
 
   return (
-    <div className={`app-layout desktop-mist ${stealthMode ? 'stealth-mode' : ''} ${isMac ? 'platform-mac' : ''} ${page === 'immersive' ? 'immersive-page' : ''} layout-${layout} ${page === 'player' ? 'player-focused' : ''} ${borderless && page === 'player' && layout === 'portrait' ? 'player-borderless' : ''}`}>
+    <div className={`app-layout desktop-mist ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${stealthMode ? 'stealth-mode' : ''} ${isMac ? 'platform-mac' : ''} ${page === 'immersive' ? 'immersive-page' : ''} layout-${layout} ${page === 'player' ? 'player-focused' : ''} ${borderless && page === 'player' && layout === 'portrait' ? 'player-borderless' : ''}`}>
       <aside className="sidebar" aria-label={t("主导航")}>
         <div className="sidebar-window-drag" aria-hidden="true" />
-        <div className="sidebar-brand">
+        <div className="sidebar-brand" title={t(appInfo?.appName || '红果短剧')}>
           <div className="logo logo-custom"><img className="logo-img" src={currentAppIcon.src} alt="" draggable="false" /></div>
-          <div><div className="brand-text">{t(appInfo?.appName || '红果短剧')}</div></div>
+          <div className="sidebar-brand-copy"><div className="brand-text">{t(appInfo?.appName || '红果短剧')}</div></div>
         </div>
         <nav className="sidebar-menu">
           <div className="sidebar-group-label">{t("内容")}</div>
-          {MENU.filter((item) => item.id !== 'settings').map((item) => {
+          {visibleMenu.filter((item) => item.id !== 'settings').map((item) => {
             const Icon = item.icon;
             return (
               <button key={item.id} className={`sidebar-item ${page === item.id ? 'active' : ''}`}
-                title={t(item.label)}
+                title={t(item.label)} aria-label={t(item.label)}
                 aria-current={page === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}>
                 <Icon size={19} /><span>{t(item.label)}</span>
               </button>
             );
           })}
+          {!hiddenSidebarItems.has('collapse') && (
+            <button
+              type="button"
+              className="sidebar-item sidebar-collapse-toggle"
+              title={t(sidebarCollapsed ? '展开菜单' : '收起菜单')}
+              aria-label={t(sidebarCollapsed ? '展开菜单' : '收起菜单')}
+              aria-expanded={!sidebarCollapsed}
+              onClick={toggleSidebarCollapsed}
+            >
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                <line x1="9" y1="4" x2="9" y2="20" />
+                {sidebarCollapsed ? <polyline points="13 9 16 12 13 15" /> : <polyline points="15 9 12 12 15 15" />}
+              </svg>
+              <span>{t(sidebarCollapsed ? '展开菜单' : '收起菜单')}</span>
+            </button>
+          )}
         </nav>
         <div className="sidebar-footer">
+          {!hiddenSidebarItems.has('theme') && (
+            <button
+              type="button"
+              className="sidebar-item"
+              title={t(isDarkTheme ? '视觉风格：深色（点击切换浅色）' : '视觉风格：浅色（点击切换深色）')}
+              aria-label={t(isDarkTheme ? '切换为浅色视觉风格' : '切换为深色视觉风格')}
+              onClick={toggleThemeStyle}
+            >
+              {isDarkTheme ? <Sun size={19} /> : <Moon size={19} />}
+              <span>{t("视觉风格")}</span>
+            </button>
+          )}
           <button className={`sidebar-item ${page === 'settings' ? 'active' : ''}`}
-            title={t("设置")}
+            title={t("设置")} aria-label={t("设置")}
             aria-current={page === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>
             <Settings size={19} /><span>{t("设置")}</span>
           </button>
-          {layout !== 'portrait' && <AccountSidebar onCheckpoint={captureAccountCheckpoint} />}
-          <div className="footer-note"><span>{t(appInfo?.appName || '红果短剧')}</span><span>{versionLabel ? `v${versionLabel}` : ''}</span></div>
+          {layout !== 'portrait' && !sidebarCollapsed && <AccountSidebar onCheckpoint={captureAccountCheckpoint} />}
+          <div className="footer-note"><span className="footer-brand">{t(appInfo?.appName || '红果短剧')}</span><span>{versionLabel ? `v${versionLabel}` : ''}</span></div>
         </div>
       </aside>
       <div className="main-wrapper">
         <header className="window-toolbar">
           <span className="toolbar-location">{t(currentPage?.label)}</span>
-          {page === 'player' && layout === 'portrait' && <PageMenu items={MENU} page={page} onNavigate={navigate} />}
+          {page === 'player' && layout === 'portrait' && <PageMenu items={visibleMenu} page={page} onNavigate={navigate} />}
           <div className="toolbar-actions">
             <span className="toolbar-caption">{t(appInfo?.preview ? '功能预览' : '红果短剧')}</span>
             {page === 'player' && <span id="player-toolbar-cast" className="toolbar-cast-slot" hidden={actionsHidden} />}
@@ -318,7 +399,7 @@ export default function App({ platformPages = {} }) {
           </div>
         </header>
         <nav className="compact-navigation" aria-label={t("竖屏导航")}>
-          {MENU.map((item) => {
+          {visibleMenu.map((item) => {
             const Icon = item.icon;
             return <button key={item.id} aria-current={page === item.id ? 'page' : undefined}
               onClick={() => navigate(item.id)} title={t(item.label)}><Icon size={18} /><span>{t(item.label)}</span></button>;

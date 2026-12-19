@@ -319,6 +319,12 @@ function createAccountController({
     const folders = kind === 'favorite' && typeof current.favoriteFolders === 'function' ? current.favoriteFolders(id) : undefined;
     return { success: true, items, ...(Array.isArray(folders) ? { folders } : {}) };
   }));
+  ipcMain.handle('get-account-folder-favorites', (event, id, folderId) => action(async current => {
+    if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法读取账号列表。');
+    const items = await enrichLibraryItems(current, 'favorite', await current.readFavoriteFolder(id, folderId));
+    if (current.librarySessionId() !== id || logoutRunning) throw new Error('红果账号已变更，请重新登录。');
+    return { success: true, items, folders: current.favoriteFolders(id) };
+  }));
   ipcMain.handle('change-account-library', (event, id, change) => action(async current => {
     if (!allowLibrary(event) || logoutRunning) throw new Error('当前无法修改账号列表。');
     const result = await current.changeLibrary(id, change || {});
@@ -454,7 +460,11 @@ function createAccountController({
       }
       if (!row) return { success: false, error: 'APP 观看记录已变化，请刷新后重试' };
       let entry = getSeriesRegistry().find(item => String(item.series_id) === sid);
-      if (!entry) entry = upsertSeriesRegistry(await hongguo.fetchEpisodeList(sid));
+      if (!entry?.episodes?.length) {
+        const fresh = await hongguo.fetchEpisodeList(sid);
+        if (accountId !== current.activeAccountId()) return { success: false, error: '账号已退出，请重新登录' };
+        entry = upsertSeriesRegistry(fresh);
+      }
       if (accountId !== current.activeAccountId()) return { success: false, error: '账号已退出，请重新登录' };
       if (!entry || !entry.episodes?.length) return { success: false, error: '暂时无法读取这部剧的分集' };
       if (merged) {

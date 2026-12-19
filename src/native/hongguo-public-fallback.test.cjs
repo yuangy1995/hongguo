@@ -54,3 +54,50 @@ test('a restricted public episode stops before the player-page fallback hides th
   assert.equal(failure.code, 'PUBLIC_ACCESS_LIMITED');
   assert.equal(f.calls.length, 1);
 });
+
+test('web episode list accepts v1_ public token vids and rejects invalid or duplicate entries', async () => {
+  const routerJson = JSON.stringify({
+    loaderData: {
+      'player_(series_id)/page': {
+        isSuccess: true,
+        series_id: '7670427740574600216',
+        seriesDetail: {
+          series_id: '7670427740574600216',
+          series_name: '最强救世小队',
+          episode_cnt: 2,
+          vid_list: ['v1_AbCdEfGh1234', 'v1_ZyXwVuTs5678'],
+        },
+      },
+    },
+  });
+  let html = `<html><script>window._ROUTER_DATA = ${routerJson};</script></html>`;
+  const native = loadNative({
+    axios: Object.assign(async () => ({ status: 200, headers: {}, data: html }), {
+      get: async () => ({ status: 200, headers: {}, data: html }),
+    }),
+  });
+  const result = await native.fetchEpisodeListFromWeb('7670427740574600216', Date.now() + 5000);
+  assert.equal(result.series_id, '7670427740574600216');
+  assert.equal(result.series_title, '最强救世小队');
+  assert.deepEqual(result.episodes.map(ep => [ep.vid_index, ep.vid]), [
+    [1, 'v1_AbCdEfGh1234'],
+    [2, 'v1_ZyXwVuTs5678'],
+  ]);
+  for (const invalid of ['v1_short', 'v1_../unsafe', 'v1_AbCdEfGh1234']) {
+    html = `<html><script>window._ROUTER_DATA = ${routerJson.replace('v1_ZyXwVuTs5678', invalid)};</script></html>`;
+    await assert.rejects(native.fetchEpisodeListFromWeb('7670427740574600216', Date.now() + 5000), /分集数据异常/);
+  }
+});
+
+test('web token episodes use only the enabled public provider, even after media failure', async () => {
+  const f = fixture({ code: 0, main_url: media });
+  const vid = 'v1_AbCdEfGh1234';
+  const result = await f.native.fetchPlayUrlSingle(vid, '22');
+  assert.equal(result.source, 'web');
+  assert.equal(result.vid, vid);
+  assert.equal(f.calls.length, 1);
+  f.native.markWebMediaFailure(result);
+  const disabled = await f.native.fetchPlayUrlSingle(vid, '22', { strictSourceOrder: true, sourceOrder: ['app'] });
+  assert.equal(disabled.code, 'SOURCE_UNAVAILABLE');
+  assert.equal(f.calls.length, 1);
+});

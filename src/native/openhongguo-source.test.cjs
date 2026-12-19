@@ -395,3 +395,45 @@ test('openhongguo transport validates redirect Location instead of local proxy h
     { url: 'https://api.example/start' },
   ), { code: 'SECURITY_BLOCKED' });
 });
+
+test('auto prefers 1080p HEVC over 720p H.264 unless preferH264 is requested', async () => {
+  const provider = createOpenhongguoSource({ getClient: async () => ({
+    async resolvePlayback() {
+      const value = playback();
+      value.playback.streams = [
+        { url: 'https://cdn.example/h264-720.mp4', codec: 'h264', width: 720, height: 1280, definition: '720p' },
+        { url: 'https://cdn.example/hevc-1080.mp4', codec: 'hevc', width: 1080, height: 1920, definition: '1080p' },
+      ];
+      return value;
+    },
+  }) });
+  const best = await provider.resolve('11', { quality: 'auto' });
+  assert.equal(best.url, 'https://cdn.example/hevc-1080.mp4');
+  assert.equal(best.codec, 'hevc');
+  assert.equal(best.width, 1080);
+
+  const compat = await provider.resolve('11', { quality: 'auto', preferH264: true });
+  assert.equal(compat.url, 'https://cdn.example/h264-720.mp4');
+  assert.equal(compat.codec, 'h264');
+  assert.equal(compat.width, 720);
+});
+
+test('openhongguo detail cooldown is shared with playback and expires without extra network calls', async () => {
+  let now = 1000, calls = 0;
+  const provider = createOpenhongguoSource({
+    now: () => now,
+    getClient: async () => ({
+      async getSeriesBatch() {
+        calls++;
+        throw Object.assign(new Error('limited'), { code: 'ANONYMOUS_LIMITED' });
+      },
+    }),
+  });
+  await assert.rejects(provider.list('1'), { code: 'ANONYMOUS_LIMITED' });
+  await assert.rejects(provider.list('2'), { code: 'ANONYMOUS_LIMITED', cooldown: true });
+  await assert.rejects(provider.resolve('3'), { code: 'ANONYMOUS_LIMITED', cooldown: true });
+  assert.equal(calls, 1);
+  now += 60000;
+  await assert.rejects(provider.list('4'), { code: 'ANONYMOUS_LIMITED' });
+  assert.equal(calls, 2);
+});

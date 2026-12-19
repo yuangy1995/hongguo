@@ -50,6 +50,7 @@ function fixture({ exists = true, dismissed = false, saveError = '', resolveErro
   const module = { exports: {} };
   vm.runInNewContext(appSource, { module, exports: module.exports, window: { electronAPI: api }, navigator: {},
     require: name => name === './i18n' ? i18nStub : name === 'react' ? react : name === './theme' ? { initializeTheme() {} }
+      : name === './sidebarModules.mjs' ? require('../src/sidebarModules.mjs')
       : name === './appIcons' ? { getAppIcon: () => 'default', getAppIconOption: () => ({ id: 'default' }), setLocalAppIcon() {}, subscribeAppIcon: () => () => {} }
       : ['./components/useStealthWindow', './components/useAccountLibrary'].includes(name) ? { __esModule: true, default: () => ({}) } : component(name),
   });

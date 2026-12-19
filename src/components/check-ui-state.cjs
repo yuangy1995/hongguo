@@ -125,6 +125,109 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
 (async () => {
   let failures = 0;
   const test = async (name, fn) => { if (process.argv[2] && !new RegExp(process.argv[2]).test(name)) return; try { await fn(); console.log(`PASS ${name}`); } catch (e) { failures++; console.error(`FAIL ${name}: ${e.stack}`); } };
+  await test('sidebar filters both menus, mounts an initial player and keeps settings accessible', async () => {
+    const key = 'hongguo:hidden-sidebar-items:v1';
+    const storage = memoryStorage({ [key]: JSON.stringify(['browse', 'immersive', 'download', 'settings']) });
+    let layout;
+    const ui = await mount('../App', {
+      getWindowLayout: async () => 'landscape',
+      onWindowLayoutChanged: handler => { layout = handler; },
+    }, {}, storage);
+    try {
+      await ui.flush();
+      assert.equal(ui.button('发现短剧'), undefined);
+      assert.ok(ui.find(node => node.props.accountCheckpointRef && node.props.active));
+      layout('portrait'); ui.render();
+      const menu = ui.find(node => node.props.items && node.props.page === 'player');
+      assert.equal(menu.props.items.some(item => item.id === 'browse'), false);
+      assert.equal(menu.props.items.some(item => item.id === 'settings'), true);
+      layout('landscape'); ui.render();
+      ui.button('收起菜单').props.onClick(); ui.render();
+      assert.ok(ui.button('展开菜单'));
+      storage.setItem(key, JSON.stringify(['collapse', 'diagnostics']));
+      ui.dispatchEvent(new Event('hongguo-sidebar-visibility-changed')); ui.render();
+      assert.ok(ui.button('发现短剧'));
+      ui.button('视觉风格').props.onClick(); ui.render();
+      assert.equal(storage.getItem('hongguo-experience-preview:theme'), 'dark');
+      assert.ok(ui.find(node => node.props['aria-label'] === '切换为浅色视觉风格'));
+      assert.equal(ui.button('播放诊断'), undefined);
+      assert.equal(storage.getItem('hongguo:sidebar-collapsed:v1'), '0');
+      ui.button('设置').props.onClick(); ui.render();
+      assert.ok(ui.find(node => node.props['data-page'] === 'settings' && !node.props.hidden));
+    } finally { ui.unmount(); }
+  });
+  await test('playback diagnostics are read-only and software backend preferences stay local', async () => {
+    let firewall = 0;
+    const storage = memoryStorage({ 'hongguo.hevc.webcodecs': JSON.stringify({ status: 'bad' }) });
+    const ui = await mount('DiagnosticsSettings', {
+      diagnoseLocalPlay: async () => ({ success: true, overall: 'warn', summary: '检查结果',
+        checks: [{ id: 'proxy', name: '代理', status: 'warn', detail: '未绕过', suggestion: '请检查代理', action: 'fix-loopback-proxy' }] }),
+      openFirewallSettings: async () => { firewall++; return { success: true }; },
+    }, {}, storage);
+    try {
+      await ui.button('一键诊断').props.onClick(); ui.render();
+      assert.ok(ui.text().includes('请检查代理'));
+      assert.equal(ui.button('立即修复'), undefined);
+      assert.equal(firewall, 0);
+      await ui.button('防火墙设置').props.onClick();
+      assert.equal(firewall, 1);
+      ui.find(node => node.type === 'select').props.onChange({ target: { value: 'wasm' } }); ui.render();
+      assert.equal(storage.getItem('hongguo.softBackend'), 'wasm');
+      assert.ok(storage.getItem('hongguo.hevc.webcodecs'));
+      ui.button('重置 HEVC 缓存').props.onClick();
+      assert.equal(storage.getItem('hongguo.hevc.webcodecs'), null);
+    } finally { ui.unmount(); }
+  });
+  await test('source order preserves SDK, opts into multi-node explicitly and rolls back failed saves', async () => {
+    const saved = [];
+    let fail = false;
+    const ui = await mount('SourcePackSettings', {
+      getSourcePackStatus: async () => ({ success: true }),
+      getPlaybackSourceOrder: async () => ({ success: true, order: ['openhongguo', 'sdk', 'app', 'web'], availability: { sdk: false } }),
+      setPlaybackSourceOrder: async value => {
+        saved.push(value);
+        return fail ? { success: false, error: '写入失败' } : { success: true, ...value };
+      },
+      testPlaybackSource: async id => ({ success: true, ok: id === 'app_race', quality: '1080P' }),
+    });
+    const toggle = label => ui.find(node => node.props.role === 'switch' && node.props['aria-label'].endsWith(label));
+    const race = '官方 App 多节点竞速';
+    try {
+      await ui.flush();
+      assert.ok(ui.text().includes('当前不可用'));
+      assert.equal(toggle(race).props['aria-checked'], false);
+      toggle(race).props.onClick(); await ui.flush();
+      assert.deepEqual([...saved[0].order], ['openhongguo', 'sdk', 'app', 'web', 'app_race']);
+      assert.deepEqual([...saved[0].disabled], []);
+      const probe = () => ui.find(node => node.props['aria-label'] === `测试 ${race}`);
+      await probe().props.onClick(); ui.render();
+      assert.ok(probe().props.title.includes('1080P'));
+      fail = true;
+      toggle(race).props.onClick(); await ui.flush();
+      assert.equal(toggle(race).props['aria-checked'], true);
+      assert.ok(ui.text().includes('写入失败'));
+      fail = false;
+      ui.button('恢复默认').props.onClick(); await ui.flush();
+      assert.deepEqual([...saved.at(-1).disabled], ['app_race']);
+      toggle('官网公开片源').props.onClick(); await ui.flush();
+      toggle('官方 App 动态策略').props.onClick(); await ui.flush();
+      assert.equal(toggle('openhongguo 社区 SDK').props.disabled, true);
+    } finally { ui.unmount(); }
+  });
+  await test('sidebar settings hide and restore the local calendar without exposing settings as a toggle', async () => {
+    const ui = await mount('SidebarModulesSettings', {});
+    try {
+      const checkbox = label => ui.find(node => node.type === 'label' && node.children.some(child => child?.children?.includes(label)))?.children[0];
+      assert.equal(checkbox('设置'), undefined);
+      const calendar = () => checkbox('收藏与上新');
+      assert.equal(calendar().props.checked, true);
+      calendar().props.onChange(); ui.render();
+      assert.equal(calendar().props.checked, false);
+      assert.deepEqual(JSON.parse(ui.localStorage.getItem('hongguo:hidden-sidebar-items:v1')), ['calendar']);
+      ui.button('恢复默认').props.onClick(); ui.render();
+      assert.equal(calendar().props.checked, true);
+    } finally { ui.unmount(); }
+  });
   await test('builtin sources settings lock hongguo and persist toggles with failure recovery', async () => {
     let enabled = true, fail = false;
     const saved = [];

@@ -5,6 +5,7 @@ import { useDanmakuSource, writeDanmakuSource } from './danmakuSource.mjs';
 import useDialogKeyboard from './useDialogKeyboard';
 import './Settings.css';
 import AppearanceSettings from './AppearanceSettings';
+import SidebarModulesSettings from './SidebarModulesSettings';
 import ShortcutSettings from './ShortcutSettings';
 import StealthWakeRegion from './StealthWakeRegion.jsx';
 import CustomSources from './CustomSources';
@@ -323,6 +324,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
       <div className="settings-section-content" aria-label={t(SETTINGS_SECTIONS.find(([id]) => id === section)?.[1])}>
       {section === 'downloads' && configNote && <p className="alert alert-error" role="alert">{t(configNote)}</p>}
       <section className="settings-card settings-appearance" aria-label={t("外观设置")} hidden={section !== 'appearance'}><AppearanceSettings active={active && section === 'appearance'} /></section>
+      <section className="settings-card" aria-label={t("侧边栏模块设置")} hidden={section !== 'appearance'}><SidebarModulesSettings /></section>
       <fieldset className="settings-card" disabled={saving} hidden={section !== 'network'} aria-label={t("网络代理")}>
         <div className="settings-group">
           <label className="settings-label">{t("网络代理")}</label>

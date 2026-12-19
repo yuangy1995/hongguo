@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as model from '../stealthWakeRegion.mjs';
+import * as sidebarModules from '../../sidebarModules.mjs';
 import { createTranslator } from '../../i18n/translator.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -32,6 +33,7 @@ function mount(file, props, api, app = false) {
       if (id.endsWith('/i18n')) return { t: value => value, useLanguage() {} };
       if (id.endsWith('.css')) return {};
       if (id === './stealthWakeRegion.mjs') return model;
+      if (app && id === './sidebarModules.mjs') return sidebarModules;
       if (app && id === './theme') return { initializeTheme() {} };
       if (app && id === './appIcons') return { getAppIcon: () => 'ruby-glass', getAppIconOption: () => ({ id: 'ruby-glass' }), setLocalAppIcon() {}, subscribeAppIcon: () => () => {} };
       if (app && id === './components/AccountManagement') return { AccountSidebar: 'AccountSidebar' };

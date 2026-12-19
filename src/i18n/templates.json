@@ -222,5 +222,9 @@
   "截图失败：{0}": "Screenshot failed: {0}",
   "播放卡顿，正在自动刷新续播（第 {0}/{1} 次）…": "Playback stalled; auto-retrying ({0}/{1})…",
   "本季已播完，自动续播下一季：{0}": "Season finished; playing next season: {0}",
-  "本季已播完，下一季《{0}》待上线": "Season finished; next season “{0}” is upcoming"
+  "本季已播完，下一季《{0}》待上线": "Season finished; next season “{0}” is upcoming",
+  "软解后端已切换为：{0}": "Software decoder backend switched to: {0}",
+  "扫描 {0} 个本地视频：正常 {1}，重连 {2}，缺失 {3}": "Scanned {0} local videos: {1} intact, {2} relinked, {3} missing",
+  "已缓存 {0} MB（命中率 {1}%）": "Cached {0} MB (hit rate {1}%)",
+  "本地记录超过 {0} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。": "Local records exceed the {0} MB limit; original file kept and saving paused. Back up and clean up old tasks or library entries."
 }

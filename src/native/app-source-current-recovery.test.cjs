@@ -61,6 +61,7 @@ function episodeFixture(payload, sid = '7700000000000000100') {
       };
       if (name === 'axios') return async config => {
         if (new URL(config.url).pathname === '/novel/player/video_detail/v1/') {
+          if (typeof payload === 'function') return payload(config);
           return { status: 200, headers: {}, data: payload };
         }
         throw new Error(`unexpected request ${new URL(config.url).pathname}`);
@@ -102,8 +103,8 @@ test('empty V5 responses recover through the current episode video_tab with the 
   assert.equal(tab.method, 'GET');
   assert.equal(new URL(tab.url).searchParams.get('video_id'), vid);
   assert.equal(new URL(tab.url).searchParams.get('device_id'), identity.device_id);
-  for (const name of ['x-khronos', 'x-helios', 'x-medusa']) assert.ok(tab.headers[name], name);
-  for (const name of ['x-ss-stub', 'x-ss-req-ticket', 'x-argus', 'x-ladon']) assert.equal(tab.headers[name], undefined, name);
+  for (const name of ['x-khronos', 'x-argus', 'x-ladon', 'x-ss-req-ticket']) assert.ok(tab.headers[name], name);
+  for (const name of ['x-helios', 'x-medusa']) assert.equal(tab.headers[name], undefined, name);
 });
 
 test('empty current routes keep the failure bounded and never accept the preview page', async () => {
@@ -127,16 +128,16 @@ test('an empty route is reprobed with the same identity instead of registering a
   assert.equal((await f.fetch()).url, media);
   assert.equal(f.registrations(), 1);
   assert.equal(f.resets(), 0);
-  assert.equal(f.calls.length, 5);
+  assert.equal(f.calls.length, 2);
 });
 
 test('business code 110001 rotates the anonymous identity and retries', async () => {
-  let v5Attempts = 0;
-  const f = fixture('', () => {
-    v5Attempts++;
-    return v5Attempts === 1
+  let tabAttempts = 0;
+  const f = fixture(() => {
+    tabAttempts++;
+    return tabAttempts === 1
       ? answer({ code: 110001 })
-      : answer({ code: 0, data: { '1004': { [vid]: { video_model: model } } } });
+      : answer({ code: 0, data: { video_model_data: { [vid]: { video_model: model } } } });
   });
   assert.equal((await f.fetch()).url, media);
   assert.equal(f.registrations(), 2);
@@ -145,9 +146,65 @@ test('business code 110001 rotates the anonymous identity and retries', async ()
 });
 
 test('a timeout is surfaced without immediately rotating the anonymous identity', async () => {
-  const f = fixture('', () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); });
+  const f = fixture(() => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); });
   await assert.rejects(f.fetch(), { code: 'ETIMEDOUT' });
   assert.equal(f.registrations(), 1);
   assert.equal(f.resets(), 0);
   assert.equal(f.calls.length, 1);
+});
+
+test('legacy revision 1 source policy cannot downgrade video_tab back to offline v5', async () => {
+  const sourcePolicy = require('./source-policy');
+  sourcePolicy.setPolicy({
+    revision: 1,
+    routes: [
+      { id: 'preload_current', enabled: true, order: 10, auth: 'v5' },
+      { id: 'video_tab', enabled: true, order: 20, auth: 'v5' },
+    ],
+  });
+  try {
+    const f = fixture(answer({ code: 0, data: { video_model_data: { [vid]: { video_model: model } } } }));
+    assert.equal((await f.fetch()).url, media);
+    assert.equal(f.calls.length, 1);
+    const first = f.calls[0];
+    assert.equal(new URL(first.url).pathname, '/reading/bookapi/video_tab/multi_video_model/v1/');
+    assert.ok(first.headers['x-argus'], 'video_tab must keep player x-argus auth under revision 1 policy');
+    assert.equal(first.headers['x-medusa'], undefined, 'video_tab must not be overwritten with offline v5 x-medusa');
+  } finally {
+    sourcePolicy.setPolicy(null);
+  }
+});
+
+test('App detail retries transient failures with one identity and keeps episode counts and locks', async () => {
+  const sid = '7700000000000000102';
+  const hosts = [];
+  const list = episodeFixture(config => {
+    const url = new URL(config.url);
+    hosts.push(url.hostname);
+    assert.equal(url.searchParams.get('device_id'), identity.device_id);
+    assert.equal(config.maxContentLength, 8 * 1024 * 1024);
+    if (hosts.length === 1) return { status: 503, data: '' };
+    if (hosts.length === 2) return { status: 200, data: '' };
+    return answer({ Code: 0, data: { video_data: { series_id: sid, digg_cnt: '3', episode_cnt: 1,
+      video_list: [{ vid, vid_index: 1, digged_count: '2', comment_count: 0, disable_play: true }] } } });
+  }, sid);
+  const result = await list();
+  assert.equal(new Set(hosts).size, 3);
+  assert.equal(result.like_count, 3);
+  assert.equal(result.episodes[0].like_count, 2);
+  assert.equal(result.episodes[0].comment_count, 0);
+  assert.equal(result.episodes[0].locked, true);
+});
+
+test('App detail stops on access denial, rate limiting and business rejection', async () => {
+  for (const [response, expected] of [
+    [{ status: 403 }, { status: 403 }], [{ status: 429 }, { status: 429 }],
+    [answer({ Code: 110001 }), { code: 'BUSINESS_REJECTED', businessCode: 110001 }],
+    [answer({ code: 40001 }), { code: 'BUSINESS_REJECTED', businessCode: 40001 }],
+  ]) {
+    let calls = 0;
+    const list = episodeFixture(() => { calls++; return response; });
+    await assert.rejects(list(), expected);
+    assert.equal(calls, 1);
+  }
 });

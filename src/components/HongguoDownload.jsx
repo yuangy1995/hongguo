@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import './HongguoDownload.css';
 import { Film, Download, CheckSquare, Square, RefreshCw, Folder, Link2, Search, Play } from './icons';
 import SearchPanel from './SearchPanel';
+import SeasonSwitcher from './SeasonSwitcher';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
@@ -38,6 +39,7 @@ function HongguoDownload({ onNavigate, active = true }) {
   const [downloadQuality, setDownloadQuality] = useState('auto');
   const [qualityLoading, setQualityLoading] = useState(true);
   const [openingPlayer, setOpeningPlayer] = useState(false);
+  const [switchingSeasonId, setSwitchingSeasonId] = useState('');
   const firstPlayable = seriesData?.episodes.find((ep) => !ep.locked);
   // 评论/弹幕/剧评仅红果来源可取（取数函数都以纯数字 ID 为前置校验）；其它来源隐藏导出勾选。
   const isHongguoSource = /^\d{6,30}$/.test(String(seriesData?.series_id || ''));
@@ -63,10 +65,22 @@ function HongguoDownload({ onNavigate, active = true }) {
     return () => { cancelled = true; };
   }, [seriesData, seriesDescription]);
 
+  const cancelResolve = () => {
+    resolveRequest.current++;
+    pendingResolve.current = null;
+    setLoading(false);
+    setSwitchingSeasonId('');
+  };
+
   useEffect(() => () => { resolveRequest.current++; }, []);
-  useEffect(() => { if (!active) { resolveRequest.current++; setLoading(false); pendingResolve.current = null; } }, [active]);
   useEffect(() => {
-    resolveRequest.current++; pendingResolve.current = null; setLoading(false);
+    if (active) return;
+    cancelResolve();
+    playPending.current = false;
+    setOpeningPlayer(false);
+  }, [active]);
+  useEffect(() => {
+    cancelResolve();
     setSeriesData(current => current?.series_id?.startsWith('custom:') ? null : current);
   }, [sourceRevision]);
 
@@ -114,24 +128,24 @@ function HongguoDownload({ onNavigate, active = true }) {
 
   const switchTab = (next) => {
     if (next === tab) return;
-    resolveRequest.current++;
-    pendingResolve.current = null;
-    setLoading(false);
+    cancelResolve();
     setTab(next);
   };
 
-  // 搜索选中一部剧后：复用既有的选集下载界面
-  const handleSeriesFromSearch = async (data) => {
-    if (searchVersion !== resolveRequest.current) return;
-    resolveRequest.current++;
-    setLoading(false);
+  const selectSeries = (data) => {
     setRangeInput('');
     setErrorMsg('');
-    setTab('input');
     setSeriesData(data);
     clearTextExport();
     setSelectedVids(new Set(data.episodes.filter((ep) => !ep.locked).map((ep) => ep.vid)));
     setSuccessMsg(`已选中《${data.series_title}》共 ${data.total} 集，可直接播放或提交下载`);
+  };
+
+  const handleSeriesFromSearch = async (data) => {
+    if (searchVersion !== resolveRequest.current) return;
+    cancelResolve();
+    setTab('input');
+    selectSeries(data);
     document.querySelector('.main-content:not([hidden])')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -145,6 +159,7 @@ function HongguoDownload({ onNavigate, active = true }) {
     if (pendingResolve.current?.value === value) return;
     const request = ++resolveRequest.current;
     pendingResolve.current = { value, request };
+    setSwitchingSeasonId('');
     setRangeInput('');
     setLoading(true);
     setErrorMsg('');
@@ -235,9 +250,10 @@ function HongguoDownload({ onNavigate, active = true }) {
   };
 
   const handlePlay = async () => {
-    if (!seriesData || !firstPlayable || playPending.current) return;
+    if (!seriesData || !firstPlayable || playPending.current || pendingResolve.current?.season) return;
     const request = resolveRequest.current;
-    playPending.current = true;
+    const playRequest = {};
+    playPending.current = playRequest;
     setOpeningPlayer(true);
     setErrorMsg('');
     try {
@@ -246,13 +262,43 @@ function HongguoDownload({ onNavigate, active = true }) {
     } catch (error) {
       if (request === resolveRequest.current) setErrorMsg('打开播放器失败: ' + error.message);
     } finally {
-      playPending.current = false;
-      setOpeningPlayer(false);
+      if (playPending.current === playRequest) {
+        playPending.current = false;
+        setOpeningPlayer(false);
+      }
+    }
+  };
+
+  const handleSwitchSeason = async (target) => {
+    const targetId = String(target?.series_id || '');
+    if (!targetId || targetId === String(seriesData?.series_id) || target.playable === false || target.upcoming
+      || pendingResolve.current || submitting || playPending.current) return;
+    const request = ++resolveRequest.current;
+    pendingResolve.current = { season: targetId, request };
+    setSwitchingSeasonId(targetId);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await window.electronAPI.searchResolve(targetId);
+      if (request !== resolveRequest.current) return;
+      const data = res?.data;
+      if (!res?.success || String(data?.series_id) !== targetId || !Array.isArray(data?.episodes) || !data.episodes.length) {
+        throw new Error(res?.error || '无法打开这一季，请稍后重试。');
+      }
+      selectSeries(data);
+    } catch (error) {
+      if (request === resolveRequest.current) setErrorMsg(error?.message || '无法打开这一季，请稍后重试。');
+    } finally {
+      if (pendingResolve.current?.request === request) {
+        pendingResolve.current = null;
+        setSwitchingSeasonId('');
+      }
     }
   };
 
   // 提交批量下载
   const handleBatchDownload = async () => {
+    if (pendingResolve.current?.season) return;
     if (!seriesData || selectedVids.size === 0) {
       setErrorMsg('请至少勾选一集欲下载的短剧');
       return;
@@ -357,15 +403,14 @@ function HongguoDownload({ onNavigate, active = true }) {
               aria-label={t("短剧分享链接或剧集 ID")}
               placeholder={t("粘贴短剧分享链接，或输入剧集 ID")}
               value={inputUrl}
-              onChange={(e) => { resolveRequest.current++; pendingResolve.current = null; setLoading(false); setInputUrl(e.target.value); }}
+              onChange={(e) => { cancelResolve(); setInputUrl(e.target.value); }}
               onKeyDown={(e) => isSubmitKey(e) && handleResolve()}
             />
             <button className="btn btn-outline" disabled={loading} onClick={async () => {
               try {
                 const text = (await navigator.clipboard.readText()).trim();
                 if (!text || text.length > 4096) throw new Error('剪贴板为空或内容过长，请手动粘贴短剧链接');
-                resolveRequest.current++;
-                pendingResolve.current = null;
+                cancelResolve();
                 setInputUrl(text);
                 setErrorMsg('');
                 setSuccessMsg('已粘贴，请确认链接后获取剧集');
@@ -436,7 +481,7 @@ function HongguoDownload({ onNavigate, active = true }) {
             <div className="batch-action-bar">
               <div className="batch-action-row">
                 <button className="btn btn-outline" onClick={handlePlay}
-                  disabled={openingPlayer || !firstPlayable}
+                  disabled={openingPlayer || !!switchingSeasonId || !firstPlayable}
                   title={t(firstPlayable ? '在播放器播放，未下载的分集会在线播放' : '当前剧集没有可播放的分集')}>
                   {openingPlayer ? <RefreshCw size={16} className="spin" /> : <Play size={16} />}
                   <span>{t(openingPlayer ? '正在打开…' : '立即播放')}</span>
@@ -452,7 +497,7 @@ function HongguoDownload({ onNavigate, active = true }) {
                 <button
                   className="btn btn-primary"
                   onClick={handleBatchDownload}
-                  disabled={qualityLoading || submitting || selectedVids.size === 0}
+                  disabled={qualityLoading || submitting || !!switchingSeasonId || selectedVids.size === 0}
                 >
                   <Download size={16} />
                   <span>{t("下载选中集数 (")}{t(selectedVids.size)}/{t(seriesData.total)})</span>
@@ -489,6 +534,9 @@ function HongguoDownload({ onNavigate, active = true }) {
           )}
 
           {seriesData.episodes.some((ep) => ep.locked) && <p className="settings-hint">{t("锁定集需在来源平台解锁，本应用不提供解锁；全选和范围选择会自动跳过。")}</p>}
+
+          <SeasonSwitcher seriesId={seriesData.series_id} active={active} switchingId={switchingSeasonId}
+            busy={submitting || openingPlayer} onSelectSeason={handleSwitchSeason} />
 
           {/* 筛选与操作栏 */}
           <div className="controls-row">

@@ -129,6 +129,41 @@ function serializableCache() {
   return copy;
 }
 
+// 只在超限时复制剧库条目。原子替换成功前，不能清空主进程仍在使用的分集。
+function writeStoreWithCompaction() {
+  const payload = serializableCache();
+  try {
+    writeJsonAtomic(dataFile, payload, { maxBytes });
+    return;
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+
+  const series = Array.isArray(payload.series) ? payload.series : [];
+  const candidates = [];
+  if (series.length) payload.series = series.slice();
+  for (const [index, item] of series.entries()) {
+    if (!Array.isArray(item?.episodes) || !item.episodes.length) continue;
+    const priority = item.forgotten ? 0 : item.dismissed ? 1 : 2;
+    candidates.push({ item, index, priority });
+  }
+  candidates.sort((a, b) => a.priority - b.priority
+    || (Number(a.item.updatedAt) || 0) - (Number(b.item.updatedAt) || 0) || b.index - a.index);
+
+  let bytes = Buffer.byteLength(JSON.stringify(payload));
+  const changed = [];
+  for (const { item, index, priority } of candidates) {
+    // 清过的档案先释放分集。紧凑 JSON 仍过大时才按时间清理活跃剧集。
+    if (priority === 2 && bytes <= maxBytes) break;
+    const compact = { ...item, total: Math.max(Number(item.total) || 0, item.episodes.length), episodes: [] };
+    bytes += Buffer.byteLength(JSON.stringify(compact)) - Buffer.byteLength(JSON.stringify(item));
+    payload.series[index] = compact;
+    changed.push(index);
+  }
+  writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 });
+  for (const index of changed) series[index] = payload.series[index];
+}
+
 // 写入异常时优先按磁盘持久态恢复，磁盘路径失效时回退保存前引用，避免常驻 32MB JSON 字符串副本
 function restoreDurableCache(fallback = null) {
   if (readError || !dataFile) {
@@ -154,8 +189,10 @@ function loadCache() {
   if (!dataFile) throw new Error('store 未初始化');
   if (cache) return cache;
   let secretsChanged = false;
+  let recovering = false;
   try {
-    if (fs.statSync(dataFile).size > maxBytes) {
+    const fileSize = fs.statSync(dataFile).size;
+    if (fileSize > maxBytes * 2) {
       throw Object.assign(new Error('STORE_TOO_LARGE'), { code: 'STORE_TOO_LARGE' });
     }
     cache = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
@@ -170,9 +207,17 @@ function loadCache() {
         throw new TypeError(`Invalid store ${key}`);
       }
     }
+    if (cache.settings) secretsChanged = hydrateProxyPassword(cache.settings);
+    if (fileSize > maxBytes) {
+      recovering = true;
+      writeStoreWithCompaction();
+      secretsChanged = false;
+    }
   } catch (e) {
     cache = {};
-    if (e.code !== 'ENOENT') {
+    runtimeProxyPassword = '';
+    proxyPasswordWarning = '';
+    if (recovering || e.code !== 'ENOENT') {
       const message = e.code === 'STORE_TOO_LARGE'
         ? `本地记录超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。`
         : READ_ERROR_MESSAGE;
@@ -183,7 +228,6 @@ function loadCache() {
   }
   if (!Array.isArray(cache.tasks)) cache.tasks = [];
   if (!cache.settings || typeof cache.settings !== 'object') cache.settings = {};
-  secretsChanged = hydrateProxyPassword(cache.settings);
   if (secretsChanged && !readError) flush();
   return cache;
 }
@@ -196,7 +240,7 @@ function flush(fallback = null) {
     throw readError;
   }
   try {
-    writeJsonAtomic(dataFile, serializableCache(), { maxBytes });
+    writeStoreWithCompaction();
     if (writeError) {
       writeError = false;
       try { errorHandler?.(null); } catch {}
@@ -366,10 +410,23 @@ function getTasks() {
   return loadCache().tasks;
 }
 
+function stripTaskFunctions(tasks) {
+  if (!Array.isArray(tasks)) return [];
+  return tasks.map((task) => {
+    if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
+    const clean = {};
+    for (const [key, value] of Object.entries(task)) {
+      if (typeof value === 'function') continue;
+      clean[key] = value;
+    }
+    return clean;
+  });
+}
+
 function saveTasks(tasks) {
   const current = loadCache();
   const previous = current.tasks;
-  current.tasks = tasks || [];
+  current.tasks = stripTaskFunctions(tasks);
   flush({ tasks: previous });
 }
 
