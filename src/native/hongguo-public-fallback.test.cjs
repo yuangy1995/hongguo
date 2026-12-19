@@ -55,7 +55,7 @@ test('a restricted public episode stops before the player-page fallback hides th
   assert.equal(f.calls.length, 1);
 });
 
-test('web episode list accepts v1_ public token vids and rejects invalid or duplicate entries', async () => {
+test('web episode list accepts v1_ public token vids and rejects invalid or duplicate entries', async t => {
   const routerJson = JSON.stringify({
     loaderData: {
       'player_(series_id)/page': {
@@ -83,9 +83,14 @@ test('web episode list accepts v1_ public token vids and rejects invalid or dupl
     [1, 'v1_AbCdEfGh1234'],
     [2, 'v1_ZyXwVuTs5678'],
   ]);
+  // Invalid responses take the delayed second route. Advance its unref'ed timer
+  // explicitly so completion does not depend on other event-loop handles.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const invalid of ['v1_short', 'v1_../unsafe', 'v1_AbCdEfGh1234']) {
     html = `<html><script>window._ROUTER_DATA = ${routerJson.replace('v1_ZyXwVuTs5678', invalid)};</script></html>`;
-    await assert.rejects(native.fetchEpisodeListFromWeb('7670427740574600216', Date.now() + 5000), /分集数据异常/);
+    const rejection = assert.rejects(native.fetchEpisodeListFromWeb('7670427740574600216', Date.now() + 5000), /分集数据异常/);
+    t.mock.timers.tick(600);
+    await rejection;
   }
 });
 
