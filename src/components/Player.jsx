@@ -3016,8 +3016,20 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         onPointerDownCapture={(event) => {
           if (event.target?.closest?.('.player-controls, button, input, select, textarea, a, [role="dialog"], [popover]')) return;
           const doc = stageRef.current?.ownerDocument;
-          if (doc?.querySelector?.('.player-controls-popover, .player-controls-menu, .player-controls-danmaku [role="dialog"], .cast-popover, [popover]:popover-open')) {
+          const activeEl = doc?.activeElement;
+          const isControlFocused = (() => {
+            if (!activeEl || activeEl === doc.body || activeEl === videoRef.current || !stageRef.current?.contains?.(activeEl)) return false;
+            try {
+              if (activeEl.matches?.('input, textarea, select, [contenteditable="true"]')) return true;
+              return Boolean(activeEl.matches?.(':focus-visible') && activeEl.matches?.('button, a, [role="button"], [tabindex]'));
+            } catch {
+              return false;
+            }
+          })();
+          const hasOpenPopup = Boolean(doc?.querySelector?.('.player-controls-popover, .player-controls-menu, .player-controls-danmaku [role="dialog"], .cast-popover, [popover]:popover-open'));
+          if (isControlFocused || hasOpenPopup) {
             dismissedPopupClickRef.current = Date.now() + 600;
+            if (isControlFocused) activeEl.blur?.();
           }
         }}
         onDoubleClick={(event) => {

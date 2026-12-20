@@ -111,7 +111,10 @@ assert.deepEqual(availableRelease({ tag_name: 'v1.1.1' }, '1.1.0', macSource), {
 assert.deepEqual(availableRelease({ tag_name: 'v1.1.2' }, '1.1.1', macSource), {
   version: '1.1.2', url: 'https://github.com/yuangy1995/hongguo/releases/tag/v1.1.2',
 });
-assert.equal(pkg.version, '1.1.2', 'Current source release target must be 1.1.2');
+assert.deepEqual(availableRelease({ tag_name: 'v1.1.3' }, '1.1.2', macSource), {
+  version: '1.1.3', url: 'https://github.com/yuangy1995/hongguo/releases/tag/v1.1.3',
+});
+assert.equal(pkg.version, '1.1.3', 'Current source release target must be 1.1.3');
 assert.equal(pkg.build.buildVersion, pkg.version);
 assert.equal(lock.version, pkg.version, 'Lockfile version must match the release');
 assert.equal(lock.packages[''].version, pkg.version, 'Lockfile root package must match the release');
