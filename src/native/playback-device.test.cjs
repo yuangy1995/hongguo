@@ -282,3 +282,23 @@ test('device profile rotation and auto-rotate toggle work without breaking defau
     api.setAutoRotateProfile(true);
     assert.equal(api.isAutoRotateEnabled(), true);
 });
+
+test('appSource.resetPlaybackState and hongguo.clearResponseCache are exported and rotated profile updates request UA and params', () => {
+    const appSource = require('./app-source');
+    const hongguo = require('./hongguo');
+    const playbackDevice = require('./playback-device');
+    assert.equal(typeof appSource.resetPlaybackState, 'function');
+    assert.equal(typeof hongguo.clearResponseCache, 'function');
+    appSource.resetPlaybackState();
+    hongguo.clearResponseCache();
+
+    const rotated = playbackDevice.rotateDeviceProfile();
+    const identity = { device_id: '1234567890', iid: '9876543210', cdid: '11111111-2222-4333-8444-555555555555' };
+    const tabReq = appSource.buildRaceRequest('video_tab', identity, '7000000000000000001', '1004');
+    assert.match(tabReq.headers['User-Agent'], new RegExp(rotated.device_model));
+    assert.match(tabReq.headers['User-Agent'], new RegExp(`Android ${rotated.os_version}`));
+    const preloadReq = appSource.buildRaceRequest('preload', identity, '7000000000000000001', '1004');
+    assert.match(preloadReq.headers['User-Agent'], new RegExp(rotated.device_model));
+    assert.ok(preloadReq.url.includes(`device_type=${encodeURIComponent(rotated.device_model)}`));
+    assert.ok(preloadReq.url.includes(`device_brand=${encodeURIComponent(rotated.device_brand)}`));
+});

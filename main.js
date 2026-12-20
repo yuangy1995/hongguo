@@ -5448,6 +5448,8 @@ ipcMain.handle('rotate-device-fingerprint', async (event) => {
   try {
     const playbackDevice = require('./src/native/playback-device');
     playbackDevice.resetPlaybackDevice({ rotateProfile: true });
+    require('./src/native/app-source').resetPlaybackState?.();
+    require('./src/native/hongguo').clearResponseCache?.();
     clearHongguoSourceBackoff();
     const profile = playbackDevice.getCurrentDeviceProfile();
     return {
