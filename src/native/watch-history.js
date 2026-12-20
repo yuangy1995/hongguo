@@ -206,7 +206,7 @@ function applyOfficialSeasons(rows, officialSeasonsIndex) {
       const mid = String(member?.series_id || '');
       if (!mid || mid === sid || watchedIds.has(mid) || member.playable === false) return false;
       const memberSeason = Number(member.season) || 0;
-      return season > 0 && memberSeason > 0 ? memberSeason > season : true;
+      return season > 0 && memberSeason > 0 && memberSeason > season;
     });
     return { row, family, season, changed, hasPendingOfficialSequel };
   });
@@ -218,12 +218,13 @@ function applyOfficialSeasons(rows, officialSeasonsIndex) {
     const isLatestSeason = !family || season === latestByFamily.get(family);
     const hasHigherSeason = !!family && season < latestByFamily.get(family);
     const pendingSequel = isLatestSeason && hasPendingOfficialSequel;
-    if (!family && !changed && !pendingSequel) return row;
-    if (!changed && row.isLatestSeason === isLatestSeason && row.hasHigherSeason === hasHigherSeason && Boolean(row.hasPendingOfficialSequel) === pendingSequel) return row;
+    const hadPending = Object.prototype.hasOwnProperty.call(row, 'hasPendingOfficialSequel');
+    if (!family && !changed && !pendingSequel && !hadPending) return row;
+    if (!changed && row.isLatestSeason === isLatestSeason && row.hasHigherSeason === hasHigherSeason && Boolean(row.hasPendingOfficialSequel) === pendingSequel && (!hadPending || pendingSequel)) return row;
     return {
       ...row,
       ...(family || changed ? { family, season, isLatestSeason, hasHigherSeason } : {}),
-      ...(pendingSequel ? { hasPendingOfficialSequel: true } : {}),
+      hasPendingOfficialSequel: pendingSequel,
     };
   });
 }

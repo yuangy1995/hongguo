@@ -67,6 +67,7 @@ function mount(file, props, api) {
     './qualityModel.mjs': qualityModel,
     './SoftControls': { RollingNumber: 'RollingNumber', SoftCardStack: 'SoftCardStack', useSkin: () => 'default' },
     './RandomDrama': 'RandomDrama',
+    './HongguoDownload': 'HongguoDownload',
   };
   const module = { exports: {} };
   const code = transformSync(fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;

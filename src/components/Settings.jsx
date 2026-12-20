@@ -669,7 +669,11 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
               onChange={(event) => update('download_allow_lower_quality', event.target.checked)} />
             <span className="proxy-switch-text">{t("所选清晰度不可用时允许自动降级")}<em>{t("关闭后仅下载所选或更高清晰度，不可用时任务失败而不会自动降级。")}</em></span>
           </label>
-          <p className="settings-hint" id="default-download-quality-hint">{t("自动保存并用于新建下载任务，也可在下载时单独选择。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件不自动删除或覆盖。")}</p>
+          <p className="settings-hint" id="default-download-quality-hint">
+            {t(settings.download_allow_lower_quality === false && normalizeSavedDownloadQuality(settings.download_quality) !== 'auto'
+              ? '自动保存并用于新建下载任务，也可在下载时单独选择。已关闭自动降级：仅下载所选或更高清晰度，不可用时任务失败；已有文件不自动删除或覆盖。'
+              : '自动保存并用于新建下载任务，也可在下载时单独选择。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件不自动删除或覆盖。')}
+          </p>
         </div>
 
         <div className="settings-group" hidden={section !== 'downloads'}>

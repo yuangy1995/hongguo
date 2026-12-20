@@ -2654,11 +2654,13 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
 
   // ===== 渲染 =====
   const containerClass = `player-container${immersive ? ' player-immersive' : ''}`;
-  if (loading) {
+  // 跨季续播或切换剧集时若舞台处于全屏，保持 stageRef 挂载以免浏览器强制退出全屏
+  const preserveStage = isFullscreen || (typeof document !== 'undefined' && Boolean(stageRef.current && document.fullscreenElement === stageRef.current));
+  if (loading && !preserveStage) {
     return <div className={containerClass}><div className="player-empty">{t("加载中…")}</div></div>;
   }
 
-  if (!detail && detailError) {
+  if (!detail && detailError && !preserveStage) {
     return (
       <div className={containerClass}>
         <div className="player-empty" role="alert">
@@ -3291,6 +3293,20 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                   {t(' · 不写入下载目录')}
                 </span>
               </div>
+            ) : loading ? (
+              <div className="player-loading-indicator player-loading-card" role="status">
+                <div className="player-loading-head">
+                  <RefreshCw size={15} className="spin" />
+                  <p>{t("加载中…")}</p>
+                </div>
+              </div>
+            ) : !detail && detailError ? (
+              <><Film size={34} /><p role="alert">{t("加载剧集失败：")}{t(detailError)}</p><div className="player-placeholder-actions">
+                <button className="btn btn-primary" onClick={() => switchSeries(activeSeriesId,
+                  String(target?.seriesId) === activeSeriesId ? target.vidIndex : 0,
+                  String(target?.seriesId) === activeSeriesId && !!target.resume)}>
+                  <RefreshCw size={16} />{t(" 重试加载")}</button>
+              </div></>
             ) : waitingFor != null ? (
               <div className="player-loading-indicator player-loading-card" role="status">
                 <div className="player-loading-head">

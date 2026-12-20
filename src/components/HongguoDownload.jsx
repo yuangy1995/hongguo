@@ -10,10 +10,15 @@ import { mediaSourceLabel } from './mediaSourcesModel.mjs';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 
 
-function HongguoDownload({ onNavigate, active = true }) {
+function HongguoDownload({ onNavigate, active = true, embedded = false, initialTab = 'search', tabRequest = null, onTabChange }) {
   useLanguage();
   const { sources: mediaSources, revision: sourceRevision } = useMediaSources();
-  const [tab, setTab] = useState('search'); // 'search' | 'input'
+  const [tab, setTab] = useState(initialTab === 'input' ? 'input' : 'search'); // 'search' | 'input'
+  useEffect(() => {
+    if (!tabRequest?.ts) return;
+    const next = tabRequest.tab === 'input' ? 'input' : 'search';
+    setTab(next);
+  }, [tabRequest?.ts, tabRequest?.tab]);
   const [inputUrl, setInputUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -130,6 +135,7 @@ function HongguoDownload({ onNavigate, active = true }) {
     if (next === tab) return;
     cancelResolve();
     setTab(next);
+    onTabChange?.(next);
   };
 
   const selectSeries = (data) => {
@@ -350,8 +356,8 @@ function HongguoDownload({ onNavigate, active = true }) {
   };
 
   return (
-    <div className="hongguo-container">
-      <header className="search-page-heading">
+    <div className={`hongguo-container${embedded ? ' hongguo-embedded' : ''}`}>
+      {!embedded && <header className="search-page-heading">
         <div className="hongguo-hero duplicate-page-title">
           <div className="hero-icon">
             <Film size={32} />
@@ -380,7 +386,7 @@ function HongguoDownload({ onNavigate, active = true }) {
             <span>{t("粘贴链接 / ID")}</span>
           </button>
         </div>
-      </header>
+      </header>}
 
       <div hidden={tab !== 'search'}>
         <SearchPanel

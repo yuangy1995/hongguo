@@ -237,4 +237,23 @@ test('official season cache groups cloud-only Hongguo rows and selects same-titl
     [['7500000000000000006', '7500000000000000005', '7500000000000000004'], ['7500000000000000099']],
   );
   assert.deepEqual(officialSeasonCandidates(enriched, { index }), []);
+
+  // 季数不明的官方关联剧不得标记为待观看续作，重新计算为 false 时须显式清除旧标记
+  const unknownSeasonCache = {};
+  recordOfficialSeasons(unknownSeasonCache, '7500000000000000006', [
+    { series_id: '7500000000000000006', series_title: '黑塔第六季', season: 6, playable: true },
+    { series_id: '7500000000000000007', series_title: '黑塔番外篇', playable: true },
+  ]);
+  const withStaleFlag = [{ series_id: '7500000000000000006', series_title: '黑塔第六季', updatedAt: 500, hasPendingOfficialSequel: true }];
+  const cleared = applyOfficialSeasons(withStaleFlag, indexOfficialSeasons(unknownSeasonCache));
+  assert.equal(cleared[0].hasPendingOfficialSequel, false, 'unknown-season related series must not flag pending sequel and stale flag must clear');
+
+  const nextSeasonCache = {};
+  recordOfficialSeasons(nextSeasonCache, '7500000000000000006', [
+    { series_id: '7500000000000000006', series_title: '黑塔第六季', season: 6, playable: true },
+    { series_id: '7500000000000000008', series_title: '黑塔第七季', season: 7, playable: true },
+    { series_id: '7500000000000000009', series_title: '黑塔第八季', season: 8, playable: false, upcoming: true },
+  ]);
+  const pendingChecked = applyOfficialSeasons(cleared, indexOfficialSeasons(nextSeasonCache));
+  assert.equal(pendingChecked[0].hasPendingOfficialSequel, true, 'explicit higher playable official season flags pending sequel');
 });

@@ -4,11 +4,12 @@ import useDialogKeyboard from './useDialogKeyboard';
 import './Browse.css';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
-import { Film, RefreshCw, Download, Play, Check, X } from './icons';
+import { Film, RefreshCw, Download, Play, Check, X, Search, Link2 } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { RollingNumber, SoftCardStack, useSkin } from './SoftControls';
 import RandomDrama from './RandomDrama';
+import HongguoDownload from './HongguoDownload';
 
 const PAGE_CACHE_TTL_MS = 60_000;
 const LIST_TIMEOUT_MS = 25_000;
@@ -92,9 +93,20 @@ function writePersistedPage(key, page) {
  *         -> 复用 get-series-episodes 拿到每集「已下载/下载中/未下载」状态
  *         -> 跳播放器 或 走既有批量下载
  */
-function Browse({ onNavigate, active = true }) {
+function Browse({ onNavigate, active = true, searchRequest = null }) {
   useLanguage();
   const skin = useSkin();
+  const [browseMode, setBrowseMode] = useState('catalog'); // 'catalog' | 'search' | 'input'
+  const [searchTabRequest, setSearchTabRequest] = useState(null);
+  const openSearch = (tab = 'search') => {
+    const targetTab = tab === 'input' ? 'input' : 'search';
+    setBrowseMode(targetTab);
+    setSearchTabRequest({ tab: targetTab, ts: Date.now() });
+  };
+  useEffect(() => {
+    if (!searchRequest?.ts) return;
+    openSearch(searchRequest.tab === 'input' ? 'input' : 'search');
+  }, [searchRequest?.ts, searchRequest?.tab]);
   const [stackIndex, setStackIndex] = useState(0);
   const [randomMode, setRandomMode] = useState(false);
   const [randomRefresh, setRandomRefresh] = useState(0);
@@ -638,17 +650,41 @@ function Browse({ onNavigate, active = true }) {
     <div className="browse-container">
       <div className="browse-top-deck">
         <div className="browse-header">
-          <div className="browse-header-right">
+          <div className="browse-mode-tabs" role="group" aria-label={t("发现与搜索")}>
+            <button type="button" className={`browse-mode-tab ${browseMode === 'catalog' ? 'active' : ''}`}
+              aria-pressed={browseMode === 'catalog'} onClick={() => setBrowseMode('catalog')}>
+              <Film size={14} /><span>{t("片单")}</span>
+            </button>
+            <button type="button" className={`browse-mode-tab ${browseMode === 'search' ? 'active' : ''}`}
+              aria-pressed={browseMode === 'search'} onClick={() => openSearch('search')}>
+              <Search size={14} /><span>{t("搜索剧集")}</span>
+            </button>
+            <button type="button" className={`browse-mode-tab ${browseMode === 'input' ? 'active' : ''}`}
+              aria-pressed={browseMode === 'input'} onClick={() => openSearch('input')}>
+              <Link2 size={14} /><span>{t("粘贴链接 / ID")}</span>
+            </button>
+          </div>
+          {browseMode === 'catalog' && <div className="browse-header-right">
             {!randomMode && mediaSources.length > 1 && <label className="source-control">{t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>}
             {!randomMode && source === 'hongguo' && <label className="source-control">{t('目录线路')}<select className="input-field" aria-label={t("红果目录线路")} value={catalogChannel} onChange={(e) => switchCatalogChannel(e.target.value)}><option value="app">{t('App（快速 · 部分片单）')}</option><option value="web">{t('官网（完整目录）')}</option></select></label>}
             {!randomMode && <button className="btn btn-outline" disabled={loading || sourcesLoading || meta.cursorExpired || page !== displayedPage || !hasNextBatch} onClick={() => gotoPage(displayedPage + 1)}><RefreshCw size={15} />{t("换一批")}</button>}
             <button className="btn btn-outline" aria-label={t("刷新片单")} disabled={!randomMode && (loading || sourcesLoading)} onClick={() => randomMode ? setRandomRefresh(value => value + 1) : refreshList()}><RefreshCw size={15} />{t('刷新片单')}</button>
             {!randomMode && meta.total > 0 && <span className="browse-stat">{t("共 ")}{t(meta.total)}{t(" 部")}</span>}
-          </div>
+          </div>}
         </div>
 
-        <ContinueWatching active={active} />
+        {browseMode === 'catalog' && <ContinueWatching active={active} />}
       </div>
+      {browseMode !== 'catalog' ? (
+        <HongguoDownload
+          active={active && browseMode !== 'catalog'}
+          embedded
+          initialTab={browseMode}
+          tabRequest={searchTabRequest}
+          onTabChange={next => setBrowseMode(next)}
+          onNavigate={onNavigate}
+        />
+      ) : <>
       {!randomMode && refreshNotice && <p className="browse-source-note" role="status">{t(refreshNotice)}</p>}
 
       {/* 分类 tab 与摇一摇 */}
@@ -724,7 +760,7 @@ function Browse({ onNavigate, active = true }) {
       <div className="browse-list-area" ref={listScrollRef}>
         {!loading && !error && results.length > 0 && visibleResults.length === 0 && <div className="browse-filter-empty" role="status"><p>{t("本页没有明确标记为")}{t(completion === 'completed' ? '已完结' : '更新中')}{t("的剧集。")}</p><button className="btn btn-outline" onClick={() => setCompletion('all')}>{t("显示本页全部")}</button></div>}
 
-        {error && results.length === 0 && <div className="browse-error-state" role={unsupported ? 'status' : 'alert'}><Film size={36} /><h3>{t(unsupported ? '这里是图文漫画' : '暂时没能加载剧集')}</h3><p>{t(error)}</p><div className="search-empty-actions">{unsupported ? <button className="btn btn-primary" onClick={() => switchCategory('comic-drama')}>{t("查看漫剧")}</button> : <button className="btn btn-primary" onClick={retryList}><RefreshCw size={15} />{t("重新加载")}</button>}<button className="btn btn-outline" onClick={() => onNavigate('download')}>{t("按剧名搜索")}</button></div></div>}
+        {error && results.length === 0 && <div className="browse-error-state" role={unsupported ? 'status' : 'alert'}><Film size={36} /><h3>{t(unsupported ? '这里是图文漫画' : '暂时没能加载剧集')}</h3><p>{t(error)}</p><div className="search-empty-actions">{unsupported ? <button className="btn btn-primary" onClick={() => switchCategory('comic-drama')}>{t("查看漫剧")}</button> : <button className="btn btn-primary" onClick={retryList}><RefreshCw size={15} />{t("重新加载")}</button>}<button className="btn btn-outline" onClick={() => openSearch('search')}>{t("按剧名搜索")}</button></div></div>}
 
         {loading && results.length === 0 ? (
           <div className="browse-loading-state" role="status"><div className="browse-loading"><RefreshCw size={18} className="spin" /><span>{t("正在加载")}{t(categories.find((item) => item.slug === category)?.label || '短剧')}…</span><button className="btn btn-outline btn-sm" onClick={cancelList}>{t("取消加载")}</button></div><div className="poster-skeletons" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <div className="poster-skeleton" key={i}><div /><span /><span /></div>)}</div></div>
@@ -814,6 +850,7 @@ function Browse({ onNavigate, active = true }) {
       )}
 
       {!totalPages && (displayedPage > 1 || meta.hasMore) && <div className="browse-pager" role="group" aria-label={t("翻页")}><button className="pager-item" disabled={displayedPage <= 1 || loading || meta.cursorExpired} onClick={() => gotoPage(displayedPage - 1)}>{t("上一页")}</button><span className="pager-status" aria-live="polite">{t("第 {0} 页", [displayedPage])}</span><button className="pager-item" disabled={!meta.hasMore || loading || meta.cursorExpired} onClick={() => gotoPage(displayedPage + 1)}>{t("下一页")}</button></div>}
+      </>}
       </>}
 
       {/* ===== 剧集详情抽屉 ===== */}

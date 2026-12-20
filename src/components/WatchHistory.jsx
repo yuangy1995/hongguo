@@ -448,7 +448,7 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
       const groupHeadId = group[0].series_id;
       const isHead = visibleHeadIds.has(row.series_id);
       const { hasUnreadSequels } = suggestionsByGroup.get(group);
-      const hasUpdates = row.unreadEpisodes > 0 || (isHead && hasUnreadSequels);
+      const hasUpdates = row.unreadEpisodes > 0 || row.hasPendingOfficialSequel === true || (isHead && hasUnreadSequels);
       const menuId = `history-actions-${row.series_id}`;
       const hasMenuItems = group.length > 1 || Object.hasOwn(decisions, row.series_id);
       const officialSeasons = typeof window.electronAPI.findSeriesSeasons === 'function'

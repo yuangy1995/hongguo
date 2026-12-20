@@ -1,5 +1,10 @@
 
-.browse-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 32px; }
+.browse-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 20px; }
+.browse-mode-tabs { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 10px; background: var(--bg-inset); border: 1px solid var(--border-muted, var(--border)); flex-shrink: 0; -webkit-app-region: no-drag; }
+.browse-mode-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
+.browse-mode-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
+.browse-mode-tab.active { background: var(--bg-elevated); color: var(--accent-text, var(--accent)); font-weight: 600; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08); }
+.hongguo-container.hongguo-embedded { padding: 0; max-width: none; }
 .browse-title { flex: 1; min-width: min(100%, 240px); }
 .browse-header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 .browse-stat { font-size: 12px; color: var(--text-secondary); order: 3; }

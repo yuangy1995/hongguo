@@ -533,7 +533,7 @@
 .desktop-mist .main-content[data-page="immersive"],
 .desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="immersive"],
 .desktop-mist.layout-portrait .main-content[data-page="immersive"] {
-  padding: 0;
+  padding: 14px 16px 16px;
   overflow: hidden;
 }
 .desktop-mist.layout-landscape:not(.stealth-mode) .toolbar-caption {

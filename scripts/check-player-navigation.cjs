@@ -57,7 +57,7 @@ console.log('PASS navigation: immersive/library exclusivity without hidden playb
   const { mount } = require('./check-player-resume.cjs');
   navigate('player');
   players()[0].props.onFloatingChange(true); render();
-  for (const page of ['browse', 'download', 'manager', 'history', 'settings']) {
+  for (const page of ['browse', 'manager', 'history', 'diagnostics', 'settings']) {
     navigate(page);
     assert.equal(players().length, 1, `${page} must retain the picture-in-picture player`);
     assert.equal(players()[0].props.active, false, 'background player must not capture page shortcuts');

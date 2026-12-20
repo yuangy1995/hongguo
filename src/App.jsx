@@ -1,8 +1,7 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Download, Settings, Play, Home, Search, Clock, Moon, Sun, Sparkles, Activity } from './components/icons';
-import HongguoDownload from './components/HongguoDownload';
+import { Download, Settings, Play, Home, Clock, Moon, Sun, Sparkles, Activity } from './components/icons';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
 import DiagnosticsSettings from './components/DiagnosticsSettings';
@@ -23,7 +22,6 @@ import useAccountLibrary from './components/useAccountLibrary';
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
   { id: 'immersive', label: '沉浸刷剧', icon: Sparkles },
-  { id: 'download', label: '搜索与下载', icon: Search },
   { id: 'player', label: '播放器', icon: Play },
   { id: 'history', label: '追剧与记录', icon: Clock },
   { id: 'manager', label: '下载管理', icon: Download },
@@ -94,6 +92,7 @@ export default function App({ platformPages = {} }) {
   const floatingPlayer = useRef(false);
   const setFloatingPlayer = useCallback(value => { floatingPlayer.current = value; }, []);
   const [playerTarget, setPlayerTarget] = useState(null); // 浏览页点播 -> 播放页选中
+  const [browseSearchRequest, setBrowseSearchRequest] = useState(null);
   const rememberPlayerSeries = useCallback((seriesId) => {
     // 保留命令时间戳避免重复初始化；重新挂载时只按当前系列的最新断点恢复。
     setPlayerTarget(target => ({ seriesId, resume: true, autoplay: false, ts: target?.ts }));
@@ -173,8 +172,9 @@ export default function App({ platformPages = {} }) {
   }), []);
 
   const navigate = useCallback((nextPage) => {
-    const mappedPage = nextPage === 'calendar' ? 'history' : nextPage;
+    const mappedPage = nextPage === 'calendar' ? 'history' : nextPage === 'download' ? 'browse' : nextPage;
     if (nextPage === 'calendar') setLibraryTabRequest({ id: 'favorites', ts: Date.now() });
+    if (nextPage === 'download') setBrowseSearchRequest({ tab: 'search', ts: Date.now() });
     if (mappedPage !== pageRef.current) {
       calendarRequest.current++;
       calendarOpeningRef.current = false;
@@ -203,8 +203,9 @@ export default function App({ platformPages = {} }) {
 
   const renderPage = (id) => {
     switch (id) {
+      case 'download':
       case 'browse':
-        return <Browse active={page === id} onNavigate={navigate} />;
+        return <Browse active={page === 'browse'} onNavigate={navigate} searchRequest={browseSearchRequest} />;
       case 'player':
         return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} accountCheckpointRef={accountCheckpoint} accountLibrary={accountLibrary} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
       case 'immersive':
@@ -247,9 +248,8 @@ export default function App({ platformPages = {} }) {
         if (platformPages.settings) return React.createElement(platformPages.settings, { active: page === id, appInfo });
         return <><SettingsPage active={page === id} preview={appInfo?.preview} configNote={appInfo?.configNote} wakeRegionFocus={wakeRegionFocus} />
           {(layout === 'portrait' || sidebarCollapsed) && page === id && <AccountSidebar onCheckpoint={captureAccountCheckpoint} />}</>;
-      case 'download':
       default:
-        return <HongguoDownload active={page === id} onNavigate={navigate} />;
+        return <Browse active={page === 'browse'} onNavigate={navigate} searchRequest={browseSearchRequest} />;
     }
   };
 

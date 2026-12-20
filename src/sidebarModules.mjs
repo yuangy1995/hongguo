@@ -3,7 +3,6 @@ export const SIDEBAR_VISIBILITY_EVENT = 'hongguo-sidebar-visibility-changed';
 export const SIDEBAR_MODULE_ITEMS = [
   { id: 'browse', label: '发现短剧', group: 'main' },
   { id: 'immersive', label: '沉浸刷剧', group: 'main' },
-  { id: 'download', label: '搜索与下载', group: 'main' },
   { id: 'player', label: '播放器', group: 'main' },
   { id: 'history', label: '追剧与记录', group: 'main' },
   { id: 'manager', label: '下载管理', group: 'main' },

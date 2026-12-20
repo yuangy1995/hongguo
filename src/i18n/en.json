@@ -2077,5 +2077,9 @@
   "待观看": "To watch",
   "暂无待观看的新集或续作": "No new episodes or sequels to watch",
   "所选清晰度不可用时允许自动降级": "Allow lower quality when unavailable",
-  "关闭后仅下载所选或更高清晰度，不可用时任务失败而不会自动降级。": "When off, downloads only accept the selected or higher quality and fail instead of downgrading."
+  "关闭后仅下载所选或更高清晰度，不可用时任务失败而不会自动降级。": "When off, downloads only accept the selected or higher quality and fail instead of downgrading.",
+  "画质自动降级设置必须为开关值": "The quality downgrade setting must be on or off",
+  "自动保存并用于新建下载任务，也可在下载时单独选择。已关闭自动降级：仅下载所选或更高清晰度，不可用时任务失败；已有文件不自动删除或覆盖。": "Saved automatically and used for new downloads (can also be overridden per download). Auto-downgrade is off: only the selected or higher quality is accepted, and unavailable tasks fail. Existing files are never deleted or overwritten.",
+  "片单": "Catalog",
+  "发现与搜索": "Discover and search"
 }
