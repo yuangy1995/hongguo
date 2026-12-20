@@ -2073,5 +2073,9 @@
   "清空失败，请重试": "Could not clear watch history. Please try again.",
   "播放异常时自动切换设备指纹": "Auto-rotate device profile on playback errors",
   "播放异常时自动切换": "Auto-rotate on playback errors",
-  "遇到加载失败或频繁限制时，自动切换为另一组匿名设备信息并重试；也可随时手动切换。": "Automatically switches to another anonymous device profile and retries on load failures or rate limits. You can also switch manually anytime."
+  "遇到加载失败或频繁限制时，自动切换为另一组匿名设备信息并重试；也可随时手动切换。": "Automatically switches to another anonymous device profile and retries on load failures or rate limits. You can also switch manually anytime.",
+  "待观看": "To watch",
+  "暂无待观看的新集或续作": "No new episodes or sequels to watch",
+  "所选清晰度不可用时允许自动降级": "Allow lower quality when unavailable",
+  "关闭后仅下载所选或更高清晰度，不可用时任务失败而不会自动降级。": "When off, downloads only accept the selected or higher quality and fail instead of downgrading."
 }

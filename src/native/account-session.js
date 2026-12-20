@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { signedAccountRequest, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
@@ -248,10 +248,115 @@ function secureSessionStore({ filePath, safeStorage }) {
   };
 }
 
+const LOCAL_ENVELOPE_VERSION = 1;
+const LOCAL_ENVELOPE_ALG = 'aes-256-gcm';
+const LOCAL_KEY_BYTES = 32;
+const LOCAL_IV_BYTES = 12;
+const LOCAL_TAG_BYTES = 16;
+const LOCAL_KEY_INFO = Buffer.from('hongguo-account-session-v1', 'utf8');
+const LOCAL_AAD = Buffer.from(`v${LOCAL_ENVELOPE_VERSION}:${LOCAL_ENVELOPE_ALG}`, 'utf8');
+
+function localKeyPath(filePath) {
+  return path.join(path.dirname(filePath), `.${path.basename(filePath)}.key`);
+}
+
+function isLocalEnvelope(value) {
+  return Boolean(
+    value && typeof value === 'object'
+    && value.v === LOCAL_ENVELOPE_VERSION
+    && value.alg === LOCAL_ENVELOPE_ALG
+    && typeof value.iv === 'string'
+    && typeof value.tag === 'string'
+    && typeof value.data === 'string'
+  );
+}
+
+function readLocalKeyFile(keyPath) {
+  const stat = fs.lstatSync(keyPath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== LOCAL_KEY_BYTES) {
+    throw new Error('本机登录信息无效，请重新登录。');
+  }
+  const key = fs.readFileSync(keyPath);
+  if (key.length !== LOCAL_KEY_BYTES) throw new Error('本机登录信息无效，请重新登录。');
+  return key;
+}
+
+function readOrCreateLocalKey(keyPath) {
+  try {
+    return readLocalKeyFile(keyPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  const key = randomBytes(LOCAL_KEY_BYTES);
+  let fd;
+  try {
+    fd = fs.openSync(keyPath, 'wx', 0o600);
+    fs.writeFileSync(fd, key);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    try { fs.chmodSync(keyPath, 0o600); } catch {}
+    return key;
+  } catch (error) {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+    if (error.code === 'EEXIST') return readLocalKeyFile(keyPath);
+    throw error;
+  }
+}
+
+function deriveLocalKey(masterKey, filePath) {
+  return Buffer.from(hkdfSync('sha256', masterKey, Buffer.from(path.basename(filePath), 'utf8'), LOCAL_KEY_INFO, LOCAL_KEY_BYTES));
+}
+
+function encryptLocalPayload(credentials, masterKey, filePath) {
+  const iv = randomBytes(LOCAL_IV_BYTES);
+  const cipher = createCipheriv(LOCAL_ENVELOPE_ALG, deriveLocalKey(masterKey, filePath), iv);
+  cipher.setAAD(LOCAL_AAD);
+  const plaintext = Buffer.from(JSON.stringify(credentials), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return {
+    v: LOCAL_ENVELOPE_VERSION,
+    alg: LOCAL_ENVELOPE_ALG,
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: encrypted.toString('base64'),
+  };
+}
+
+function decryptLocalPayload(envelope, masterKey, filePath) {
+  const iv = Buffer.from(envelope.iv, 'base64');
+  const tag = Buffer.from(envelope.tag, 'base64');
+  const data = Buffer.from(envelope.data, 'base64');
+  if (iv.length !== LOCAL_IV_BYTES || tag.length !== LOCAL_TAG_BYTES) {
+    throw new Error('本机登录信息无效，请重新登录。');
+  }
+  const decipher = createDecipheriv(LOCAL_ENVELOPE_ALG, deriveLocalKey(masterKey, filePath), iv);
+  decipher.setAAD(LOCAL_AAD);
+  decipher.setAuthTag(tag);
+  const plaintext = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  return JSON.parse(plaintext);
+}
+
+function validateLocalSessionValue(value) {
+  if (value?.expired === true) return value;
+  if (typeof value?.cookie !== 'string' || !value.cookie.trim()) {
+    throw new Error('本机登录信息无效，请重新登录。');
+  }
+  return value;
+}
+
 function localSessionStore(filePath) {
+  const keyPath = localKeyPath(filePath);
+  const saveEncrypted = (credentials) => {
+    const masterKey = readOrCreateLocalKey(keyPath);
+    const envelope = encryptLocalPayload(credentials, masterKey, filePath);
+    writeJsonAtomic(filePath, envelope, { pretty: 0, mode: 0o600 });
+    return masterKey;
+  };
   return {
     save(credentials) {
-      try { writeJsonAtomic(filePath, credentials); }
+      try { saveEncrypted(credentials); }
       catch { throw new Error('无法保存本机登录信息，下次启动需重新登录。'); }
     },
     load() {
@@ -261,19 +366,38 @@ function localSessionStore(filePath) {
         if (error.code === 'ENOENT') return null;
         throw new Error('无法读取本机登录信息，请检查资料目录权限后重试。');
       }
-      let value;
-      try { value = JSON.parse(text); } catch {}
-      if (value?.expired === true) return value;
-      if (typeof value?.cookie !== 'string' || !value.cookie.trim()) {
+      let parsed;
+      try { parsed = JSON.parse(text); } catch {
         throw new Error('本机登录信息无效，请重新登录。');
       }
-      return value;
+      if (isLocalEnvelope(parsed)) {
+        try {
+          const masterKey = readLocalKeyFile(keyPath);
+          return validateLocalSessionValue(decryptLocalPayload(parsed, masterKey, filePath));
+        } catch {
+          throw new Error('本机登录信息无效，请重新登录。');
+        }
+      }
+      // 兼容并原地迁移旧版明文 JSON 登录信息，先写入加密封套并回验通过后再继续使用
+      const legacy = validateLocalSessionValue(parsed);
+      try {
+        const masterKey = saveEncrypted(legacy);
+        const migrated = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (isLocalEnvelope(migrated)) {
+          validateLocalSessionValue(decryptLocalPayload(migrated, masterKey, filePath));
+        }
+      } catch { /* 若目录只读等原因导致迁移失败，保留旧文件不损坏当前会话 */ }
+      return legacy;
     },
     clear() {
-      try { fs.unlinkSync(filePath); }
-      catch (error) {
-        if (error.code !== 'ENOENT') throw new Error('无法清除本机登录信息，请检查资料目录权限后重试。');
+      let failure = null;
+      for (const target of [filePath, keyPath]) {
+        try { fs.unlinkSync(target); }
+        catch (error) {
+          if (error.code !== 'ENOENT' && !failure) failure = error;
+        }
       }
+      if (failure) throw new Error('无法清除本机登录信息，请检查资料目录权限后重试。');
     },
   };
 }

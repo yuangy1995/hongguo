@@ -129,3 +129,17 @@ export function applyAudioEnhancementToVideo(video, settings, AudioContextCtor =
   }
   return { attached: true, active, params };
 }
+
+export function disposeAudioEnhancementForVideo(video) {
+  if (!video) return false;
+  const graph = elementGraphs.get(video);
+  if (!graph) return false;
+  elementGraphs.delete(video);
+  for (const node of [graph.source, graph.low, graph.mid, graph.high, graph.compressor, graph.gainNode]) {
+    try { node?.disconnect?.(); } catch {}
+  }
+  if (graph.ctx && graph.ctx.state !== 'closed' && typeof graph.ctx.close === 'function') {
+    try { void Promise.resolve(graph.ctx.close()).catch(() => {}); } catch {}
+  }
+  return true;
+}

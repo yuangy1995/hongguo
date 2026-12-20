@@ -290,6 +290,7 @@ function getDefaultSettings() {
     ui_zoom: 1,
     app_icon: 'oriental-seal',
     download_quality: 'auto',
+    download_allow_lower_quality: true,
     download_metadata: false,
     custom_sources: [],
     playback_source_order: [...playbackSourceOrder.DEFAULT_USER_SOURCE_ORDER],
@@ -1095,7 +1096,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot, resumeNetwork 
     const settings = getCurrentSettings();
     // Old and retried tasks retain their original policy, independent of new defaults.
     const quality = normalizeDownloadQuality(task.downloadQuality);
-    const allowLowerQuality = quality !== 'auto' && numeric;
+    const allowLowerQuality = quality !== 'auto' && numeric && settings.download_allow_lower_quality !== false;
     const notifyQuality = pixels => {
       const lower = allowLowerQuality && pixels > 0 && pixels < Number.parseInt(quality, 10);
       const notice = lower ? `正在下载更低质量片源：${pixels}P（原选 ${quality.toUpperCase()}）` : '';
@@ -5449,6 +5450,7 @@ ipcMain.handle('rotate-device-fingerprint', async (event) => {
     const playbackDevice = require('./src/native/playback-device');
     playbackDevice.resetPlaybackDevice({ rotateProfile: true });
     require('./src/native/app-source').resetPlaybackState?.();
+    require('./src/native/app-race-source').reset?.();
     require('./src/native/hongguo').clearResponseCache?.();
     clearHongguoSourceBackoff();
     const profile = playbackDevice.getCurrentDeviceProfile();

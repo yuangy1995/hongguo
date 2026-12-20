@@ -190,29 +190,41 @@ function applyOfficialSeasons(rows, officialSeasonsIndex) {
   if (!Array.isArray(rows) || !rows.length || !(officialSeasonsIndex instanceof Map) || !officialSeasonsIndex.size) {
     return rows;
   }
+  const watchedIds = new Set(rows.map(row => String(row?.series_id || '')).filter(Boolean));
   const resolved = rows.map(row => {
     const sid = String(row?.series_id || '');
-    if (sourceOf(sid) !== 'hongguo') return { row, family: row.family || '', season: row.season || 0, changed: false };
+    if (sourceOf(sid) !== 'hongguo') return { row, family: row.family || '', season: row.season || 0, changed: false, hasPendingOfficialSequel: false };
     const members = officialSeasonsIndex.get(sid);
     if (!Array.isArray(members) || !members.length) {
-      return { row, family: row.family || '', season: row.season || 0, changed: false };
+      return { row, family: row.family || '', season: row.season || 0, changed: false, hasPendingOfficialSequel: false };
     }
     const candidate = { ...row, officialSeasons: members };
     const family = familyKey(candidate);
     const season = seasonOf(candidate);
     const changed = family !== (row.family || '') || season !== (row.season || 0);
-    return { row, family, season, changed };
+    const hasPendingOfficialSequel = members.some(member => {
+      const mid = String(member?.series_id || '');
+      if (!mid || mid === sid || watchedIds.has(mid) || member.playable === false) return false;
+      const memberSeason = Number(member.season) || 0;
+      return season > 0 && memberSeason > 0 ? memberSeason > season : true;
+    });
+    return { row, family, season, changed, hasPendingOfficialSequel };
   });
   const latestByFamily = new Map();
   for (const item of resolved) {
     if (item.family) latestByFamily.set(item.family, Math.max(latestByFamily.get(item.family) || 0, item.season));
   }
-  return resolved.map(({ row, family, season, changed }) => {
-    if (!family && !changed) return row;
+  return resolved.map(({ row, family, season, changed, hasPendingOfficialSequel }) => {
     const isLatestSeason = !family || season === latestByFamily.get(family);
     const hasHigherSeason = !!family && season < latestByFamily.get(family);
-    if (!changed && row.isLatestSeason === isLatestSeason && row.hasHigherSeason === hasHigherSeason) return row;
-    return { ...row, family, season, isLatestSeason, hasHigherSeason };
+    const pendingSequel = isLatestSeason && hasPendingOfficialSequel;
+    if (!family && !changed && !pendingSequel) return row;
+    if (!changed && row.isLatestSeason === isLatestSeason && row.hasHigherSeason === hasHigherSeason && Boolean(row.hasPendingOfficialSequel) === pendingSequel) return row;
+    return {
+      ...row,
+      ...(family || changed ? { family, season, isLatestSeason, hasHigherSeason } : {}),
+      ...(pendingSequel ? { hasPendingOfficialSequel: true } : {}),
+    };
   });
 }
 

@@ -262,7 +262,9 @@ test('explicit session expiry survives restart and logout retains the downloaded
     status = 401;
     assert.equal((await service.refreshHistory()).expired, true);
     assert.equal(failures, 1);
-    assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), { expired: true });
+    const expiredRaw = fs.readFileSync(filePath, 'utf8');
+    assert.ok(!expiredRaw.includes('expired'));
+    assert.equal(JSON.parse(expiredRaw).alg, 'aes-256-gcm');
     const reopened = createAccountService(serviceOptions);
     assert.equal((await reopened.status()).expired, true);
     assert.equal(reopened.localHistory().rows[0].currentTime, 23);
@@ -439,9 +441,10 @@ test('session store refuses basic_text backend, stays compatible without the API
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('Mac local login saves, restores and clears JSON without secure storage or legacy reads', async () => {
+test('Mac local login saves encrypted envelope, migrates legacy plaintext JSON, restores and clears without secure storage or legacy reads', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-account-local-'));
   const filePath = path.join(root, 'account-session.json');
+  const keyPath = path.join(root, '.account-session.json.key');
   const legacy = path.join(root, 'account-session.bin');
   const options = {
     filePath,
@@ -458,13 +461,44 @@ test('Mac local login saves, restores and clears JSON without secure storage or 
     assert.equal(login.storageWarning, '');
     assert.equal(login.status, 'signed-in');
     assert.ok(!JSON.stringify(login).includes(fixture));
-    assert.equal(JSON.parse(fs.readFileSync(filePath, 'utf8')).cookie, fixture);
-    if (process.platform !== 'win32') assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
+    const savedRaw = fs.readFileSync(filePath, 'utf8');
+    assert.ok(!savedRaw.includes(fixture), 'session file must not store plaintext cookie');
+    const envelope = JSON.parse(savedRaw);
+    assert.equal(envelope.v, 1);
+    assert.equal(envelope.alg, 'aes-256-gcm');
+    assert.equal(typeof envelope.iv, 'string');
+    assert.equal(typeof envelope.tag, 'string');
+    assert.equal(typeof envelope.data, 'string');
+    assert.equal(fs.readFileSync(keyPath).length, 32);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(keyPath).mode & 0o777, 0o600);
+    }
     const restored = createAccountService(options);
     assert.equal((await restored.status()).account.nickname, '本地账号');
-    await restored.logout();
+    // Tampering ciphertext must fail cleanly without leaking contents
+    const tampered = { ...envelope, data: Buffer.from('tampered').toString('base64') };
+    fs.writeFileSync(filePath, JSON.stringify(tampered));
+    const tamperedStatus = await createAccountService(options).status();
+    assert.equal(tamperedStatus.signedIn, false);
+    assert.match(tamperedStatus.error, /本机登录信息无效/);
+    // Missing key must fail cleanly
+    fs.writeFileSync(filePath, savedRaw);
+    fs.unlinkSync(keyPath);
+    const missingKeyStatus = await createAccountService(options).status();
+    assert.equal(missingKeyStatus.signedIn, false);
+    assert.match(missingKeyStatus.error, /本机登录信息无效/);
+    // Legacy plaintext JSON migrates in place to encrypted envelope on restore
+    fs.writeFileSync(filePath, JSON.stringify({ cookie: fixture, userId: '42' }), { mode: 0o600 });
+    const migrated = createAccountService(options);
+    assert.equal((await migrated.status()).account.nickname, '本地账号');
+    const migratedRaw = fs.readFileSync(filePath, 'utf8');
+    assert.ok(!migratedRaw.includes(fixture), 'legacy plaintext session must migrate to ciphertext');
+    assert.equal(JSON.parse(migratedRaw).alg, 'aes-256-gcm');
+    await migrated.logout();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(fs.existsSync(filePath), false);
+    assert.equal(fs.existsSync(keyPath), false);
     assert.equal(fs.readFileSync(legacy, 'utf8'), 'synthetic old session');
     fs.writeFileSync(filePath, 'invalid-local-fixture');
     const invalid = await createAccountService(options).status();

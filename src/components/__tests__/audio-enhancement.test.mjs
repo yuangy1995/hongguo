@@ -5,6 +5,7 @@ import {
   isAudioEnhancementActive,
   audioPresetParameters,
   applyAudioEnhancementToVideo,
+  disposeAudioEnhancementForVideo,
 } from '../../audioEnhancement.js';
 
 test('normalizeAudioEnhancement clamps gain and validates preset', () => {
@@ -19,13 +20,16 @@ test('normalizeAudioEnhancement clamps gain and validates preset', () => {
 test('applyAudioEnhancementToVideo stays lazy when off+100% and binds AudioContext once per video', () => {
   let ctxCreated = 0;
   let resumed = 0;
+  let closed = 0;
+  let disconnected = 0;
   class FakeAudioContext {
     constructor() { ctxCreated++; this.state = 'suspended'; this.destination = {}; }
     resume() { resumed++; this.state = 'running'; return Promise.resolve(); }
-    createMediaElementSource() { return { connect() {} }; }
-    createBiquadFilter() { return { type: '', frequency: { value: 0 }, Q: { value: 0 }, gain: { value: 0 }, connect() {} }; }
-    createDynamicsCompressor() { return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {} }; }
-    createGain() { return { gain: { value: 1 }, connect() {} }; }
+    close() { closed++; this.state = 'closed'; return Promise.resolve(); }
+    createMediaElementSource() { return { connect() {}, disconnect() { disconnected++; } }; }
+    createBiquadFilter() { return { type: '', frequency: { value: 0 }, Q: { value: 0 }, gain: { value: 0 }, connect() {}, disconnect() { disconnected++; } }; }
+    createDynamicsCompressor() { return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {}, disconnect() { disconnected++; } }; }
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() { disconnected++; } }; }
   }
   const video = {};
 
@@ -52,4 +56,12 @@ test('applyAudioEnhancementToVideo stays lazy when off+100% and binds AudioConte
   assert.equal(off.attached, true);
   assert.equal(off.active, false);
   assert.equal(audioPresetParameters({ preset: 'off', gain: 100 }).outputGain, 1);
+  assert.equal(closed, 0);
+
+  // Disposing disconnects all nodes and closes AudioContext idempotently
+  assert.equal(disposeAudioEnhancementForVideo(video), true);
+  assert.equal(disconnected, 6);
+  assert.equal(closed, 1);
+  assert.equal(disposeAudioEnhancementForVideo(video), false);
+  assert.equal(closed, 1);
 });

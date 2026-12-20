@@ -100,15 +100,27 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
   const suggestionsByGroup = useRefMemo(() => new Map(groups.map(items => [items, historyGroupSuggestions(items)])), [groups]);
   const listedGroups = useRefMemo(() => groups.map(items => hideLowSeasons && !expanded[items[0].series_id] ? items.slice(0, 1) : items), [groups, hideLowSeasons, expanded]);
   const listedRows = useRefMemo(() => listedGroups.flat(), [listedGroups]);
+  const listedHeadIds = useRefMemo(() => new Set(listedGroups.map(items => (
+    items.reduce((latest, item) => (!latest || item.updatedAt > latest.updatedAt ? item : latest), null)?.series_id
+  )).filter(Boolean)), [listedGroups]);
+  const isPendingRow = row => {
+    if (row.unreadEpisodes > 0 || row.hasPendingOfficialSequel === true) return true;
+    const group = groupById.get(row.series_id);
+    return !!group && listedHeadIds.has(row.series_id) && !!suggestionsByGroup.get(group)?.hasUnreadSequels;
+  };
   const completedCount = useRefMemo(() => listedRows.filter(row => row.completed === true).length, [listedRows]);
+  const pendingCount = useRefMemo(() => listedRows.filter(isPendingRow).length, [listedRows, groupById, listedHeadIds, suggestionsByGroup]);
   const visibleRows = useRefMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return listedGroups.map(items => items
-      .filter(row => (filter === 'all' || (row.completed === true) === (filter === 'completed'))
-        && (!accountSignedIn || !normalizedQuery || row.series_title.toLowerCase().includes(normalizedQuery)))
+      .filter(row => {
+        const matchesFilter = filter === 'all'
+          || (filter === 'pending' ? isPendingRow(row) : (row.completed === true) === (filter === 'completed'));
+        return matchesFilter && (!normalizedQuery || String(row.series_title || '').toLowerCase().includes(normalizedQuery));
+      })
       .sort((a, b) => b.updatedAt - a.updatedAt))
       .filter(items => items.length).sort((a, b) => b[0].updatedAt - a[0].updatedAt).flat();
-  }, [listedGroups, filter, accountSignedIn, query]);
+  }, [listedGroups, filter, query, groupById, listedHeadIds, suggestionsByGroup]);
   // 预计算每个分组在可见列表中的首条记录，消除渲染与恢复时的 O(N^2) 扫描
   const visibleHeadIds = useRefMemo(() => {
     const seenGroups = new Set();
@@ -325,9 +337,11 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
     finally { if (version === openingRequest.current) { setOpening(''); openingRef.current = false; } }
   };
 
-  const emptyTitle = hideLowSeasons
-    ? filter === 'completed' ? '最高季里没有已看完的短剧' : '最高季里没有未看完的短剧'
-    : filter === 'completed' ? '还没有已看完的短剧' : '没有未看完的短剧';
+  const emptyTitle = filter === 'pending'
+    ? '暂无待观看的新集或续作'
+    : hideLowSeasons
+      ? filter === 'completed' ? '最高季里没有已看完的短剧' : '最高季里没有未看完的短剧'
+      : filter === 'completed' ? '还没有已看完的短剧' : '没有未看完的短剧';
 
   const historyTools = (
     <div className="history-tools">
@@ -358,23 +372,28 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
         ['all', '全部', listedRows.length],
         ['unfinished', '未看完', listedRows.length - completedCount],
         ['completed', '已看完', completedCount],
+        ['pending', '待观看', pendingCount],
       ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}><span>{t(label)}{' '}</span><RollingNumber value={count} /></button>)}
     </div>
   );
 
-  const accountTools = accountSignedIn && (
+  const searchControl = (
+    <label className="account-history-search">
+      <Search size={15} aria-hidden="true" />
+      <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t("搜索")} placeholder={t("输入剧名")} />
+    </label>
+  );
+
+  const accountTools = (
     <div className="account-history-tools">
-      <label className="account-history-search">
-        <Search size={15} aria-hidden="true" />
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t("搜索")} placeholder={t("输入剧名")} />
-      </label>
-      <div className="account-history-views" role="group" aria-label={t("显示方式")}>
+      {searchControl}
+      {accountSignedIn && <div className="account-history-views" role="group" aria-label={t("显示方式")}>
         {['cards', 'list'].map(mode => <button type="button" key={mode} aria-pressed={view === mode} onClick={() => {
           setView(mode);
           try { window.localStorage.setItem(ACCOUNT_VIEW_KEY, mode); } catch {}
         }}>{t(mode === 'cards' ? '卡片' : '列表')}</button>)}
-      </div>
-      {view === 'cards' && <div className="account-history-views history-card-sizes" role="group" aria-label={t("卡片大小")}>
+      </div>}
+      {accountSignedIn && view === 'cards' && <div className="account-history-views history-card-sizes" role="group" aria-label={t("卡片大小")}>
         {[['small', '小'], ['standard', '中'], ['large', '大']].map(([size, label]) => <button type="button" key={size} aria-pressed={cardSize === size} onClick={() => {
           setCardSize(size);
           try { window.localStorage.setItem(CARD_SIZE_KEY, size); } catch {}
@@ -409,8 +428,8 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
       </div>
     </div> : <div className="history-filter-bar">
       {progressFilter}
-      {accountTools}
       {foldOption}
+      {accountTools}
     </div>}
     {error && <div className="history-error" role="alert"><span>{t(error)}</span><button className="btn btn-outline btn-sm" onClick={load}>{t("重新加载")}</button></div>}
     {notice && <div className={`dm-toast dm-toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'} onClick={() => showNotice('')}>{t(notice.text)}</div>}
@@ -421,7 +440,7 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
       <Clock size={30} /><h2>{t("还没有观看记录")}</h2>
       <button className="btn btn-primary" onClick={() => onNavigate?.('browse')}>{t("去发现短剧")}</button>
     </div> : !visibleRows.length ? <div className="history-empty" role="status">
-      <Clock size={30} /><h2>{t(accountSignedIn && query.trim() ? '没有匹配的观看记录' : emptyTitle)}</h2>
+      <Clock size={30} /><h2>{t(query.trim() ? '没有匹配的观看记录' : emptyTitle)}</h2>
       <button type="button" className="btn btn-outline" onClick={() => { setFilter('all'); setQuery(''); }}>{t("查看全部")}</button>
     </div> : <ul className="history-list" data-view={accountSignedIn ? view : 'list'} data-card-size={cardSize}>{visibleRows.map(row => {
       const cardView = accountSignedIn && view === 'cards';

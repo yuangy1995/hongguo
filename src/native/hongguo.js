@@ -182,6 +182,7 @@ async function apiCall(apiPath, body, retries = 3, timeout = 25000, deadline = 0
 const responseCache = new Map();
 const pendingRequests = new Map();
 const failedWebMedia = new Map();
+let responseCacheGeneration = 0;
 
 /** A real media GET failed; keep retries off that episode's web CDN briefly. */
 function markWebMediaFailure(playInfo) {
@@ -198,7 +199,7 @@ async function cachedRequest(key, ttl, load, { force = false, signal } = {}) {
   responseCache.delete(key);
   let job = !force && pendingRequests.get(key);
   if (!job) {
-    job = { controller: new AbortController(), consumers: 0, pending: true };
+    job = { controller: new AbortController(), consumers: 0, pending: true, epoch: responseCacheGeneration };
     job.promise = Promise.resolve().then(() => {
       throwIfAborted(job.controller.signal);
       return load(job.controller.signal);
@@ -225,8 +226,8 @@ async function cachedRequest(key, ttl, load, { force = false, signal } = {}) {
     });
     throwIfAborted(signal);
     throwIfAborted(job.controller.signal);
-    // Only a live consumer of the newest request may publish a cache entry.
-    if (pendingRequests.get(key) === job) {
+    // Only a live consumer of the newest request generation may publish a cache entry.
+    if (job.epoch === responseCacheGeneration && pendingRequests.get(key) === job) {
       responseCache.set(key, { value, expires: Date.now() + ttl });
       if (responseCache.size > 128) responseCache.delete(responseCache.keys().next().value);
     }
@@ -1644,7 +1645,10 @@ function decryptMp4File(srcPath, dstPath, key) {
 }
 
 function clearResponseCache() {
+  responseCacheGeneration++;
   responseCache.clear();
+  pendingRequests.clear();
+  failedWebMedia.clear();
 }
 
 module.exports = {

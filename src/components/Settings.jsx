@@ -104,6 +104,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
 
   const withSettingsDefaults = value => ({
     download_quality: 'auto',
+    download_allow_lower_quality: true,
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     background_compat_transcode: false,
@@ -276,7 +277,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     }
   };
 
-  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_metadata', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
+  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_allow_lower_quality', 'download_metadata', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
 
   const flushPendingSave = async () => {
     clearTimeout(debounceTimer.current);
@@ -661,6 +662,13 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
             onChange={(event) => update('download_quality', event.target.value)}>
             {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
           </select>
+          <label className="proxy-switch-row">
+            <input type="checkbox" aria-label={t("所选清晰度不可用时允许自动降级")}
+              checked={settings.download_allow_lower_quality !== false}
+              disabled={normalizeSavedDownloadQuality(settings.download_quality) === 'auto'}
+              onChange={(event) => update('download_allow_lower_quality', event.target.checked)} />
+            <span className="proxy-switch-text">{t("所选清晰度不可用时允许自动降级")}<em>{t("关闭后仅下载所选或更高清晰度，不可用时任务失败而不会自动降级。")}</em></span>
+          </label>
           <p className="settings-hint" id="default-download-quality-hint">{t("自动保存并用于新建下载任务，也可在下载时单独选择。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件不自动删除或覆盖。")}</p>
         </div>
 

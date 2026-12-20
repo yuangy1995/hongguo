@@ -15,6 +15,7 @@ import {
   AUDIO_PRESETS,
   AUDIO_STORAGE_KEY,
   applyAudioEnhancementToVideo,
+  disposeAudioEnhancementForVideo,
   normalizeAudioEnhancement,
 } from '../audioEnhancement';
 import { SoftKnob, useSkin } from './SoftControls';
@@ -179,18 +180,32 @@ export default function VideoEnhancement({ videoRef, source, available = true, e
   useLanguage();
   const { mode, strength, color = DEFAULT_COLOR_ADJUSTMENT, audio, setStatus } = enhancement;
   const canvasRef = useRef(null);
+  const audioVideoRef = useRef(null);
   const filterId = `video-sharpen-${useId().replace(/:/g, '')}`;
 
   // 应用 Web Audio 音效预设与音量增益（惰性挂载，原声 100% 时零开销）
   useEffect(() => {
     const video = videoRef.current;
+    if (audioVideoRef.current && audioVideoRef.current !== video) {
+      disposeAudioEnhancementForVideo(audioVideoRef.current);
+      audioVideoRef.current = null;
+    }
     if (!video || !available || !audio) return;
     try {
-      applyAudioEnhancementToVideo(video, audio);
+      const result = applyAudioEnhancementToVideo(video, audio);
+      if (result?.attached) audioVideoRef.current = video;
     } catch {
       /* AudioContext unavailable or restricted */
     }
   }, [videoRef, source, available, audio?.preset, audio?.gain]);
+
+  // 播放器卸载时显式断开节点并关闭 AudioContext，避免累积音频上下文
+  useEffect(() => () => {
+    if (audioVideoRef.current) {
+      disposeAudioEnhancementForVideo(audioVideoRef.current);
+      audioVideoRef.current = null;
+    }
+  }, []);
 
   // 基础色彩微调（亮度 / 对比度 / 饱和度 / 色温）独立于锐化/Anime4K，支持在所有模式下叠加生效
   useLayoutEffect(() => {
