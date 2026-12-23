@@ -196,8 +196,20 @@ function safeDownloadFailure(value) {
     throw error;
   }
   finally {
-    cdp?.close(); child?.kill('SIGTERM'); await sleep(250);
+    cdp?.close();
+    if (child && child.exitCode === null && !child.killed) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      try { child.kill('SIGTERM'); } catch {}
+      await Promise.race([exited, sleep(1500)]);
+      if (child.exitCode === null) {
+        try { child.kill('SIGKILL'); } catch {}
+        await Promise.race([exited, sleep(1000)]);
+      }
+    }
+    await sleep(250);
     fs.writeFileSync(path.join(output, 'appimage-result.json'), JSON.stringify(result, null, 2) + '\n');
-    fs.rmSync(temp, { recursive: true, force: true });
+    try {
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {}
   }
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
