@@ -57,8 +57,8 @@ function resolveScreenWorkArea(screen, bounds) {
 function fitCreationWindowOptions(options, screen) {
   const area = resolveScreenWorkArea(screen, validBounds(options) ? options : null);
   if (!area) return options;
-  const minWidth = Math.min(options.minWidth || 900, area.width);
-  const minHeight = Math.min(options.minHeight || 620, area.height);
+  const minWidth = Math.min(options.minWidth || 640, area.width);
+  const minHeight = Math.min(options.minHeight || 440, area.height);
   const width = Math.max(minWidth, Math.min(options.width || 1100, area.width));
   const height = Math.max(minHeight, Math.min(options.height || 750, area.height));
   const next = { ...options, width, height, minWidth, minHeight };
@@ -74,8 +74,8 @@ function syncWindowMinimumSize(win, screen, mode = 'landscape', clampBounds = fa
   const bounds = win.getBounds?.();
   const area = resolveScreenWorkArea(screen, bounds);
   if (!area) return;
-  const minWidth = Math.min(mode === 'portrait' ? 420 : 900, area.width);
-  const minHeight = Math.min(mode === 'portrait' ? 560 : 620, area.height);
+  const minWidth = Math.min(mode === 'portrait' ? 340 : 640, area.width);
+  const minHeight = Math.min(mode === 'portrait' ? 480 : 440, area.height);
   win.setMinimumSize?.(minWidth, minHeight);
   if (!clampBounds || !validBounds(bounds) || win.isMaximized?.()) return;
   const width = Math.max(minWidth, Math.min(bounds.width, area.width));
@@ -99,8 +99,8 @@ function restoreMainWindowBounds(store, screen) {
       x: saved.bounds.x, y: saved.bounds.y,
     });
     return { layout, ...bounds,
-      minWidth: Math.min(layout === 'portrait' ? 420 : 900, bounds.width),
-      minHeight: Math.min(layout === 'portrait' ? 560 : 620, bounds.height),
+      minWidth: Math.min(layout === 'portrait' ? 340 : 640, bounds.width),
+      minHeight: Math.min(layout === 'portrait' ? 480 : 440, bounds.height),
     };
   } catch (_) { return {}; }
 }

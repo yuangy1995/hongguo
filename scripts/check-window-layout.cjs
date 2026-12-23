@@ -33,20 +33,20 @@ for (const workArea of [
   assert(bounds.y >= workArea.y && bounds.y + bounds.height <= workArea.y + workArea.height, `${label}: vertical edges stay inside work area`);
 }
 assert.throws(() => fitWindowBounds('invalid', current, screen), /Invalid/);
-const tinyScreen = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 760, height: 520 } }) };
-const clampedInit = fitCreationWindowOptions({ width: 1100, height: 750, minWidth: 900, minHeight: 620 }, tinyScreen);
-assert.deepEqual({ width: clampedInit.width, height: clampedInit.height, minWidth: clampedInit.minWidth, minHeight: clampedInit.minHeight }, { width: 760, height: 520, minWidth: 760, minHeight: 520 });
-const normalInit = fitCreationWindowOptions({ width: 1100, height: 750, minWidth: 900, minHeight: 620 }, { getPrimaryDisplay: () => ({ workArea: screen }) });
-assert.deepEqual({ width: normalInit.width, height: normalInit.height, minWidth: normalInit.minWidth, minHeight: normalInit.minHeight }, { width: 1100, height: 750, minWidth: 900, minHeight: 620 });
+const tinyScreen = { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 560, height: 380 } }) };
+const clampedInit = fitCreationWindowOptions({ width: 1100, height: 750, minWidth: 640, minHeight: 440 }, tinyScreen);
+assert.deepEqual({ width: clampedInit.width, height: clampedInit.height, minWidth: clampedInit.minWidth, minHeight: clampedInit.minHeight }, { width: 560, height: 380, minWidth: 560, minHeight: 380 });
+const normalInit = fitCreationWindowOptions({ width: 1100, height: 750, minWidth: 640, minHeight: 440 }, { getPrimaryDisplay: () => ({ workArea: screen }) });
+assert.deepEqual({ width: normalInit.width, height: normalInit.height, minWidth: normalInit.minWidth, minHeight: normalInit.minHeight }, { width: 1100, height: 750, minWidth: 640, minHeight: 440 });
 let syncedMin, syncedBounds;
 syncWindowMinimumSize({
   isDestroyed: () => false, isFullScreen: () => false, isMinimized: () => false, isMaximized: () => false,
   getBounds: () => ({ x: 0, y: 0, width: 1100, height: 750 }),
   setMinimumSize: (w, h) => { syncedMin = [w, h]; },
   setBounds: b => { syncedBounds = b; },
-}, { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 760, height: 520 } }) }, 'landscape', true);
-assert.deepEqual(syncedMin, [760, 520]);
-assert.deepEqual(syncedBounds, { x: 0, y: 0, width: 760, height: 520 });
+}, { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 560, height: 380 } }) }, 'landscape', true);
+assert.deepEqual(syncedMin, [560, 380]);
+assert.deepEqual(syncedBounds, { x: 0, y: 0, width: 560, height: 380 });
 assert.equal(getWindowScale(), 1, 'default font size is independent of window width');
 assert.equal(getWindowScale(0.8), 0.8, 'only the user preference controls zoom');
 for (const invalid of [undefined, null, '0.8', NaN, Infinity]) assert.equal(getWindowScale(invalid), 1);

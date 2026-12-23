@@ -14,7 +14,7 @@ const UNGROUPED_FOLDER = '__ungrouped__';
 const DISPLAY_KEY = 'hongguo:release-calendar-display';
 const DISPLAY_MODES = [['cards', '卡片'], ['list', '列表']];
 
-export default function ReleaseCalendar({ onPlay, opening = '', active = true, accountLibrary, embedded = false, viewOverride = '', onOpenDetail }) {
+export default function ReleaseCalendar({ onPlay, opening = '', active = true, accountLibrary, embedded = false, topTabs = null, viewOverride = '', onOpenDetail }) {
   useLanguage();
   const [library, setLibrary] = useState(readLocalLibrary);
   const [chosenView, setChosenView] = useState('recent');
@@ -361,43 +361,8 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       : favoritesOnly && completionFilter !== 'all' ? (completionFilter === 'completed' ? '暂无已看完的收藏' : '暂无未看完的收藏')
         : '暂无云端记录';
 
-  return <section className={`release-calendar${embedded ? ' release-calendar-embedded' : ''}`} data-view={display}>
-    {!embedded && <header className="duplicate-page-title"><h2>{t("收藏与上新")}</h2></header>}
-    {localView && library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
-    <div className="release-toolbar">
-      <div className="release-toolbar-main">
-        <div className="release-toolbar-left">
-          {!viewOverride && <div className="release-filter" role="group" aria-label={t("日历范围")}>
-            {VIEWS.slice(0, signedIn ? VIEWS.length : 2).map(([id, label]) => <button type="button" key={id}
-              aria-pressed={view === id} onClick={() => {
-                if (id === 'upcoming') setReservationTab('upcoming');
-                else if (id === 'reservation' && reservationTab === 'upcoming') setReservationTab('online');
-                setChosenView(id);
-              }}>{t(!signedIn && id === 'favorites' ? '本机收藏' : label)}{!signedIn && id === 'favorites' && ` ${favoritesCount}`}</button>)}
-          </div>}
-          {embedded && reservationTabsEl}
-          {localView && <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
-            {COMPLETION_FILTERS.map(([id, label]) => <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>)}
-          </div>}
-          {localView && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
-        </div>
-        <div className="release-toolbar-right">
-          {embedded && folderActionsEl}
-          <div className="account-history-views" role="group" aria-label={t("显示方式")}>
-            {DISPLAY_MODES.map(([mode, label]) => <button type="button" key={mode} aria-pressed={display === mode} onClick={() => {
-              setDisplay(mode);
-              try { window.localStorage.setItem(DISPLAY_KEY, mode); } catch {}
-            }}>{t(label)}</button>)}
-          </div>
-          {signedIn && <button type="button" className="btn btn-sm btn-outline" disabled={cloud.busy || (view === 'upcoming' && reservations.busy)} onClick={() => {
-            void accountLibrary.refresh(kind);
-            if (view === 'upcoming') void accountLibrary.refresh('reservation');
-          }}>{t('刷新云端')}</button>}
-        </div>
-      </div>
-      {embedded && folderTabsEl && <div className="release-toolbar-sub">{folderTabsEl}</div>}
-      {view === 'recent' && dated.length > 0 && <small className="release-coverage">{t("北京时间 · 已浏览剧集")}</small>}
-    </div>
+  const hasEmbeddedSubRow = embedded && Boolean(reservationTabsEl || localView || folderTabsEl || (view === 'recent' && dated.length > 0));
+  const listContent = <>
     {(feedback || cloudError || accountLibrary?.statusError) && <p className="release-error" role="alert">{t(feedback || cloudError || accountLibrary.statusError)}</p>}
     {showCloudList && <section className="release-undated">
       {!embedded && favoritesOnly && <div className="release-favorites-head">
@@ -433,5 +398,75 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       {days.map(day => <section className="release-day" key={day} aria-label={t(`${day} 首次公开`)}><h3><span>{t(Number(day.slice(8)))}</span><small>{t(Number(day.slice(5, 7)))}{t(" 月")}</small></h3><ul className="release-items">{monthItems.filter(item => item.date === day).map(localRow)}</ul></section>)}
       {undated.length > 0 && <section className="release-undated"><h3>{t("公开日期待提供 ")}<span>{t(undated.length)}{t(" 部")}</span></h3><ul className="release-items">{undated.map(localRow)}</ul></section>}
     </>}
+  </>;
+
+  return <section className={`release-calendar${embedded ? ' release-calendar-embedded' : ''}`} data-view={display}>
+    {!embedded && <header className="duplicate-page-title"><h2>{t("收藏与上新")}</h2></header>}
+    {localView && library.error && <div className="release-error" role="alert"><p>{t(library.error)}</p><button type="button" className="btn btn-sm" onClick={() => setLibrary(readLocalLibrary())}>{t("重新读取")}</button></div>}
+    <div className={`release-toolbar${embedded && topTabs ? ' library-unified-deck' : ''}`}>
+      {embedded && topTabs ? <>
+        <div className="library-deck-head">
+          {topTabs}
+          <div className="library-deck-head-right">
+            {folderActionsEl}
+            <div className="account-history-views" role="group" aria-label={t("显示方式")}>
+              {DISPLAY_MODES.map(([mode, label]) => <button type="button" key={mode} aria-pressed={display === mode} onClick={() => {
+                setDisplay(mode);
+                try { window.localStorage.setItem(DISPLAY_KEY, mode); } catch {}
+              }}>{t(label)}</button>)}
+            </div>
+            {signedIn && <button type="button" className="btn btn-sm btn-outline" disabled={cloud.busy || (view === 'upcoming' && reservations.busy)} onClick={() => {
+              void accountLibrary.refresh(kind);
+              if (view === 'upcoming') void accountLibrary.refresh('reservation');
+            }}>{t('刷新云端')}</button>}
+          </div>
+        </div>
+        {hasEmbeddedSubRow && <div className="library-deck-sub">
+          <div className="library-deck-sub-left">
+            {reservationTabsEl}
+            {localView && <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
+              {COMPLETION_FILTERS.map(([id, label]) => <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>)}
+            </div>}
+            {localView && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
+            {folderTabsEl}
+          </div>
+          {view === 'recent' && dated.length > 0 && <small className="release-coverage release-coverage-inline">{t("北京时间 · 已浏览剧集")}</small>}
+        </div>}
+      </> : <>
+        <div className="release-toolbar-main">
+          <div className="release-toolbar-left">
+            {!viewOverride && <div className="release-filter" role="group" aria-label={t("日历范围")}>
+              {VIEWS.slice(0, signedIn ? VIEWS.length : 2).map(([id, label]) => <button type="button" key={id}
+                aria-pressed={view === id} onClick={() => {
+                  if (id === 'upcoming') setReservationTab('upcoming');
+                  else if (id === 'reservation' && reservationTab === 'upcoming') setReservationTab('online');
+                  setChosenView(id);
+                }}>{t(!signedIn && id === 'favorites' ? '本机收藏' : label)}{!signedIn && id === 'favorites' && ` ${favoritesCount}`}</button>)}
+            </div>}
+            {embedded && reservationTabsEl}
+            {localView && <div className="account-history-views" role="group" aria-label={t("按完播筛选")}>
+              {COMPLETION_FILTERS.map(([id, label]) => <button type="button" key={id} aria-pressed={completionFilter === id} onClick={() => setCompletionFilter(id)}>{t(label)}</button>)}
+            </div>}
+            {localView && months.length > 0 && <label className="release-month">{t("月份")}<select value={month} onChange={event => setChosenMonth(event.target.value)}>{months.map(value => <option key={value} value={value}>{t(value.slice(0, 4))}{t(" 年 ")}{t(Number(value.slice(5)))}{t(" 月")}</option>)}</select></label>}
+          </div>
+          <div className="release-toolbar-right">
+            {embedded && folderActionsEl}
+            <div className="account-history-views" role="group" aria-label={t("显示方式")}>
+              {DISPLAY_MODES.map(([mode, label]) => <button type="button" key={mode} aria-pressed={display === mode} onClick={() => {
+                setDisplay(mode);
+                try { window.localStorage.setItem(DISPLAY_KEY, mode); } catch {}
+              }}>{t(label)}</button>)}
+            </div>
+            {signedIn && <button type="button" className="btn btn-sm btn-outline" disabled={cloud.busy || (view === 'upcoming' && reservations.busy)} onClick={() => {
+              void accountLibrary.refresh(kind);
+              if (view === 'upcoming') void accountLibrary.refresh('reservation');
+            }}>{t('刷新云端')}</button>}
+          </div>
+        </div>
+        {embedded && folderTabsEl && <div className="release-toolbar-sub">{folderTabsEl}</div>}
+        {view === 'recent' && dated.length > 0 && <small className="release-coverage">{t("北京时间 · 已浏览剧集")}</small>}
+      </>}
+    </div>
+    {embedded ? <div className="release-calendar-body">{listContent}</div> : listContent}
   </section>;
 }

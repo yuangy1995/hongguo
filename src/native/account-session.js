@@ -121,7 +121,12 @@ function parsePassportProfile(payload) {
   const id = String(data.user_id_str || data.user_id || '').trim();
   if (!id) throw new Error('登录态未通过红果账号验证，请重新扫码');
   if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) throw new Error('红果账号编号无效，请重新扫码');
-  return { id, nickname: cleanText(data.name || data.screen_name || data.username) || '红果用户' };
+  return { id, nickname: cleanText(data.screen_name || data.name || data.username) || '红果用户' };
+}
+
+function isPlaceholderNickname(value) {
+  const text = cleanText(value);
+  return !text || text === '红果用户' || /^用户\d{5,}$/.test(text);
 }
 
 function parseStoredProfile(value) {
@@ -130,13 +135,24 @@ function parseStoredProfile(value) {
   return { id, nickname: cleanText(value?.nickname) || '红果用户' };
 }
 
+function isDeletedHistoryRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  return row.is_delete === true
+    || row.is_delete === 1
+    || row.is_delete === '1'
+    || row.is_deleted === true
+    || row.is_deleted === 1
+    || row.is_deleted === '1'
+    || Number(row.delete_status) === 1;
+}
+
 function parseHistory(payload) {
   const data = responseData(payload);
   const rows = data.data_list;
   if (!Array.isArray(rows)) throw new Error('APP 观看记录格式已变化');
   const seen = new Set();
   return rows.map(row => {
-    if (row?.is_delete) return null;
+    if (isDeletedHistoryRow(row)) return null;
     const seriesId = String(row?.book_id_str || row?.book_id || row?.series_id || '').trim();
     const episodeId = String(row?.vid || row?.item_id || '').trim();
     if (!/^\d{1,30}$/.test(seriesId) || !/^\d{1,30}$/.test(episodeId)) return null;
@@ -718,6 +734,23 @@ function createAccountService({
     }
   }
 
+  async function enrichProfileFromApp(current, token) {
+    if (!profile?.id || !isPlaceholderNickname(profile.nickname) || token !== generation || credentials !== current) return;
+    try {
+      const raw = await accountExtrasJson(current, '/reading/user/profile/get/v', {
+        target_user_id: profile.id,
+        user_id: profile.id,
+      }, { host: 'api5-normal-lq.fqnovel.com', preserveLargeIntegerFields: ['user_id'] });
+      if (token !== generation || credentials !== current || !profile) return;
+      const data = raw?.data?.user_info || raw?.data?.profile || raw?.data || {};
+      const appName = cleanText(data.screen_name || data.name || data.nickname);
+      if (appName && !isPlaceholderNickname(appName)) {
+        profile = { ...profile, nickname: appName };
+        try { sessionStore.save({ ...current, profile }); } catch {}
+      }
+    } catch {}
+  }
+
   function verifySession(current, token) {
     if (sessionVerification?.token === token) return sessionVerification.promise;
     const validation = { token };
@@ -725,7 +758,10 @@ function createAccountService({
     validation.promise = withTimeout(verify(current), 12000, '登录态验证超时').then(nextProfile => {
       if (token !== generation) return false;
       if (profile?.id !== nextProfile.id) { expireAccount(); return false; }
-      profile = nextProfile;
+      const mergedProfile = isPlaceholderNickname(nextProfile.nickname) && !isPlaceholderNickname(profile?.nickname)
+        ? { ...nextProfile, nickname: profile.nickname }
+        : nextProfile;
+      profile = mergedProfile;
       verifiedAt = now();
       return true;
     }).catch(error => {
@@ -1095,6 +1131,8 @@ function createAccountService({
             }));
             historyLoaded = true;
             cacheLocalHistory(profile.id, history);
+            await enrichProfileFromApp(current, token);
+            if (token !== generation || current !== credentials) return { success: true, signedIn: false, account: null, results: [] };
             return publicAccount({ results: history.map(row => ({ ...row })) });
           }
           const next = Number(raw.next_offset ?? offset + 500);
@@ -1337,4 +1375,5 @@ function createAccountService({
 
 module.exports = {
   createAccountService, secureSessionStore, parseQr, parsePassportProfile, parseHistory, safeMessage,
+  isDeletedHistoryRow, isPlaceholderNickname,
 };

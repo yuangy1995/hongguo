@@ -1,22 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { t, useLanguage } from '../i18n';
+import { Clock, Bookmark, Heart, Bell, Eye } from './icons';
 import WatchHistory from './WatchHistory';
 import ReleaseCalendar from './ReleaseCalendar';
 import SeriesDetailModal from './SeriesDetailModal';
 import './LibraryPage.css';
 
 const SIGNED_IN_TABS = [
-  ['history', '观看记录'],
-  ['favorites', '收藏'],
-  ['like', '点赞'],
-  ['reservation', '预约'],
-  ['recent', '已浏览'],
+  ['history', '观看记录', Clock],
+  ['favorites', '收藏', Bookmark],
+  ['like', '点赞', Heart],
+  ['reservation', '预约', Bell],
+  ['recent', '已浏览', Eye],
 ];
 
 const SIGNED_OUT_TABS = [
-  ['history', '观看记录'],
-  ['favorites', '本机收藏'],
-  ['recent', '已浏览'],
+  ['history', '观看记录', Clock],
+  ['favorites', '本机收藏', Bookmark],
+  ['recent', '已浏览', Eye],
 ];
 
 export default function LibraryPage({
@@ -60,33 +61,37 @@ export default function LibraryPage({
     if (id !== 'history') setVisitedCalendar(true);
   };
 
+  const tabsBar = (
+    <div className="browse-mode-tabs library-page-tabs" role="tablist" aria-label={t('追剧与记录分类')}>
+      {tabs.map(([id, label, Icon]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          className={`browse-mode-tab${tab === id ? ' active' : ''}`}
+          aria-selected={tab === id}
+          aria-pressed={tab === id}
+          onClick={() => selectTab(id)}
+        >
+          <Icon size={14} />
+          <span>{t(label)}</span>
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <section className="library-page" aria-labelledby="library-page-title">
-      <header className="library-page-header">
-        <h1 id="library-page-title">{t('追剧与记录')}</h1>
-        <div className="library-page-tabs" role="tablist" aria-label={t('追剧与记录分类')}>
-          {tabs.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              aria-pressed={tab === id}
-              onClick={() => selectTab(id)}
-            >
-              {t(label)}
-            </button>
-          ))}
-        </div>
-      </header>
+      <h1 id="library-page-title" className="duplicate-page-title library-page-heading">{t('追剧与记录')}</h1>
       <div hidden={!showHistory} className="library-page-panel">
-        <WatchHistory active={active && showHistory} embedded onNavigate={onNavigate} accountLibrary={accountLibrary} onOpenDetail={setDetailTarget} />
+        <WatchHistory active={active && showHistory} embedded topTabs={tabsBar} onNavigate={onNavigate} accountLibrary={accountLibrary} onOpenDetail={setDetailTarget} />
       </div>
       {(visitedCalendar || !showHistory) && (
-        <div hidden={showHistory} className="library-page-panel library-page-panel-scroll">
+        <div hidden={showHistory} className="library-page-panel">
           <ReleaseCalendar
             active={active && !showHistory}
             embedded
+            topTabs={tabsBar}
             viewOverride={showHistory ? 'favorites' : tab}
             accountLibrary={accountLibrary}
             opening={opening}

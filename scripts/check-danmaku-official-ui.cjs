@@ -102,7 +102,9 @@ function mount({ response, enabled = true } = {}) {
   const overlay = fs.readFileSync(path.join(root, 'OfficialDanmaku.jsx'), 'utf8');
   assert.match(overlay, /querySelector\('\.player-controls-bar'\)/);
   assert.doesNotMatch(overlay, /querySelector\('\.player-controls'\)/);
-  assert.match(overlay, /advanceTimedDanmaku\(state, list, video.currentTime/);
+  const player = fs.readFileSync(path.join(root, 'Player.jsx'), 'utf8');
+  assert.match(player, /<OfficialDanmaku clipOffset=\{movieClip\?\.start \|\| 0\}/);
+  assert.match(overlay, /advanceTimedDanmaku\(state, list, Math\.max\(0, video\.currentTime - clipOffset\)/);
   // check-player-controls.cjs verifies the 2.9 one-second pointer idle deadline,
   // including playback keys and fullscreen/source changes that must not renew it.
   console.log('PASS frontend source wiring: default/selective fetch/shared preferences/retry/stale response/episode switch/control-bar bounds');

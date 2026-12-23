@@ -6,62 +6,16 @@
   flex-direction: column;
   color: var(--text-primary);
 }
-.library-page-header {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  min-height: 54px;
-  padding: 10px 0 6px;
-  margin-bottom: 10px;
-}
-.desktop-mist.layout-landscape:not(.stealth-mode) .library-page-header {
-  padding-right: 172px;
-  -webkit-app-region: drag;
-}
-.desktop-mist.layout-landscape:not(.stealth-mode) .library-page-header :is(button, select, input, a) {
-  -webkit-app-region: no-drag;
-}
-.library-page-header h1 {
-  margin: 0;
+.library-page-heading {
+  margin: 0 0 12px;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.025em;
   white-space: nowrap;
 }
 .library-page-tabs {
-  display: inline-flex;
-  align-items: center;
+  max-width: 100%;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.library-page-tabs button {
-  min-height: 31px;
-  padding: 5px 12px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.library-page-tabs button:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.library-page-tabs button[aria-selected="true"] {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 600;
 }
 .library-page-panel {
   flex: 1;
@@ -71,10 +25,6 @@
 }
 .library-page-panel[hidden] {
   display: none;
-}
-.library-page-panel-scroll {
-  overflow-y: auto;
-  padding: 0 4px 28px 0;
 }
 .library-page .history-container.history-embedded {
   flex: 1;
@@ -86,6 +36,77 @@
   border: 0;
   box-shadow: none;
 }
+.library-page .release-calendar.release-calendar-embedded {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.library-page .release-calendar-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 28px;
+  margin-inline: -8px;
+}
+.library-deck-head,
+.library-deck-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+}
+.library-deck-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+.library-deck-sub {
+  padding-top: 9px;
+  border-top: 1px solid var(--border-muted, var(--border));
+}
+.library-deck-sub-left,
+.library-deck-sub-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.library-deck-sub-right {
+  margin-left: auto;
+}
+.library-unified-deck .account-history-views {
+  padding: 0;
+  gap: 5px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.library-unified-deck .account-history-views + .account-history-views {
+  padding-left: 8px;
+  border-left: 1px solid var(--border-muted, var(--border));
+}
+.library-unified-deck .account-history-views button {
+  min-height: 31px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.library-unified-deck .account-history-views button[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+}
 .history-embedded .history-toolbar-top,
 .history-embedded .history-toolbar-bottom {
   display: flex;
@@ -94,29 +115,33 @@
   gap: 8px 10px;
   width: 100%;
 }
-.history-embedded .history-toolbar-top .account-history-tools {
+.history-embedded .history-toolbar-top .account-history-tools,
+.library-deck-head .account-history-tools {
   justify-content: flex-end;
   margin-left: auto;
+  flex: 0 1 auto;
 }
 .history-embedded .history-toolbar-bottom {
   padding-top: 8px;
   border-top: 1px solid var(--border-muted, var(--border));
   justify-content: space-between;
 }
-.history-embedded .history-toolbar-bottom .history-tools {
+.history-embedded .history-toolbar-bottom .history-tools,
+.library-deck-sub .history-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-left: auto;
 }
-.history-embedded .history-toolbar-bottom .history-tools .btn {
-  min-height: 31px;
+.history-embedded .history-tools .btn,
+.library-unified-deck .btn {
+  min-height: 32px;
   padding: 4px 11px;
   font-size: 12px;
 }
-.history-embedded .history-toolbar-bottom .history-scope {
-  min-height: 31px;
+.history-embedded .history-scope {
+  min-height: 32px;
   padding: 4px 8px;
   font-size: 12px;
 }

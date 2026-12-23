@@ -1,4 +1,14 @@
 /* 新拟物（Soft UI）皮肤：暖米白同色底座、短距柔和投影 + 环绕边框高光营造精致凸起与凹陷，浮层融合温润磨砂玻璃。 */
+:root[data-skin="soft"] {
+  --scroll-thumb: rgba(142, 132, 118, 0.44);
+  --scroll-thumb-hover: rgba(118, 108, 94, 0.66);
+  --scroll-track: transparent;
+}
+:root[data-skin="soft"][data-theme="dark"] {
+  --scroll-thumb: rgba(184, 174, 158, 0.32);
+  --scroll-thumb-hover: rgba(208, 198, 182, 0.52);
+  --scroll-track: transparent;
+}
 :root[data-skin="soft"] .desktop-mist {
   --soft-surface: #ebe5db;
   --soft-raised-bg: linear-gradient(180deg, #f2ece3 0%, #e9e3d8 100%);
@@ -77,6 +87,8 @@
   --selection: #d2e4ff;
   --skeleton: #e1dbd0;
   --scroll-thumb: rgba(142, 132, 118, 0.44);
+  --scroll-thumb-hover: rgba(118, 108, 94, 0.66);
+  --scroll-track: transparent;
   --success: #238757;
   --success-bg: #e2ebe5;
   --warning: #b57118;
@@ -170,7 +182,9 @@
   --focus-soft: rgba(71, 150, 255, 0.36);
   --selection: #24487a;
   --skeleton: #2d2b27;
-  --scroll-thumb: rgba(180, 170, 156, 0.28);
+  --scroll-thumb: rgba(184, 174, 158, 0.32);
+  --scroll-thumb-hover: rgba(208, 198, 182, 0.52);
+  --scroll-track: transparent;
   --success: #5cd194;
   --success-bg: rgba(46, 160, 100, 0.16);
   --warning: #f0b85d;
@@ -219,6 +233,23 @@
 }
 
 /* 修复发现页分类条、题材行与滚动区顶边裁剪白条 */
+:root[data-skin="soft"] .desktop-mist .browse-mode-tabs {
+  padding: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bg-inset);
+  box-shadow: none;
+}
+:root[data-skin="soft"] .desktop-mist .browse-mode-tab {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+:root[data-skin="soft"] .desktop-mist .browse-mode-tab:hover:not(.active) {
+  background: var(--bg-hover);
+  box-shadow: none;
+  transform: none;
+}
 :root[data-skin="soft"] .desktop-mist .browse-cats {
   background: transparent;
   gap: 7px;
@@ -567,6 +598,13 @@
   background: var(--soft-raised-bg);
   box-shadow: var(--soft-keycap-shadow);
 }
+:root[data-skin="soft"] :is(.desktop-mist, [data-desktop-player-popup]) select::picker(select) {
+  border-color: transparent;
+  background: var(--bg-elevated);
+  box-shadow: var(--soft-panel-shadow);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track, transparent);
+}
 :root[data-skin="soft"] :is(.desktop-mist, [data-desktop-player-popup]) select option:checked {
   background: var(--primary);
   color: #ffffff;
@@ -828,6 +866,24 @@
 }
 
 /* 原生开关行（设置页与来源页）：右上角竖向波动开关 + 顶部蓝灯 + 吸附回弹 */
+:root[data-skin="soft"] .desktop-mist .player-library-options .episode-group-tools {
+  border-color: transparent;
+  border-radius: 16px;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset);
+}
+:root[data-skin="soft"] .desktop-mist .episode-group-switch {
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset);
+}
+:root[data-skin="soft"] .desktop-mist .episode-group-switch.is-on {
+  background: var(--accent);
+  box-shadow: var(--soft-led-glow, inset 0 1px 2px rgba(0, 0, 0, .18));
+}
+:root[data-skin="soft"] .desktop-mist .episode-group-switch-thumb {
+  background: var(--soft-raised-bg);
+  box-shadow: 0 1px 3px rgba(96, 88, 76, .34), var(--soft-rim-highlight);
+}
 :root[data-skin="soft"] .desktop-mist :is(.proxy-switch-row, .builtin-source-row, .builtin-source-row:last-of-type) {
   position: relative;
   display: flex;

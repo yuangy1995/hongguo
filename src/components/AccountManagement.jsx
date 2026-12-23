@@ -511,7 +511,11 @@ export function AccountSidebar({ onCheckpoint }) {
       const result = await window.electronAPI.logoutAccount();
       if (!result?.success) throw new Error(result?.error || '退出账号失败，请重试');
       request.current++;
+      msgRequest.current++;
       setAccount(result);
+      setUnreadCount(0);
+      setMessagesOpen(false);
+      setMessagesState({ groupType: 10, items: [], loading: false, error: '', hasMore: false, nextCursor: '' });
       setFeedback(result.warning || result.storageWarning || (result.syncIncomplete ? '部分进度未同步，已保留本机记录。' : ''));
     } catch (error) { setFeedback(error.message || '退出账号失败，请重试'); }
     finally { setBusy(false); }

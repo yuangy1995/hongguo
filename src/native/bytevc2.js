@@ -1,50 +1,26 @@
 const fs = require('node:fs/promises');
 const { removeOwnedFile, reserveOwnedFile } = require('./download-temporary');
 const { localMediaEnv } = require('./child-env');
+const { acquireTranscodeSlot, isTranscodeBusy } = require('./download-codec');
 
-// Downloads and both prefetched episodes share one CPU budget; never restart an active conversion.
-const waiting = [];
-let converting = false;
+// Downloads, codec unification, and prefetched episodes share one transcode budget;
+// bytevc2 additionally enforces at most 1 concurrent librempeg process due to high memory usage.
 const abortError = () => Object.assign(new Error('已取消 ByteVC2 转码'), { code: 'ERR_CANCELED' });
 
-function drain() {
-  if (converting || !waiting.length) return;
-  waiting.sort((a, b) => b.getPriority() - a.getPriority());
-  const next = waiting.shift();
-  converting = true;
-  next.cleanup();
-  next.resolve(() => { converting = false; drain(); });
-}
-
-function acquire(signal, cancelToken, getPriority) {
-  return new Promise((resolve, reject) => {
-    const cancel = () => {
-      const index = waiting.indexOf(entry);
-      if (index === -1) return;
-      waiting.splice(index, 1);
-      entry.cleanup();
-      reject(abortError());
-    };
-    const entry = { resolve, getPriority, cleanup: () => {
-      signal?.removeEventListener('abort', cancel);
-      cancelToken?.unsubscribe(cancel);
-    } };
-    waiting.push(entry);
-    signal?.addEventListener('abort', cancel, { once: true });
-    cancelToken?.subscribe(cancel);
-    if (signal?.aborted || cancelToken?.reason) cancel();
-    drain();
-  });
-}
-
-async function convertBytevc2({ executable, input, output, contentKey, duration, signal, cancelToken, onProgress, onPhase, onOutputCreated, reserveOutput, maxBytes = Infinity, getPriority = () => 0, fastConversion = false }) {
+async function convertBytevc2({ executable, input, output, contentKey, duration, signal, cancelToken, onProgress, onPhase, onOutputCreated, reserveOutput, maxBytes = Infinity, getPriority = () => 0, fastConversion = false, downloadEncoder = null }) {
   const cancelled = () => signal?.aborted || cancelToken?.reason;
   if (cancelled()) throw abortError();
   if (!executable) throw Object.assign(new Error('未找到内置 ByteVC2 解码组件，请重新下载完整版本后重试'), { code:'LOCAL_MEDIA_TOOL_ERROR' });
   if (contentKey != null && !/^[a-f\d]{32}$/i.test(contentKey)) throw new Error('片源解密密钥格式无效');
   if (!Number.isFinite(duration) || duration <= 0 || !(maxBytes > 0) || input === output) throw new Error('ByteVC2 视频参数无效');
-  if (converting || waiting.length) onPhase?.('queued');
-  const release = await acquire(signal, cancelToken, getPriority);
+  if (isTranscodeBusy('bytevc2')) onPhase?.('queued');
+  let release;
+  try {
+    release = await acquireTranscodeSlot(signal, cancelToken, { getPriority, exclusiveKey: 'bytevc2' });
+  } catch (error) {
+    if (error?.code === 'ERR_CANCELED' || cancelled()) throw abortError();
+    throw error;
+  }
   try {
     if (cancelled()) throw abortError();
     let identity, reservation, ownsReservation = false;
@@ -62,31 +38,43 @@ async function convertBytevc2({ executable, input, output, contentKey, duration,
       }
       if (cancelled()) throw abortError();
       const inputArgs = [...(contentKey ? ['-decryption_key', contentKey] : []), '-i', input];
-      const hardware = fastConversion ? await require('./hardware-encoder').pickHardwareEncoder({ executable, inputArgs, signal, cancelToken }) : null;
+      const hwModule = require('./hardware-encoder');
+      const normalizedEncoder = typeof downloadEncoder === 'string' && downloadEncoder.trim() ? downloadEncoder.trim().toLowerCase() : null;
+      const forceCpu = normalizedEncoder === 'cpu';
+      const preferredEncoders = normalizedEncoder && normalizedEncoder !== 'auto' && normalizedEncoder !== 'cpu'
+        ? [`h264_${normalizedEncoder}`]
+        : undefined;
+      const useHardwareProbe = !forceCpu && fastConversion;
+      const hardware = useHardwareProbe ? await hwModule.pickHardwareEncoder({ executable, inputArgs, preferredEncoders, signal, cancelToken }) : null;
       if (cancelled()) throw abortError();
-      const hardwareEncoder = fastConversion ? hardware?.encoder : process.platform === 'darwin' && process.arch === 'arm64' ? 'h264_videotoolbox' : null;
+      const hardwareEncoder = forceCpu
+        ? null
+        : useHardwareProbe
+        ? hardware?.encoder
+        : process.platform === 'darwin' && process.arch === 'arm64' ? 'h264_videotoolbox' : null;
       const encoders = hardwareEncoder ? [hardwareEncoder, 'libx264'] : ['libx264'];
-      const decoderThreads = fastConversion ? 4 : 2;
-      let hardwareFallbackReason = fastConversion && !hardwareEncoder ? 'unavailable' : null;
+      const decoderThreads = useHardwareProbe ? 4 : 2;
+      let hardwareFallbackReason = useHardwareProbe && !hardwareEncoder ? 'unavailable' : null;
       for (const encoder of encoders) {
         try {
           if (cancelled()) throw abortError();
           let seconds = 0, diagnostics = '', terminalFailure = false;
-          const metadata = { encoder, fastConversion, decoderThreads, hardwareFallbackReason };
+          const metadata = { encoder, fastConversion: useHardwareProbe, decoderThreads, hardwareFallbackReason };
           onPhase?.('transcoding', metadata);
-          const videoArgs = fastConversion && encoder !== 'libx264'
-            ? require('./hardware-encoder').hardwareEncoderArgs(encoder)
+          const prefixArgs = typeof hwModule.hardwareEncoderInputArgs === 'function' ? hwModule.hardwareEncoderInputArgs(encoder) : [];
+          const videoArgs = useHardwareProbe && encoder !== 'libx264'
+            ? hwModule.hardwareEncoderArgs(encoder)
             : encoder === 'h264_videotoolbox'
             ? ['-c:v', encoder, '-allow_sw', '0', '-realtime', '0', '-q:v', '68', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-threads:v', '2']
             : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
               '-threads:v', '2', '-x264-params', 'lookahead_threads=1'];
           const args = ['-y', '-hide_banner', '-loglevel', 'error', '-xerror', '-protocol_whitelist', 'file,pipe',
-            '-filter_threads', '1', '-threads:v', String(decoderThreads), ...inputArgs,
+            '-filter_threads', '1', '-threads:v', String(decoderThreads), ...prefixArgs, ...inputArgs,
             '-map', '0:v:0', '-map', '0:a?', ...videoArgs,
             '-c:a', 'copy', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats',
             ...(Number.isFinite(maxBytes) ? ['-fs', String(maxBytes)] : []), '-f', 'mp4', output];
           await new Promise((resolve, reject) => {
-            const child = require('node:child_process').spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: localMediaEnv() });
+            const child = require('node:child_process').spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: localMediaEnv(process.env, executable) });
             let killTimer, watchdogTimer, buffer = '', stopping = false, stalled = false;
             const stop = () => {
               if (stopping) return;
@@ -134,7 +122,7 @@ async function convertBytevc2({ executable, input, output, contentKey, duration,
               else if (code !== 0) reject(Object.assign(new Error('ByteVC2 转码失败，请重新获取片源后重试'), {
                 code: 'BYTEVC2_CONVERSION_FAILED',
                 hardwareEncoderFailed: encoder !== 'libx264' && !terminalFailure
-                  && /Unknown encoder.*h264_(?:videotoolbox|nvenc|amf)|(?:cannot|failed to) create.*compression session|h264_(?:videotoolbox|nvenc|amf)[^\n]*(?:error|failed)|Error while opening encoder|Cannot load (?:nvcuda|libcuda|nvEncodeAPI|libnvidia-encode|amfrt64)|No capable devices found|Driver does not support|minimum required Nvidia driver|AMF[^\n]*(?:not available|not supported|failed|error)|CreateComponent[^\n]*(?:failed|null)/i.test(diagnostics),
+                  && /Unknown encoder.*h264_(?:videotoolbox|nvenc|amf|qsv|mf|vaapi)|(?:cannot|failed to) create.*compression session|h264_(?:videotoolbox|nvenc|amf|qsv|mf|vaapi)[^\n]*(?:error|failed)|Error while opening encoder|Cannot load (?:nvcuda|libcuda|nvEncodeAPI|libnvidia-encode|amfrt64)|No capable devices found|Driver does not support|minimum required Nvidia driver|AMF[^\n]*(?:not available|not supported|failed|error)|CreateComponent[^\n]*(?:failed|null)|Device creation failed|No VA display|vaapi_device|hwupload|MFXInit|libmfx|MFStartup|MediaFoundation/i.test(diagnostics),
               }));
               else resolve();
             });

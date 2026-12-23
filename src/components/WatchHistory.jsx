@@ -20,7 +20,7 @@ const CARD_SIZE_KEY = 'hongguo:history-card-size';
 const CARD_SIZES = ['small', 'standard', 'large'];
 const OFFICIAL_SEASONS_TTL = 10 * 60 * 1000;
 
-export default function WatchHistory({ active = true, embedded = false, onNavigate, accountLibrary, onOpenDetail }) {
+export default function WatchHistory({ active = true, embedded = false, topTabs = null, onNavigate, accountLibrary, onOpenDetail }) {
   useLanguage();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -417,15 +417,29 @@ export default function WatchHistory({ active = true, embedded = false, onNaviga
       </div>
       {historyTools}
     </div>}
-    {embedded ? <div className="history-filter-bar history-filter-bar-merged">
-      <div className="history-toolbar-top">
-        {progressFilter}
-        {accountTools}
-      </div>
-      <div className="history-toolbar-bottom">
-        {foldOption}
-        {historyTools}
-      </div>
+    {embedded ? <div className="history-filter-bar history-filter-bar-merged library-unified-deck">
+      {topTabs ? <>
+        <div className="library-deck-head">
+          {topTabs}
+          {accountTools}
+        </div>
+        <div className="library-deck-sub">
+          <div className="library-deck-sub-left">
+            {progressFilter}
+            {foldOption}
+          </div>
+          {historyTools}
+        </div>
+      </> : <>
+        <div className="history-toolbar-top">
+          {progressFilter}
+          {accountTools}
+        </div>
+        <div className="history-toolbar-bottom">
+          {foldOption}
+          {historyTools}
+        </div>
+      </>}
     </div> : <div className="history-filter-bar">
       {progressFilter}
       {foldOption}

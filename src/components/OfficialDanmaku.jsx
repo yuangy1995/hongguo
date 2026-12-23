@@ -115,7 +115,7 @@ export function useOfficialDanmaku({ seriesId, vid, active, preferences, preferO
   };
 }
 
-export default function OfficialDanmaku({ videoRef, source, available, danmaku }) {
+export default function OfficialDanmaku({ clipOffset = 0, videoRef, source, available, danmaku }) {
   useLanguage();
   const layerRef = useRef(null);
   const layoutRef = useRef(null);
@@ -170,7 +170,7 @@ export default function OfficialDanmaku({ videoRef, source, available, danmaku }
       const delta = lastFrame === undefined ? 0 : Math.max(0, (now - lastFrame) / 1000) * video.playbackRate;
       lastFrame = now;
       const emitting = !video.seeking && video.readyState >= 2;
-      if (advanceTimedDanmaku(state, list, video.currentTime, delta, { ...options(), emitting })) dirtyRender = true;
+      if (advanceTimedDanmaku(state, list, Math.max(0, video.currentTime - clipOffset), delta, { ...options(), emitting })) dirtyRender = true;
       if (dirtyRender && now - lastCommit >= 100) {
         lastCommit = now; dirtyRender = false;
         setItems([...state.items]);
@@ -199,7 +199,7 @@ export default function OfficialDanmaku({ videoRef, source, available, danmaku }
     const events = { playing: start, play: start, seeked: seek, canplay: start, pause: stop, ended: stop, waiting: start, seeking: seek, emptied };
     Object.entries(events).forEach(([name, handler]) => video.addEventListener(name, handler));
     return () => { stop(); observer.disconnect(); Object.entries(events).forEach(([name, handler]) => video.removeEventListener(name, handler)); };
-  }, [running, available, list, settings, reducedMotion, source, videoRef, feed]);
+  }, [running, available, list, settings, reducedMotion, source, videoRef, feed, clipOffset]);
 
   if (!enabled || !active || !supported || !available) return null;
   return <div ref={layerRef} className={`comment-danmaku ${reducedMotion ? 'comment-danmaku-static' : ''}`}>

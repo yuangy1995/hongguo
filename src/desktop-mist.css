@@ -30,7 +30,9 @@
   --focus-soft: rgba(54, 117, 188, 0.45);
   --selection: #d4e5fb;
   --skeleton: rgba(214, 225, 240, 0.7);
-  --scroll-thumb: rgba(140, 160, 188, 0.65);
+  --scroll-thumb: rgba(140, 160, 188, 0.56);
+  --scroll-thumb-hover: rgba(112, 134, 166, 0.78);
+  --scroll-track: transparent;
   --radius-lg: 18px;
   --mist-side: 206px;
   --mist-frame: rgba(255, 255, 255, 0.78);
@@ -79,7 +81,9 @@
   --focus-soft: rgba(157, 200, 255, 0.45);
   --selection: #385d8c;
   --skeleton: rgba(42, 57, 78, 0.75);
-  --scroll-thumb: rgba(102, 128, 162, 0.60);
+  --scroll-thumb: rgba(108, 134, 168, 0.52);
+  --scroll-thumb-hover: rgba(138, 166, 200, 0.76);
+  --scroll-track: transparent;
   --mist-frame: rgba(186, 214, 255, 0.14);
   --mist-glass: rgba(34, 45, 59, 0.66);
   --mist-glass-strong: rgba(44, 59, 78, 0.84);
@@ -202,6 +206,8 @@
     padding: 4px;
     overflow: auto;
     overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track, transparent);
     border: 1px solid var(--border-strong);
     border-radius: 12px;
     background: var(--bg-elevated);
@@ -1516,6 +1522,16 @@
 .desktop-mist .player-library-options .player-online-quality-row {
   display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; margin: 0; gap: 8px;
 }
+.desktop-mist .player-library-options .episode-group-tools {
+  margin: 0 0 2px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle, var(--bg-inset));
+}
+.desktop-mist .player-library-options .episode-group-tools.is-active {
+  border-color: var(--accent-border, var(--border-strong));
+}
 .desktop-mist .player-library-options .player-download-quality {
   display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.3fr); align-items: center; gap: 8px;
 }
@@ -1754,28 +1770,12 @@
   flex-basis: 100%; overflow-wrap: anywhere;
 }
 
-/* ===== 5. 观看记录 (WatchHistory)：操作组上移至标题行 + 去除冗余总数胶囊 + 卡片对齐 ===== */
+/* ===== 5. 追剧与记录 (LibraryPage / WatchHistory)：统一双层控制卡 + 独立列表滚动 ===== */
 .desktop-mist.layout-landscape:not(.stealth-mode) .main-wrapper {
   position: relative;
 }
-.desktop-mist.layout-landscape:not(.stealth-mode) .main-wrapper:has(> .main-content[data-page="history"]:not([hidden])):not(:has(> .app-storage-error)) > .window-toolbar {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: auto;
-  width: auto;
-  z-index: 25;
-  pointer-events: none;
-  padding-left: 0;
-}
-.desktop-mist.layout-landscape:not(.stealth-mode) .main-wrapper:has(> .main-content[data-page="history"]:not([hidden])):not(:has(> .app-storage-error)) > .window-toolbar .toolbar-location {
-  display: none;
-}
-.desktop-mist.layout-landscape:not(.stealth-mode) .main-wrapper:has(> .main-content[data-page="history"]:not([hidden])):not(:has(> .app-storage-error)) > .window-toolbar .toolbar-actions {
-  pointer-events: auto;
-}
 .desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="history"] {
-  padding: 0 clamp(14px, 1.5vw, 20px);
+  padding-bottom: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1828,31 +1828,34 @@
   flex-flow: row wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
   border: 1px solid var(--mist-border-outer);
-  border-radius: 15px;
+  border-radius: 16px;
   background: var(--mist-glass);
   backdrop-filter: var(--mist-blur);
-  box-shadow: inset 0 1px 0 var(--mist-rim);
+  -webkit-backdrop-filter: var(--mist-blur);
+  box-shadow: inset 0 1px 0 var(--mist-rim), 0 6px 20px -12px var(--mist-shadow);
 }
 .desktop-mist .history-filter-bar.history-filter-bar-merged {
   flex-direction: column;
   align-items: stretch;
+  gap: 10px;
 }
 .desktop-mist .release-calendar-embedded .release-toolbar {
-  margin: 0 0 14px;
-  padding: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
   border: 1px solid var(--mist-border-outer);
-  border-radius: 15px;
+  border-radius: 16px;
   background: var(--mist-glass);
   backdrop-filter: var(--mist-blur);
   -webkit-backdrop-filter: var(--mist-blur);
-  box-shadow: inset 0 1px 0 var(--mist-rim);
+  box-shadow: inset 0 1px 0 var(--mist-rim), 0 6px 20px -12px var(--mist-shadow);
+  gap: 10px;
 }
 .desktop-mist .release-calendar-embedded .release-toolbar .btn {
-  min-height: 30px;
-  padding: 4px 10px;
+  min-height: 32px;
+  padding: 4px 11px;
   font-size: 12px;
 }
 .desktop-mist .history-filter { gap: 4px; }
@@ -1869,7 +1872,8 @@
   min-height: 0;
   overflow-y: auto;
   align-content: start;
-  padding: 2px 4px 28px 0;
+  padding: 6px 8px 28px;
+  margin-inline: -8px;
 }
 .desktop-mist .history-list[data-view="cards"] {
   --history-card-min: 206px;

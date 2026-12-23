@@ -34,6 +34,17 @@ const PORT_PRESETS = [
   { label: 'Burp / 抓包', port: 8080 },
 ];
 
+const DOWNLOAD_ENCODER_CHOICES = [
+  { value: 'auto', label: '自动（优先可用显卡，不可用时回退 CPU）' },
+  { value: 'nvenc', label: 'NVIDIA 显卡（NVENC）', platforms: ['win32', 'linux'] },
+  { value: 'amf', label: 'AMD 显卡（AMF）', platforms: ['win32'] },
+  { value: 'qsv', label: 'Intel 显卡（QSV）', platforms: ['win32', 'linux'] },
+  { value: 'mf', label: 'Windows 通用显卡（MediaFoundation）', platforms: ['win32'] },
+  { value: 'videotoolbox', label: 'Apple 芯片 / 显卡（VideoToolbox）', platforms: ['darwin'] },
+  { value: 'vaapi', label: 'Linux 显卡（VAAPI）', platforms: ['linux'] },
+];
+const VALID_DOWNLOAD_ENCODERS = ['auto', 'nvenc', 'amf', 'qsv', 'mf', 'videotoolbox', 'vaapi', 'cpu'];
+
 /** 已保存设置 -> 当前生效的代理描述 */
 function describeProxy(settings) {
   if (!settings || settings.proxy_enabled !== true) {
@@ -92,6 +103,10 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
   const [deviceProfile, setDeviceProfile] = useState(null);
   const [autoRotateDevice, setAutoRotateDevice] = useState(true);
   const [savingAutoRotate, setSavingAutoRotate] = useState(false);
+  const [lastGpuEncoder, setLastGpuEncoder] = useState('auto');
+  const [hwDetecting, setHwDetecting] = useState(false);
+  const [hwDetectResult, setHwDetectResult] = useState(null);
+  const [hwDetectError, setHwDetectError] = useState('');
   const passthroughCapturedKey = useRef(null);
   const testVersion = useRef(0);
   const savingRef = useRef(false);
@@ -104,7 +119,11 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
 
   const withSettingsDefaults = value => ({
     download_quality: 'auto',
+    download_codec: 'h264',
+    download_encoder: 'auto',
     download_allow_lower_quality: true,
+    fast_conversion: false,
+    max_concurrent_transcode: 1,
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     background_compat_transcode: false,
@@ -119,6 +138,7 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     try {
       const loaded = withSettingsDefaults(await window.electronAPI.getSettings());
       setSettings(loaded);
+      if (loaded.download_encoder && loaded.download_encoder !== 'cpu') setLastGpuEncoder(loaded.download_encoder);
       setTastePrefer((loaded.taste_prefer_tags || []).join('，'));
       setTasteBlock((loaded.taste_block_tags || []).join('，'));
     } catch (error) { setLoadError(error.message || '设置加载失败，请重试'); }
@@ -277,7 +297,22 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
     }
   };
 
-  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_allow_lower_quality', 'download_metadata', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
+  const detectEncoders = async (force = true) => {
+    if (hwDetecting || typeof window.electronAPI?.detectHardwareEncoders !== 'function') return;
+    setHwDetecting(true);
+    setHwDetectError('');
+    try {
+      const res = await window.electronAPI.detectHardwareEncoders({ force });
+      if (res?.success) setHwDetectResult(res);
+      else setHwDetectError(res?.error || '硬件编码器检测失败');
+    } catch (error) {
+      setHwDetectError(error?.message || '硬件编码器检测失败');
+    } finally {
+      setHwDetecting(false);
+    }
+  };
+
+  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'fast_conversion', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'max_concurrent_transcode', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
 
   const flushPendingSave = async () => {
     clearTimeout(debounceTimer.current);
@@ -677,6 +712,107 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
         </div>
 
         <div className="settings-group" hidden={section !== 'downloads'}>
+          <label className="settings-label" htmlFor="default-download-codec">{t("下载编码统一")}</label>
+          <select id="default-download-codec" className="input-field select-field"
+            value={['h264', 'hevc', 'auto'].includes(settings.download_codec) ? settings.download_codec : 'h264'}
+            aria-describedby="default-download-codec-hint"
+            onChange={(event) => update('download_codec', event.target.value)}>
+            <option value="h264">{t("统一 H.264（推荐，支持全集无损合并与广泛兼容）")}</option>
+            <option value="hevc">{t("统一 HEVC（H.265，体积更小，支持全集无损合并）")}</option>
+            <option value="auto">{t("自动（保持片源原编码，不额外转码）")}</option>
+          </select>
+          <p className="settings-hint" id="default-download-codec-hint">{t("默认统一为 H.264：优先直下目标编码片源，仅当个别分集编码不一致时自动本地补转，避免同剧混杂 H.264 与 HEVC 导致无法无损合并。Windows/Linux 内置组件默认仅含 H.264 编码器，如选「统一 HEVC」遇非 HEVC 片源需切换为统一 H.264 或关闭编码统一。")}</p>
+        </div>
+
+        {(() => {
+          const navPlatform = typeof navigator !== 'undefined' ? String(navigator.platform || '').toLowerCase() : '';
+          const platform = window.electronAPI?.platform || (navPlatform.includes('mac') ? 'darwin' : navPlatform.includes('linux') ? 'linux' : 'win32');
+          const encoderValue = VALID_DOWNLOAD_ENCODERS.includes(settings.download_encoder) ? settings.download_encoder : 'auto';
+          const gpuEnabled = encoderValue !== 'cpu';
+          const encoderOptions = DOWNLOAD_ENCODER_CHOICES.filter(item => !item.platforms || item.platforms.includes(platform) || item.value === encoderValue);
+          const availableHw = (hwDetectResult?.encoders || []).filter(item => item.h264 || item.hevc);
+          return (
+            <div className="settings-group" hidden={section !== 'downloads'}>
+              <span className="settings-label">{t("下载显卡加速（GPU 编码）")}</span>
+              <label className="proxy-switch-row">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={t("开启下载显卡加速")}
+                  checked={gpuEnabled}
+                  onChange={event => {
+                    const next = event.target.checked ? (lastGpuEncoder !== 'cpu' ? lastGpuEncoder : 'auto') : 'cpu';
+                    if (next !== 'cpu') setLastGpuEncoder(next);
+                    update('download_encoder', next);
+                  }}
+                />
+                <span className="proxy-switch-text">
+                  {t("开启下载显卡加速")}
+                  <em>{t("勾选立即生效。开启后下载编码统一优先使用显卡硬件编码（支持 NVIDIA NVENC、AMD AMF、Apple VideoToolbox 等），不可用或出错时自动回退 CPU；关闭则仅使用 CPU 软件编码。")}</em>
+                </span>
+              </label>
+              {gpuEnabled && (
+                <div className="folder-row mt8">
+                  <select
+                    id="download-encoder"
+                    className="input-field select-field"
+                    aria-label={t("下载显卡编码器")}
+                    aria-describedby="download-encoder-hint"
+                    value={encoderValue}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (next !== 'cpu') setLastGpuEncoder(next);
+                      update('download_encoder', next);
+                    }}
+                  >
+                    {encoderOptions.map(item => {
+                      const detected = hwDetectResult?.encoders?.find(e => e.id === item.value);
+                      const suffix = detected
+                        ? (detected.h264 || detected.hevc ? t(' · 可用') : t(' · 不可用'))
+                        : '';
+                      return <option key={item.value} value={item.value}>{t(item.label)}{suffix}</option>;
+                    })}
+                  </select>
+                  {typeof window.electronAPI?.detectHardwareEncoders === 'function' && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={hwDetecting}
+                      onClick={() => detectEncoders(true)}
+                    >
+                      <RefreshCw size={15} className={hwDetecting ? 'spin' : ''} />
+                      {t(hwDetecting ? '检测中…' : '检测显卡编码器')}
+                    </button>
+                  )}
+                </div>
+              )}
+              <p className="settings-hint" id="download-encoder-hint">{t("切换立即生效并同步到下载管理顶部开关。如有多张显卡或驱动异常，可手动指定具体显卡编码器，或直接关闭开关退回 CPU 软编。")}</p>
+              {hwDetectResult && (
+                <p className="settings-hint" role="status">
+                  {availableHw.length > 0
+                    ? `${t("本机可用显卡编码器：")}${availableHw.map(item => `${item.label}（${[item.h264 && 'H.264', item.hevc && 'HEVC'].filter(Boolean).join(' / ')}）`).join('、')}`
+                    : t("未检测到可用显卡硬件编码器，下载转码将自动使用 CPU 软件编码。")}
+                </p>
+              )}
+              {hwDetectError && <p className="appearance-error" role="alert">{t(hwDetectError)}</p>}
+              <label className="proxy-switch-row mt8">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={t("播放兼容与 ByteVC2 转换使用显卡加速")}
+                  checked={settings.fast_conversion === true}
+                  onChange={event => update('fast_conversion', event.target.checked)}
+                />
+                <span className="proxy-switch-text">
+                  {t("播放兼容与 ByteVC2 转换使用显卡加速")}
+                  <em>{t("勾选立即生效。开启后在线兼容转码与 ByteVC2 解码后转换优先使用显卡加速，不支持时自动提示并回退 CPU（老电脑建议关闭）。")}</em>
+                </span>
+              </label>
+            </div>
+          );
+        })()}
+
+        <div className="settings-group" hidden={section !== 'downloads'}>
           <label className="settings-label">{t("最大并发下载数")}</label>
           {skin === 'soft' ? (
             <SoftKnob
@@ -701,6 +837,22 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
             </select>
           )}
           <p className="settings-hint">{t("同时下载 ")}<b><RollingNumber value={settings.max_concurrent || 3} /></b>{t(" 集（更改立即生效）。并发越高越快，但可能触发接口限流，建议 3~5。")}</p>
+        </div>
+
+        <div className="settings-group" hidden={section !== 'downloads'}>
+          <label className="settings-label" htmlFor="max-concurrent-transcode">{t("最大并发编码数")}</label>
+          <select
+            id="max-concurrent-transcode"
+            className="input-field select-field"
+            aria-label={t("最大并发编码数")}
+            value={Number(settings.max_concurrent_transcode) || 1}
+            onChange={(e) => update('max_concurrent_transcode', parseInt(e.target.value, 10))}
+          >
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <option key={n} value={n}>{t('{0} 个同时编码', [n])}</option>
+            ))}
+          </select>
+          <p className="settings-hint">{t("下载编码统一同时运行的转码任务数（更改立即生效）。默认 1 个避免占用过高；配置较高可调至 2~4。")}</p>
         </div>
 
 

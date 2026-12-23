@@ -28,7 +28,9 @@
   --focus-soft: rgba(107, 122, 134, 0.40);
   --selection: #d9dee2;
   --skeleton: rgba(222, 227, 231, 0.75);
-  --scroll-thumb: rgba(140, 150, 158, 0.55);
+  --scroll-thumb: rgba(140, 150, 158, 0.50);
+  --scroll-thumb-hover: rgba(110, 122, 132, 0.74);
+  --scroll-track: transparent;
   --success: #325e4e;
   --success-bg: rgba(214, 230, 222, 0.78);
   --warning: #76521d;
@@ -79,6 +81,9 @@
   --border-strong: rgba(255, 255, 255, 0.22);
   --focus-ring: #c9d2d9;
   --selection: #44505a;
+  --scroll-thumb: rgba(168, 180, 190, 0.36);
+  --scroll-thumb-hover: rgba(196, 208, 218, 0.58);
+  --scroll-track: transparent;
   --success: #9bd6bb;
   --success-bg: rgba(60, 96, 82, 0.55);
   --warning: #e6c078;

@@ -110,6 +110,7 @@
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .32) transparent;
   gap: 2px;
   min-width: 0;
   -webkit-app-region: no-drag;
@@ -662,7 +663,8 @@
   white-space: nowrap;
 }
 
-.immersive-comments-head button {
+.immersive-comments-head > button {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   width: 32px;
@@ -805,7 +807,6 @@
   right: 440px;
 }
 
-.immersive-feed.has-comments .immersive-actions,
 .immersive-feed.has-comments .immersive-categories,
 .immersive-feed.has-comments .immersive-refresh {
   display: none;

@@ -96,7 +96,7 @@ function load({ appSearch = unexpectedSearch, webSearch = unexpectedSearch,
     try {
       const first = await fixture.handlers['search-series']({}, '接班', { source: 'hongguo' });
       assert.equal(first.success, true, `HTTP ${status} must automatically recover through App search`);
-      assert.equal(first.channel, 'app'); assert.equal(first.partial, true);
+      assert.equal(first.channel, 'app'); assert.notEqual(first.partial, true);
       assert.match(first.apiError, new RegExp(String(status)));
       const beforeMore = { webRequests, appRequests: appRequests.length };
       const more = await fixture.handlers['search-series-more']({}, '接班', { source: 'hongguo', channel: first.channel, page: 2, cursor: first.cursor });

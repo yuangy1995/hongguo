@@ -5,7 +5,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { gunzipSync } = require('node:zlib');
 const {
-  createAccountService, secureSessionStore, parseQr, parseHistory,
+  createAccountService, secureSessionStore, parseQr, parsePassportProfile, parseHistory,
+  isDeletedHistoryRow, isPlaceholderNickname,
 } = require('./account-session');
 const { preserveLargeJsonIntegers } = require('./app-source');
 const { chooseAccountProgress, verifyAccountProgressWrite, mergeAccountWatchHistory } = require('./account-progress-sync');
@@ -868,5 +869,54 @@ test('logout fails closed when the encrypted session file cannot be removed', as
     assert.equal(result.success, false);
     assert.match(result.error, /无法清除本机登录凭据/);
     assert.equal((await service.status()).signedIn, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('parsePassportProfile prioritizes screen_name and parseHistory filters all soft-delete flags', () => {
+  assert.equal(parsePassportProfile({ message: 'success', data: { user_id_str: '42', name: '用户123456', screen_name: '真实昵称' } }).nickname, '真实昵称');
+  assert.equal(isPlaceholderNickname('红果用户'), true);
+  assert.equal(isPlaceholderNickname('用户123456'), true);
+  assert.equal(isPlaceholderNickname('真实昵称'), false);
+  assert.equal(isDeletedHistoryRow({ is_delete: 1 }), true);
+  assert.equal(isDeletedHistoryRow({ is_delete: '1' }), true);
+  assert.equal(isDeletedHistoryRow({ is_deleted: true }), true);
+  assert.equal(isDeletedHistoryRow({ delete_status: 1 }), true);
+  const rows = parseHistory({
+    message: 'SUCCESS',
+    data: { data_list: [
+      { book_id: '1201', book_name: '有效剧', vid: '9201', vid_index: 2, read_timestamp_ms: 1700000001000 },
+      { book_id: '1202', book_name: '软删1', vid: '9202', is_delete: 1, read_timestamp_ms: 1700000002000 },
+      { book_id: '1203', book_name: '软删2', vid: '9203', is_deleted: '1', read_timestamp_ms: 1700000003000 },
+      { book_id: '1204', book_name: '软删3', vid: '9204', delete_status: 1, read_timestamp_ms: 1700000004000 },
+    ] },
+  });
+  assert.deepEqual(rows.map(r => r.series_id), ['1201']);
+});
+
+test('refreshHistory enriches placeholder nickname from App profile', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-enrich-nickname-'));
+  const filePath = path.join(root, 'session.bin');
+  const cloudRows = [
+    { book_id: '2001', book_name: '剧A', vid: '9001', vid_index: 3, current_play_position: 15000, read_timestamp_ms: 1700000001000 },
+  ];
+  try {
+    const service = createAccountService({
+      filePath, safeStorage: fakeEncryption(),
+      identityRequest: async () => ({ device_id: '1001', iid: '2002', cdid: '11111111-1111-1111-1111-111111111111' }),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户888888' }),
+      accountRequest: async (url) => {
+        if (url.includes('/reading/user/profile/get/v')) {
+          return { code: 0, data: { user_info: { screen_name: '果友真名' } } };
+        }
+        if (url.includes('/reading/bookapi/read_history/list/v1/')) {
+          return { code: 0, message: 'SUCCESS', data: { data_list: cloudRows, has_more: false } };
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const refreshed = await service.history({ refresh: true });
+    assert.equal(refreshed.account.nickname, '果友真名');
+    assert.deepEqual(refreshed.results.map(r => r.series_id), ['2001']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

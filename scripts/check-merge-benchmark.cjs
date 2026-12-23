@@ -29,6 +29,7 @@ async function checkMerge(label, source, media, compatible, mode = '') {
   require('./fixtures/trusted-ipc.cjs')(context, handlers);
   context.resolveFfmpeg = bin;
   context.pickH264Encoder = async () => mode === 'fallback' ? 'unavailable_test_encoder' : process.env.MERGE_ENCODER || 'h264_videotoolbox';
+  context.pickMergeH264Encoder = context.pickH264Encoder;
   context.collectSeriesEpisodeFiles = () => ({ dir: root, ordered: media.map((file, i) => ({ path: file, vid_index: i + 1 })) });
   context.sendToRenderer = (event, data) => {
     if (mode === 'cancel' && event === 'merge-progress' && data.stage === 'preparing') handlers['cancel-merge']({}, data.id);

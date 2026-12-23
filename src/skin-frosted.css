@@ -1,4 +1,14 @@
 /* 磨砂玻璃皮肤：中性通透玻璃、随角度变化的边缘高光、凸起的玻璃选中块，系统蓝只用于主要操作。 */
+:root[data-skin="frosted"] {
+  --scroll-thumb: rgba(60, 60, 67, 0.28);
+  --scroll-thumb-hover: rgba(60, 60, 67, 0.48);
+  --scroll-track: transparent;
+}
+:root[data-skin="frosted"][data-theme="dark"] {
+  --scroll-thumb: rgba(235, 235, 245, 0.26);
+  --scroll-thumb-hover: rgba(235, 235, 245, 0.46);
+  --scroll-track: transparent;
+}
 :root[data-skin="frosted"] .desktop-mist {
   --bg: #eef0f4;
   --bg-subtle: rgba(255, 255, 255, 0.30);
@@ -27,6 +37,8 @@
   --selection: #cfe3ff;
   --skeleton: rgba(120, 128, 140, 0.12);
   --scroll-thumb: rgba(60, 60, 67, 0.28);
+  --scroll-thumb-hover: rgba(60, 60, 67, 0.48);
+  --scroll-track: transparent;
   --radius: 14px;
   --radius-lg: 24px;
   --mist-frame: rgba(255, 255, 255, 0.60);
@@ -85,7 +97,9 @@
   --focus-soft: rgba(10, 132, 255, 0.45);
   --selection: #1d4f8f;
   --skeleton: rgba(255, 255, 255, 0.07);
-  --scroll-thumb: rgba(235, 235, 245, 0.25);
+  --scroll-thumb: rgba(235, 235, 245, 0.26);
+  --scroll-thumb-hover: rgba(235, 235, 245, 0.46);
+  --scroll-track: transparent;
   --success: #63d69a;
   --success-bg: rgba(48, 209, 88, 0.16);
   --warning: #ffcc66;
@@ -199,6 +213,17 @@
 }
 
 /* 控件：胶囊玻璃 */
+:root[data-skin="frosted"] .desktop-mist .browse-mode-tabs {
+  background: var(--bg-inset);
+  border-color: var(--border-muted);
+  border-radius: 999px;
+}
+:root[data-skin="frosted"] .desktop-mist .browse-mode-tab {
+  border-radius: 999px;
+}
+:root[data-skin="frosted"] .desktop-mist .library-unified-deck .account-history-views button {
+  border-radius: 999px;
+}
 :root[data-skin="frosted"] .desktop-mist :is(.btn, .input-field, select.history-scope) { border-radius: 999px; }
 :root[data-skin="frosted"] .desktop-mist textarea.input-field { border-radius: 14px; }
 :root[data-skin="frosted"] .desktop-mist .btn { transition: background-color .18s ease, box-shadow .18s ease, transform .18s cubic-bezier(.3, 1.5, .5, 1); }

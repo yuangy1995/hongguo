@@ -60,6 +60,7 @@ async function merge(label, files, compatible, mode = '', expected = null, reque
     return actualProbe(...args);
   };
   context.pickH264Encoder = async () => mode === 'fallback' ? 'unavailable_test_encoder' : process.env.MERGE_ENCODER || 'libx264';
+  context.pickMergeH264Encoder = context.pickH264Encoder;
   context.collectSeriesEpisodeFiles = () => ({ dir: root, ordered: files.map((file, i) => ({ path: file, vid_index: i + 1 })) });
   let finish;
   const settled = new Promise(resolve => { finish = resolve; });
