@@ -42,7 +42,7 @@ export default function useAccountLibrary() {
       }
     };
     const unsubscribe = api.onAccountUpdated?.(result => {
-      if (result?.signedIn === undefined) return;
+      if (result?.signedIn === undefined || result?.profileOnly) return;
       revision++;
       clear();
       updateAccount({ signedIn: false, ready: !result.signedIn, statusError: '' });

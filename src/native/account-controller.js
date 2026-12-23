@@ -229,6 +229,7 @@ function createAccountController({
         safeStorage,
         webRequest: webRequest,
         historyFilePath: progressSync?.historyFilePath?.(),
+        onProfileUpdated: account => send('account-updated', { signedIn: true, profileOnly: true, account }),
         onAccountExpired: () => {
           resumePositions.clear();
           clearCookies().catch(error => console.warn('[Account] 清除登录 Cookie 失败:', error.message));

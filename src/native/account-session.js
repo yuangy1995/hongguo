@@ -132,7 +132,33 @@ function isPlaceholderNickname(value) {
 function parseStoredProfile(value) {
   const id = String(value?.id || '').trim();
   if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) return null;
-  return { id, nickname: cleanText(value?.nickname) || '红果用户' };
+  const avatar = cleanCover(value?.avatar);
+  return { id, nickname: cleanText(value?.nickname) || '红果用户', ...(avatar ? { avatar } : {}) };
+}
+
+function extractAppProfile(raw) {
+  const data = raw?.data;
+  if (!data || typeof data !== 'object') return { nickname: '', avatar: '' };
+  const candidates = [
+    data.ugc_user?.base_info,
+    data.user_info?.base_info,
+    data.user_info,
+    data.profile,
+    data.author_info,
+    data,
+  ].filter(item => item && typeof item === 'object');
+  let nickname = '';
+  let avatar = '';
+  for (const obj of candidates) {
+    if (!nickname) {
+      nickname = cleanText(obj.user_name || obj.screen_name || obj.name || obj.nickname);
+    }
+    if (!avatar) {
+      avatar = cleanCover(obj.user_avatar || obj.expand_user_avatar || obj.avatar_url || obj.expand_avatar_url || obj.avatar);
+    }
+    if (nickname && avatar) break;
+  }
+  return { nickname, avatar };
 }
 
 function isDeletedHistoryRow(row) {
@@ -420,7 +446,7 @@ function localSessionStore(filePath) {
 
 function createAccountService({
   filePath, safeStorage, local = false, webRequest = defaultWebRequest, passportRequest = defaultPassportHttpRequest, identityRequest = getPlaybackDevice,
-  accountRequest = requestJson, now = Date.now, onAccountExpired = () => {}, historyFilePath,
+  accountRequest = requestJson, now = Date.now, onAccountExpired = () => {}, onProfileUpdated = () => {}, historyFilePath,
 }) {
   const sessionStore = local ? localSessionStore(filePath) : secureSessionStore({ filePath, safeStorage });
   let credentials = null;
@@ -441,6 +467,7 @@ function createAccountService({
   let smsRegionsPromise = null;
   let smsNextSendAt = 0;
   let librarySession = null;
+  let enrichedProfileKey = '';
 
   function resetLibrarySession(current = null) {
     librarySession?.controller.abort();
@@ -734,21 +761,50 @@ function createAccountService({
     }
   }
 
-  async function enrichProfileFromApp(current, token) {
-    if (!profile?.id || !isPlaceholderNickname(profile.nickname) || token !== generation || credentials !== current) return;
+  async function enrichProfileFromApp(current, token, { force = false } = {}) {
+    if (!profile?.id || token !== generation || credentials !== current) return;
+    const key = `${token}:${profile.id}`;
+    if (!force && enrichedProfileKey === key && !isPlaceholderNickname(profile.nickname) && profile.avatar) return;
+    let appName = '';
+    let appAvatar = '';
+    let fetchedAny = false;
     try {
-      const raw = await accountExtrasJson(current, '/reading/user/profile/get/v', {
-        target_user_id: profile.id,
-        user_id: profile.id,
-      }, { host: 'api5-normal-lq.fqnovel.com', preserveLargeIntegerFields: ['user_id'] });
+      const infoRaw = await accountExtrasJson(current, '/reading/user/info/v1/', {}, {
+        host: 'api5-normal-lq.fqnovel.com',
+        preserveLargeIntegerFields: ['user_id'],
+      });
       if (token !== generation || credentials !== current || !profile) return;
-      const data = raw?.data?.user_info || raw?.data?.profile || raw?.data || {};
-      const appName = cleanText(data.screen_name || data.name || data.nickname);
-      if (appName && !isPlaceholderNickname(appName)) {
-        profile = { ...profile, nickname: appName };
-        try { sessionStore.save({ ...current, profile }); } catch {}
-      }
+      const extracted = extractAppProfile(infoRaw);
+      if (extracted.nickname) appName = extracted.nickname;
+      if (extracted.avatar) appAvatar = extracted.avatar;
+      fetchedAny = true;
     } catch {}
+    if ((!appName || isPlaceholderNickname(appName) || !appAvatar) && token === generation && credentials === current && profile) {
+      try {
+        const raw = await accountExtrasJson(current, '/reading/user/profile/get/v', {
+          target_user_id: profile.id,
+          user_id: profile.id,
+        }, { host: 'api5-normal-lq.fqnovel.com', preserveLargeIntegerFields: ['user_id'] });
+        if (token !== generation || credentials !== current || !profile) return;
+        const extracted = extractAppProfile(raw);
+        if (extracted.nickname && (!appName || (isPlaceholderNickname(appName) && !isPlaceholderNickname(extracted.nickname)))) {
+          appName = extracted.nickname;
+        }
+        if (!appAvatar && extracted.avatar) appAvatar = extracted.avatar;
+        fetchedAny = true;
+      } catch {}
+    }
+    if (!fetchedAny || token !== generation || credentials !== current || !profile) return;
+    enrichedProfileKey = key;
+    const nextNickname = appName && (!isPlaceholderNickname(appName) || isPlaceholderNickname(profile.nickname))
+      ? appName
+      : profile.nickname;
+    const nextAvatar = appAvatar || profile.avatar || '';
+    if (nextNickname !== profile.nickname || nextAvatar !== (profile.avatar || '')) {
+      profile = { ...profile, nickname: nextNickname, ...(nextAvatar ? { avatar: nextAvatar } : {}) };
+      try { sessionStore.save({ ...current, profile }); } catch {}
+      try { onProfileUpdated({ ...profile }); } catch {}
+    }
   }
 
   function verifySession(current, token) {
@@ -758,11 +814,20 @@ function createAccountService({
     validation.promise = withTimeout(verify(current), 12000, '登录态验证超时').then(nextProfile => {
       if (token !== generation) return false;
       if (profile?.id !== nextProfile.id) { expireAccount(); return false; }
-      const mergedProfile = isPlaceholderNickname(nextProfile.nickname) && !isPlaceholderNickname(profile?.nickname)
-        ? { ...nextProfile, nickname: profile.nickname }
-        : nextProfile;
-      profile = mergedProfile;
+      const keepNickname = isPlaceholderNickname(nextProfile.nickname)
+        && profile?.nickname
+        && !isPlaceholderNickname(profile.nickname)
+        ? profile.nickname
+        : nextProfile.nickname;
+      const keepAvatar = nextProfile.avatar || profile?.avatar || '';
+      profile = {
+        ...nextProfile,
+        nickname: keepNickname,
+        ...(keepAvatar ? { avatar: keepAvatar } : {}),
+      };
       verifiedAt = now();
+      try { sessionStore.save({ ...current, profile }); } catch {}
+      enrichProfileFromApp(current, token).catch(() => {});
       return true;
     }).catch(error => {
       if (token === generation && isExpiredSession(error)) expireAccount();

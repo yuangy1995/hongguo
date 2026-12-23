@@ -94,6 +94,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [stageMode, setStageMode] = useState(false);
   const [lockSeries, setLockSeries] = useState(readSeriesLock);
+  const lockSeriesRef = useRef(lockSeries);
+  lockSeriesRef.current = lockSeries;
   const [chromeVisible, setChromeVisible] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -402,6 +404,11 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     }
   }, [index, playing, resolving, startItem, visibleItems]);
 
+  const handleImmersiveEpisodeEnded = useCallback(() => {
+    if (lockSeriesRef.current) return;
+    moveBy(1);
+  }, [moveBy]);
+
   const navigate = useCallback(delta => {
     if (lockSeries && playing) {
       episodeNavigatorRef.current?.(delta);
@@ -652,6 +659,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
 
   const toggleSeriesLock = () => {
     const next = !lockSeries;
+    lockSeriesRef.current = next;
     setLockSeries(next);
     try { window.localStorage.setItem(SERIES_LOCK_KEY, String(next)); } catch {}
     setNotice(t(next ? '已锁定本剧：滚轮和方向键切换上下集' : '已解锁：滚轮和方向键恢复切换短剧'));
@@ -757,6 +765,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         accountLibrary={accountLibrary} accountCheckpointRef={accountCheckpointRef}
         episodeNavigatorRef={episodeNavigatorRef}
         seriesLocked={lockSeries} onToggleSeriesLock={toggleSeriesLock}
+        onImmersiveEpisodeEnded={handleImmersiveEpisodeEnded}
         onNavigate={onNavigate} onPlaybackStateChange={setPlaybackState} onPlaybackPausedChange={handlePlaybackPausedChange}
         onPlaybackTransitionChange={handlePlaybackTransitionChange} onHoldSpeedChange={setHoldSpeedActive} />
     </div>}

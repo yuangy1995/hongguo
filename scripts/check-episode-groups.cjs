@@ -117,5 +117,110 @@ const tick = ui => video(ui).onTimeUpdate({ currentTarget: ui.media });
   assert.equal(releases.length, 1);
   assert.ok(joined.find(n => n.props?.className === 'group-cleanup-notice'));
   joined.unmount();
-  console.log('PASS grouped seek, watched-only cleanup, tail, locks, continuous playback, bounded prefetch, conversion, toggle');
+
+  // Switching to next season automatically or via prompt keeps active multi-episode grouping.
+  const season9 = '100009', season10 = '100010';
+  const makeSeasonEpisodes = (prefix, count) => Array.from({ length: count }, (_, i) => ({
+    vid_index: i + 1, vid: `${prefix}${i + 1}`, status: 'completed',
+    fileUrl: `file:///mock-${prefix}-${i + 1}.mp4`, savePath: `/mock-${prefix}-${i + 1}.mp4`,
+  }));
+  const seasonStorage = new Map([[`hongguo:episode-group:${season9}`, '10']]);
+  const autoSeason = await start({
+    seriesId: season9,
+    local: true,
+    episodeCount: 2,
+    storage: seasonStorage,
+    settings: { auto_next_season: true },
+    props: { target: { seriesId: season9, vidIndex: 2, ts: 1 } },
+    apiOverrides: {
+      getSeriesList: async () => [{ series_id: season9 }, { series_id: season10 }],
+      getSeriesEpisodes: async id => ({
+        success: true,
+        data: String(id) === season10
+          ? { series_id: season10, series_title: '第十季', total: 15, episodes: makeSeasonEpisodes('s10', 15) }
+          : { series_id: season9, series_title: '第九季', total: 2, episodes: makeSeasonEpisodes('s9', 2) },
+      }),
+      findSeriesSeasons: async () => ({
+        official: true,
+        results: [
+          { series_id: season9, series_title: '第九季', season: 9, playable: true },
+          { series_id: season10, series_title: '第十季', season: 10, playable: true },
+        ],
+      }),
+    },
+  });
+  assert.equal(controls(autoSeason).grouping.active.range, '1–2');
+  await end(autoSeason);
+  assert.equal(seasonStorage.get(`hongguo:episode-group:${season10}`), '10');
+  assert.equal(controls(autoSeason).grouping.groups.length, 2);
+  assert.equal(controls(autoSeason).grouping.active.range, '1–10');
+  autoSeason.unmount();
+
+  const promptStorage = new Map([[`hongguo:episode-group:${season9}`, '6']]);
+  const promptedSeason = await start({
+    seriesId: season9,
+    local: true,
+    episodeCount: 2,
+    storage: promptStorage,
+    settings: { auto_next_season: false },
+    props: { target: { seriesId: season9, vidIndex: 2, ts: 1 } },
+    apiOverrides: {
+      getSeriesList: async () => [{ series_id: season9 }, { series_id: season10 }],
+      getSeriesEpisodes: async id => ({
+        success: true,
+        data: String(id) === season10
+          ? { series_id: season10, series_title: '第十季', total: 15, episodes: makeSeasonEpisodes('s10', 15) }
+          : { series_id: season9, series_title: '第九季', total: 2, episodes: makeSeasonEpisodes('s9', 2) },
+      }),
+      findSeriesSeasons: async () => ({
+        official: true,
+        results: [
+          { series_id: season9, series_title: '第九季', season: 9, playable: true },
+          { series_id: season10, series_title: '第十季', season: 10, playable: true },
+        ],
+      }),
+    },
+  });
+  await end(promptedSeason);
+  promptedSeason.button('播放下一季').props.onClick();
+  await promptedSeason.flush();
+  promptedSeason.metadata();
+  await promptedSeason.flush();
+  assert.equal(promptStorage.get(`hongguo:episode-group:${season10}`), '6');
+  assert.equal(controls(promptedSeason).grouping.groups.length, 3);
+  assert.equal(controls(promptedSeason).grouping.active.range, '1–6');
+  promptedSeason.unmount();
+
+  const offSeasonStorage = new Map();
+  const offSeason = await start({
+    seriesId: season9,
+    local: true,
+    episodeCount: 2,
+    storage: offSeasonStorage,
+    settings: { auto_next_season: true },
+    props: { target: { seriesId: season9, vidIndex: 2, ts: 1 } },
+    apiOverrides: {
+      getSeriesList: async () => [{ series_id: season9 }, { series_id: season10 }],
+      getSeriesEpisodes: async id => ({
+        success: true,
+        data: String(id) === season10
+          ? { series_id: season10, series_title: '第十季', total: 15, episodes: makeSeasonEpisodes('s10', 15) }
+          : { series_id: season9, series_title: '第九季', total: 2, episodes: makeSeasonEpisodes('s9', 2) },
+      }),
+      findSeriesSeasons: async () => ({
+        official: true,
+        results: [
+          { series_id: season9, series_title: '第九季', season: 9, playable: true },
+          { series_id: season10, series_title: '第十季', season: 10, playable: true },
+        ],
+      }),
+    },
+  });
+  assert.equal(controls(offSeason).grouping, null);
+  await end(offSeason);
+  assert.equal(offSeasonStorage.get(`hongguo:episode-group:${season10}`), undefined);
+  assert.equal(controls(offSeason).grouping, null);
+  offSeason.unmount();
+
+  console.log('PASS grouped seek, watched-only cleanup, tail, locks, continuous playback, bounded prefetch, conversion, toggle, season carry-over');
 })().catch(e => { console.error(e); process.exitCode = 1; });

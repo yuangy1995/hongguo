@@ -6,7 +6,8 @@
 .account-profile { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .account-profile .account-page-actions { margin: 0; }
 .account-identity { display: flex; align-items: center; gap: 12px; }
-.account-avatar { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.account-avatar { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; overflow: hidden; background: var(--accent-soft); color: var(--accent); }
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .account-identity strong { display: block; font-size: 17px; }
 .account-identity p, .account-login-copy p, .account-page-status { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; }
 .account-page-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
@@ -70,6 +71,7 @@
 .sidebar-account-status { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-secondary); }
 .sidebar-account-status > div { min-width: 0; overflow-wrap: anywhere; }
 .sidebar-account-status svg { flex-shrink: 0; }
+.sidebar-account-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
 .sidebar-account-status strong, .sidebar-account-status small { display: block; }
 .sidebar-account-status strong { font-size: 12px; color: var(--text-primary); }
 .sidebar-account-status small { font-size: 11px; line-height: 1.45; }

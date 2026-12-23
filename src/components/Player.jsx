@@ -69,7 +69,13 @@ function probeCompatCache(state, seriesId, episode, quality) {
  *  - 「边下边看」：下一集若还在下载，显示等待态并轮询，下完自动接上
  *  - 断点续播：按 series_id 记住看到第几集、第几秒
  */
-function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accountCheckpointRef, accountLibrary, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock }) {
+function sameMediaUrl(a, b) {
+  if (!a || !b) return true;
+  if (a === b) return true;
+  try { return new URL(a).href === new URL(b).href; } catch { return false; }
+}
+
+function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accountCheckpointRef, accountLibrary, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
   useLanguage();
   const playbackGpu = usePlaybackGpuState();
   const playbackGpuRef = useRef(playbackGpu);
@@ -281,7 +287,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const lastActiveRef = useRef(active);
   const lastSavedRef = useRef(0);
   const stateRef = useRef({ currentIndex, autoNext, activeSeriesId });
-  stateRef.current = { currentIndex, autoNext, autoNextSeason, activeSeriesId, seriesList, waitingFor, downloadQuality, onlineQuality, qualityLoading, detail, bgCompatTranscode, softwareDecode, cacheNext };
+  stateRef.current = { currentIndex, autoNext, autoNextSeason, activeSeriesId, seriesList, waitingFor, downloadQuality, onlineQuality, qualityLoading, detail, bgCompatTranscode, softwareDecode, cacheNext, immersive, seriesLocked };
   const selectedSeriesRef = useRef('');
   const mountedRef = useRef(true);
   const selectionVersion = useRef(0);
@@ -1024,6 +1030,18 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       return Number.isSafeInteger(n) && n >= 2 ? n : 0;
     } catch { return 0; }
   }, [groupKey, groupRevision, immersive, activeSeriesId]);
+  stateRef.current.groupSize = groupSize;
+  const inheritSeasonGrouping = useCallback((targetSeriesId) => {
+    const currentSize = stateRef.current.groupSize;
+    if (!targetSeriesId || !Number.isSafeInteger(currentSize) || currentSize < 2) return;
+    try {
+      const nextKey = 'hongguo:episode-group:' + targetSeriesId;
+      const existing = Number(window.localStorage.getItem(nextKey));
+      if (!Number.isSafeInteger(existing) || existing < 2) {
+        window.localStorage.setItem(nextKey, String(currentSize));
+      }
+    } catch {}
+  }, []);
   const draftSize = groupEdit?.key === groupKey ? groupEdit.value : String(groupSize || 10);
   const validSize = /^\d+$/.test(draftSize) && Number.isSafeInteger(Number(draftSize)) && Number(draftSize) >= 2;
   const grouping = useMemo(() => episodeGroups(episodes, groupSize, currentIndex), [episodes, groupSize, currentIndex]);
@@ -1840,7 +1858,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   // 找下一集（按集号顺序）
   const findNext = useCallback(
     (fromIndex) => {
-      const idx = episodes.findIndex((e) => e.vid_index === fromIndex);
+      const idx = episodes.findIndex((e) => Number(e.vid_index) === Number(fromIndex));
       if (idx === -1 || idx + 1 >= episodes.length) return null;
       return episodes.slice(idx + 1).find((ep) => !ep.locked) || null;
     },
@@ -1848,7 +1866,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   );
   const findPrev = useCallback(
     (fromIndex) => {
-      const idx = episodes.findIndex((e) => e.vid_index === fromIndex);
+      const idx = episodes.findIndex((e) => Number(e.vid_index) === Number(fromIndex));
       if (idx <= 0) return null;
       return episodes.slice(0, idx).reverse().find((ep) => !ep.locked) || null;
     },
@@ -1859,8 +1877,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const prevSelection = grouping ? () => grouping.previous : findPrev;
   const nextForPlayback = useCallback(index => {
     const next = findNext(index);
-    return stateRef.current.autoNext || group?.playable.includes(next) ? next : null;
-  }, [findNext, group]);
+    return (immersive || stateRef.current.autoNext) || group?.playable.includes(next) ? next : null;
+  }, [findNext, group, immersive]);
   const seekInGroup = (ep, fraction) => {
     if (!group?.playable.includes(ep)) return;
     const video = videoRef.current;
@@ -2148,7 +2166,13 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     const endedIdentity = `${String(stateRef.current.activeSeriesId)}:${stateRef.current.currentIndex}`;
     if (completionHandledRef.current === endedIdentity) return;
     completionHandledRef.current = endedIdentity;
-    const { currentIndex: ci, autoNext: an, autoNextSeason: ans, activeSeriesId: sid } = stateRef.current;
+    const { currentIndex: ci, autoNext: an, autoNextSeason: ans, activeSeriesId: sid, immersive: isImmersive, seriesLocked: isSeriesLocked } = stateRef.current;
+    if (isImmersive && !isSeriesLocked && typeof onImmersiveEpisodeEnded === 'function') {
+      automaticTransitionRef.current = true;
+      persistPosition(true, true);
+      onImmersiveEpisodeEnded();
+      return;
+    }
     const episodeId = loadedMediaRef.current?.episodeId;
     const sleepResult = consumeSleepTimerEpisode(sleepTimerRef.current);
     if (sleepResult.nextState !== sleepTimerRef.current) {
@@ -2204,7 +2228,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         setPlaybackRequested(false);
         pendingSeekRef.current = 0;
       }
-      if (ans && an && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
+      if (!isImmersive && ans && an && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
         const expectedSelection = selectionVersion.current;
         (async () => {
           try {
@@ -2223,6 +2247,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               }
               const nextTitle = candidate.series_title || t('第 {0} 季', [candidate.season]);
               showToast(`本季已播完，自动续播下一季：${nextTitle}`);
+              inheritSeasonGrouping(candidate.series_id);
               switchSeriesRef.current?.(candidate.series_id, 1, false, true);
               if (!known) loadSeriesList().catch(() => {});
               return;
@@ -2237,7 +2262,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           }
           showToast(episodes.some(ep => ep.locked) ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
         })();
-      } else if (!ans && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
+      } else if (!isImmersive && !ans && /^[1-9]\d{5,29}$/.test(String(sid)) && typeof window.electronAPI.findSeriesSeasons === 'function') {
         const expectedSelection = selectionVersion.current;
         (async () => {
           try {
@@ -2261,7 +2286,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           }
           if (an) showToast(episodes.some(ep => ep.locked) ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
         })();
-      } else if (an) {
+      } else if (an || (isImmersive && isSeriesLocked)) {
         showToast(episodes.some(ep => ep.locked) ? '已播完可播放集数，其余集数需在来源平台解锁' : '已经是最后一集');
       }
     }
@@ -2295,7 +2320,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         if (mountedRef.current && cache?.success) setCompatCache({ files: cache.files, bytes: cache.bytes });
       }).catch(() => {});
     }
-  }, [nextForPlayback, group, groupIdentity, disposeMovie, goToEpisode, showToast, autoDelete, episodes, refreshCacheInfo, loadDetail, loadSeriesList, persistPosition, holdVideoFrame, resetPlayback, releaseOnline]);
+  }, [nextForPlayback, group, groupIdentity, disposeMovie, goToEpisode, showToast, autoDelete, episodes, refreshCacheInfo, loadDetail, loadSeriesList, persistPosition, holdVideoFrame, resetPlayback, releaseOnline, inheritSeasonGrouping, onImmersiveEpisodeEnded]);
 
   const playPromptedNextSeason = useCallback(async () => {
     const targetSeason = nextSeasonPrompt;
@@ -2317,9 +2342,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         return;
       }
     }
+    inheritSeasonGrouping(targetSeason.series_id);
     switchSeriesRef.current?.(targetSeason.series_id, 1, false, true);
     if (!known) loadSeriesList().catch(() => {});
-  }, [nextSeasonPrompt, loadSeriesList, showToast]);
+  }, [nextSeasonPrompt, loadSeriesList, showToast, inheritSeasonGrouping]);
 
   const changeSleepTimer = useCallback((mode) => {
     const next = createSleepTimerState(mode, Date.now());
@@ -2500,7 +2526,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const handleMetadata = (event) => {
     const v = event.currentTarget;
     if (!canPlay || playbackVersion !== mediaVersion.current || v !== videoRef.current || !current || current.locked) return;
-    if (v.currentSrc && v.currentSrc !== videoSrc) return;
+    if (!sameMediaUrl(v.currentSrc, videoSrc)) return;
     // Software decoding streams emit only loadedmetadata while paused (no MediaStream is attached
     // before play), so onCanPlay never fires and the buffering overlay would block clicks.
     if (softwareStream) setMediaBuffering(false);
@@ -2674,7 +2700,12 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         const episode = action.id === 'previous' ? prevFinder(index) : nextFinder(index);
         if (episode) { switchEpisode(episode.vid_index); setAutoAdvancing(true); }
         else notifyToast(action.id === 'previous' ? '已经是第一集' : '已经是最后一集');
-      } else if (action.id === 'autoNext') setAutoNext(!nextEnabled);
+      } else if (action.id === 'autoNext') {
+        if (stateRef.current.immersive) return;
+        const next = !nextEnabled;
+        setAutoNext(next);
+        notifyToast(next ? '已开启自动连播' : '已关闭自动连播');
+      }
       else if (action.id === 'fullscreen') toggleStageFullscreen();
       else applyRate(adjustPlaybackRate(playbackRateRef.current, action.id, activeShortcuts.speedStep));
     };
@@ -3585,6 +3616,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
             <span className="player-stat">{t(`已下载 ${playableCount} / ${episodes.length || 0} 集`)}</span>
             <SeasonPicker seriesId={activeSeriesId} active={active && !actionsHidden} seriesList={seriesList} accountLibrary={accountLibrary}
               onSwitch={(id, newlyRegistered) => {
+                inheritSeasonGrouping(id);
                 switchSeries(id, 0, true);
                 if (newlyRegistered) loadSeriesList().catch(() => {});
               }} />
@@ -3849,11 +3881,13 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
             onTimeUpdate={prepareNextEpisode}
             onSeeking={() => { if (loadedMediaRef.current?.clip) loadedMediaRef.current.jumping = true; }}
             onSeeked={event => {
+              if (!event.currentTarget?.ended) completionHandledRef.current = '';
               syncMovieChapter(event.currentTarget, true);
               if (loadedMediaRef.current) loadedMediaRef.current.jumping = false;
               persistPosition(true);
             }}
             onPlay={(event) => {
+              if (!event.currentTarget?.ended) completionHandledRef.current = '';
               onPlaybackPausedChange?.(false);
               const media = loadedMediaRef.current;
               if (bossHiddenRef.current || !activeRef.current || !canPlay || playbackVersion !== mediaVersion.current || !media || media.version !== mediaVersion.current || media.element !== event.currentTarget) {
@@ -3888,17 +3922,13 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               setMediaPlaying(false);
               const video = event?.currentTarget || videoRef.current;
               const loaded = loadedMediaRef.current;
-              if (!video && !loaded) {
-                if (activeRef.current && canPlay && playbackVersion === mediaVersion.current) handleEnded();
-                return;
-              }
-              if (!activeRef.current || !loaded || (video && loaded.element !== video)
+              if (!activeRef.current || !canPlay || playbackVersion !== mediaVersion.current) return;
+              if (video && videoRef.current && video !== videoRef.current) return;
+              if (loaded && ((video && loaded.element !== video)
                 || loaded.version !== mediaVersion.current
-                || (video && (
-                  String(loaded.seriesId) !== String(stateRef.current.activeSeriesId)
-                  || loaded.vidIndex !== stateRef.current.currentIndex
-                  || (video.currentSrc && videoSrc && video.currentSrc !== videoSrc)
-                ))) return;
+                || String(loaded.seriesId) !== String(stateRef.current.activeSeriesId)
+                || Number(loaded.vidIndex) !== Number(stateRef.current.currentIndex))) return;
+              if (video && !sameMediaUrl(video.currentSrc, videoSrc)) return;
               handleEnded();
             }}
             onPause={(event) => {
@@ -3906,21 +3936,24 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               persistPosition(true, false, !loadedMediaRef.current?.closing);
               const loaded = loadedMediaRef.current;
               const video = event?.currentTarget || videoRef.current;
-              if (video?.ended && activeRef.current && loaded?.element === video
-                && loaded.version === mediaVersion.current
-                && String(loaded.seriesId) === String(stateRef.current.activeSeriesId)
-                && loaded.vidIndex === stateRef.current.currentIndex) {
-                const version = loaded.version;
-                const sid = String(loaded.seriesId);
-                const idx = loaded.vidIndex;
+              if (video?.ended && activeRef.current && canPlay && playbackVersion === mediaVersion.current
+                && (!videoRef.current || video === videoRef.current)
+                && sameMediaUrl(video.currentSrc, videoSrc)
+                && (!loaded || (loaded.element === video
+                  && loaded.version === mediaVersion.current
+                  && String(loaded.seriesId) === String(stateRef.current.activeSeriesId)
+                  && Number(loaded.vidIndex) === Number(stateRef.current.currentIndex)))) {
+                const version = mediaVersion.current;
+                const sid = String(stateRef.current.activeSeriesId);
+                const idx = Number(stateRef.current.currentIndex);
                 clearTimeout(endedFallbackTimerRef.current);
                 endedFallbackTimerRef.current = setTimeout(() => {
                   endedFallbackTimerRef.current = null;
                   const cur = loadedMediaRef.current;
-                  if (activeRef.current && video.ended && cur?.element === video
-                    && cur.version === version && mediaVersion.current === version
+                  if (activeRef.current && video.ended && mediaVersion.current === version
                     && String(stateRef.current.activeSeriesId) === sid
-                    && stateRef.current.currentIndex === idx) {
+                    && Number(stateRef.current.currentIndex) === idx
+                    && (!cur || (cur.element === video && cur.version === version))) {
                     handleEnded();
                   }
                 }, 80);

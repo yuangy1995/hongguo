@@ -212,6 +212,9 @@ export default function SourcePackSettings() {
           <span className="source-order-copy">
             <strong>{label}</strong>
             <small>{unavailable ? t('当前环境未内置或未启用 SDK；置顶会先失败一次再继续回退') : t(sourceDetails[id]?.[1] || '')}</small>
+            {probe?.status === 'fail' && probe.error && (
+              <small className="source-order-probe-error" role="status">{t(probe.error)}</small>
+            )}
             {unavailable && <span className="source-order-unavailable">{t('当前不可用')}</span>}
           </span>
           {isDisabled && <span className="source-order-disabled-tag">{t("已禁用")}</span>}

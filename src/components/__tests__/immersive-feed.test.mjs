@@ -269,3 +269,124 @@ test('switching tabs while resolving aborts the in-flight play request without d
   assert.match(nodeText(byClass('immersive-title-row')), /榜单第 1 名/, 'a pinned search result does not shift real rankings');
   cleanups.forEach(fn => fn?.());
 });
+
+test('locking current series in ImmersiveFeed blocks onImmersiveEpisodeEnded from switching dramas', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const vm = await import('node:vm');
+  const { fileURLToPath } = await import('node:url');
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { transformSync } = require('esbuild');
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const componentPath = path.join(dir, '../ImmersiveFeed.jsx');
+  const code = transformSync(fs.readFileSync(componentPath, 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
+
+  const slots = [];
+  const effects = [];
+  const cleanups = [];
+  let cursor = 0;
+  let tree = null;
+  const changed = (old, deps) => !old || deps.some((value, i) => !Object.is(value, old[i]));
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    useState: initial => {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
+      return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+    },
+    useRef: initial => { const i = cursor++; return slots[i] ||= { current: initial }; },
+    useMemo: (fn, deps) => { const i = cursor++; if (!slots[i] || changed(slots[i].deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
+    useCallback: (fn, deps) => react.useMemo(() => fn, deps),
+    useEffect: (fn, deps) => { const i = cursor++; if (changed(slots[i], deps)) { slots[i] = deps; effects.push(() => { cleanups[i]?.(); cleanups[i] = fn(); }); } },
+  };
+
+  const PlayerStub = () => null;
+  const playCalls = [];
+  const storage = new Map();
+  const windowStub = {
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+    addEventListener() {},
+    removeEventListener() {},
+    electronAPI: {
+      browseList: async () => ({
+        success: true,
+        hasMore: false,
+        results: [
+          { series_id: '100001', series_title: '第一部', episode_count: 10 },
+          { series_id: '100002', series_title: '第二部', episode_count: 12 },
+        ],
+      }),
+      getPublicDetails: async () => ({ success: true, reviews: { items: [], total: 0 } }),
+    },
+  };
+  const iconStub = new Proxy({}, { get: () => () => null });
+  const mod = { exports: {} };
+  vm.runInNewContext(code, {
+    module: mod,
+    exports: mod.exports,
+    require: id => {
+      if (id === 'react') return react;
+      if (id === '../i18n') return { getLanguage: () => 'zh-CN', t: value => value, useLanguage() {} };
+      if (id === './Player') return { __esModule: true, default: PlayerStub };
+      if (id === './useMediaSources') return { __esModule: true, default: () => ({ revision: 1 }) };
+      if (id === '../localLibrary') return { readLocalLibrary: () => ({ items: [] }), saveLocalSeries: () => ({ items: [] }), subscribeLocalLibrary: () => () => {} };
+      if (id === './feedCache.mjs') return { feedCacheKey: (...parts) => parts.join(':'), readFeedCache: () => null, writeFeedCache() {} };
+      if (id === './randomDramaModel.mjs') return {
+        waitForRequest: promise => promise,
+        playRecommendedDrama: async (_api, item) => {
+          playCalls.push(item.series_id);
+          return { seriesId: item.series_id, vidIndex: 1, ts: playCalls.length };
+        },
+      };
+      if (id === './immersiveFeedModel.mjs') return {
+        filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex, wheelFeedAction,
+      };
+      if (id === './tasteFilter.mjs') return { applyTasteFilter: items => items };
+      if (id === './icons') return iconStub;
+      if (id === './ImmersiveFeed.css') return {};
+      return {};
+    },
+    window: windowStub,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    console,
+  });
+
+  const ImmersiveFeed = mod.exports.default;
+  const targets = [];
+  const findPlayer = node => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.type === PlayerStub) return node.props;
+    for (const child of node.children || []) {
+      const hit = findPlayer(child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  let playerProps = null;
+  const render = () => {
+    cursor = 0;
+    tree = ImmersiveFeed({ active: true, target: targets.at(-1) || null, onNavigate() {}, onTargetChange: next => targets.push(next) });
+    playerProps = findPlayer(tree);
+    while (effects.length) effects.shift()();
+  };
+  const flush = async () => { for (let i = 0; i < 8; i++) { await Promise.resolve(); render(); } };
+  await flush();
+  assert.ok(playerProps, 'Player must be rendered');
+  assert.equal(playCalls.length, 1);
+
+  playerProps.onToggleSeriesLock();
+  playerProps.onImmersiveEpisodeEnded();
+  await flush();
+  assert.equal(playCalls.length, 1, 'locked series must never switch to the next drama on episode end');
+  assert.equal(playerProps.seriesLocked, true);
+
+  playerProps.onToggleSeriesLock();
+  await flush();
+  playerProps.onImmersiveEpisodeEnded();
+  await flush();
+  assert.equal(playCalls.length, 2, 'unlocked series advances to the next drama on episode end');
+  cleanups.forEach(fn => fn?.());
+});

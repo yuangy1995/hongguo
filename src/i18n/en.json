@@ -2173,5 +2173,7 @@
   "当前大集 · 原集": "Current group · Episodes",
   "下一大集": "Next group",
   "下载编码统一同时运行的转码任务数（更改立即生效）。默认 1 个避免占用过高；配置较高可调至 2~4。": "Concurrent codec-unification transcode jobs (takes effect immediately). Default is 1 to keep load low; faster machines can use 2–4.",
-  "正在合成连续音画…": "Preparing seamless group playback…"
+  "正在合成连续音画…": "Preparing seamless group playback…",
+  "已开启自动连播": "Auto-play next enabled",
+  "已关闭自动连播": "Auto-play next disabled"
 }

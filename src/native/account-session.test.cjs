@@ -312,7 +312,8 @@ test('concurrent history refreshes share pagination and a looping page does not 
       webRequest: async () => webPayload({ user_id_str: '42', name: '测试账号' }),
       identityRequest: async () => ({ device_id: '7000000000000000001', iid: '7000000000000000002', cdid: '00000000-0000-4000-8000-000000000003' }),
       accountRequest: async url => {
-        const { searchParams } = new URL(url);
+        const { pathname, searchParams } = new URL(url);
+        if (pathname.startsWith('/reading/user/')) return { code: 0, data: {} };
         const offset = searchParams.get('offset');
         offsets.push(offset);
         assert.equal(searchParams.get('limit'), '0');
@@ -919,4 +920,68 @@ test('refreshHistory enriches placeholder nickname from App profile', async () =
     assert.equal(refreshed.account.nickname, '果友真名');
     assert.deepEqual(refreshed.results.map(r => r.series_id), ['2001']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('enrichProfileFromApp reads /reading/user/info/v1/ and falls back to ugc_user.base_info with avatar and onProfileUpdated', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-profile-info-'));
+  const updates = [];
+  try {
+    const service = createAccountService({
+      filePath: path.join(root, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      onProfileUpdated: account => updates.push(account),
+      accountRequest: async (url) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [], has_more: false } };
+        if (url.includes('/reading/user/info/v1/')) {
+          return {
+            code: 0,
+            data: {
+              user_name: '真实果友',
+              expand_avatar_url: 'https://p3-reading.byteimg.com/img/tos-cn-i-0000/avatar~tplv-obj.image',
+            },
+          };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const refreshed = await service.history({ refresh: true });
+    assert.equal(refreshed.account.nickname, '真实果友');
+    assert.equal(refreshed.account.avatar, 'https://p3-reading.byteimg.com/img/tos-cn-i-0000/avatar~tplv-obj.image');
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].avatar, refreshed.account.avatar);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+
+  const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-profile-ugc-'));
+  try {
+    const service = createAccountService({
+      filePath: path.join(root2, 'session.bin'), safeStorage: fakeEncryption(),
+      webRequest: async () => webPayload({ user_id_str: '42', name: '用户2827905767718' }),
+      identityRequest: async () => ({ device_id: '1', iid: '2', cdid: '00000000-0000-4000-8000-000000000003' }),
+      accountRequest: async (url) => {
+        if (url.includes('/read_history/list/')) return { code: 0, data: { data_list: [], has_more: false } };
+        if (url.includes('/reading/user/info/v1/')) return { code: 0, data: {} };
+        if (url.includes('/reading/user/profile/get/v')) {
+          return {
+            code: 0,
+            data: {
+              ugc_user: {
+                user_id: '42',
+                base_info: {
+                  user_name: '真实果友二',
+                  user_avatar: 'https://p26.douyinpic.com/aweme/avatar.jpeg',
+                },
+              },
+            },
+          };
+        }
+        throw new Error(`Unexpected account request: ${url}`);
+      },
+    });
+    await service.completeWebLogin('sessionid=fixture');
+    const refreshed = await service.history({ refresh: true });
+    assert.equal(refreshed.account.nickname, '真实果友二');
+    assert.equal(refreshed.account.avatar, 'https://p26.douyinpic.com/aweme/avatar.jpeg');
+  } finally { fs.rmSync(root2, { recursive: true, force: true }); }
 });

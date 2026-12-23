@@ -405,6 +405,7 @@ export default function AccountManagement({ loginDialog = true }) {
 export function AccountSidebar({ onCheckpoint }) {
   useLanguage();
   const [account, setAccount] = useState(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -464,6 +465,10 @@ export function AccountSidebar({ onCheckpoint }) {
     };
     void read();
     const unsubscribe = window.electronAPI.onAccountUpdated?.(result => {
+      if (result?.profileOnly && result.account) {
+        setAccount(prev => prev ? { ...prev, signedIn: true, account: result.account } : prev);
+        return;
+      }
       if (result?.signedIn) setOpen(false);
       if (result?.error) setFeedback(result.error);
       if (result?.storageWarning) setFeedback(result.storageWarning);
@@ -471,6 +476,9 @@ export function AccountSidebar({ onCheckpoint }) {
     });
     return () => { request.current++; msgRequest.current++; unsubscribe?.(); };
   }, []);
+
+  const avatar = account?.account?.avatar || '';
+  useEffect(() => { setAvatarFailed(false); }, [avatar, account?.account?.id]);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -528,7 +536,9 @@ export function AccountSidebar({ onCheckpoint }) {
   return <div className="sidebar-account" data-auth-state={authState}>
     <div className="sidebar-account-status" role="status" aria-label={t(statusHint)} title={t(statusHint)}>
       <span className="sidebar-account-avatar" aria-hidden="true">
-        <User size={16} />
+        {avatar && !avatarFailed
+          ? <img src={avatar} alt="" referrerPolicy="no-referrer" onError={() => setAvatarFailed(true)} />
+          : <User size={16} />}
         {account?.signedIn && <span className="sidebar-account-badge sidebar-account-badge-valid"><Check size={9} /></span>}
         {account?.expired && <span className="sidebar-account-badge sidebar-account-badge-expired"><AlertCircle size={9} /></span>}
       </span>

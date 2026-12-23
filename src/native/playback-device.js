@@ -8,7 +8,15 @@ const crypto = require('node:crypto');
 const { gzipSync } = require('node:zlib');
 const { abortError, throwIfAborted, boundedSignal, networkFailure, withAbort, createAbortController } = require('./request-signal');
 
-const REGISTER_URL = 'https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
+const REGISTER_PATH = '/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
+const REGISTER_HOSTS = Object.freeze([
+    'log5-applog-lf.fqnovel.com',
+    'log5-applog-lq.fqnovel.com',
+    'log5-applog-hl.fqnovel.com',
+    'log3-applog-lf.fqnovel.com',
+    'log.snssdk.com',
+]);
+const REGISTER_URL = `https://${REGISTER_HOSTS[0]}${REGISTER_PATH}`;
 const KDF_SALT = Buffer.from('4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58', 'hex');
 const DEVICE_PROFILES = Object.freeze([
     Object.freeze({ id: 'redmi-25053rt47c', device_model: '25053RT47C', device_brand: 'Redmi', device_manufacturer: 'Redmi', os_version: '16', os_api: 36, density_dpi: 520, resolution: '1280x2772', rom: 'eng.root.20231116.160340', rom_version: 'W528JS release-keys', build_id: 'BP2A.250605.031.A3' }),
@@ -39,6 +47,7 @@ const DEVICE_PROFILES = Object.freeze([
     Object.freeze({ id: 'motorola-xt2401-2', device_model: 'XT2401-2', device_brand: 'motorola', device_manufacturer: 'motorola', os_version: '14', os_api: 34, density_dpi: 480, resolution: '1220x2712', rom: 'U1UV34.33-42-5', rom_version: 'U1UV34.33-42-5 release-keys', build_id: 'U1UV34.33-42-5' }),
 ]);
 let profileCursor = 0;
+let registerHostCursor = 0;
 let autoRotateProfile = true;
 const profileChangeListeners = new Set();
 const identityProfiles = new WeakMap();
@@ -97,6 +106,7 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
         code: 'DEVICE_REGISTRATION_FAILED', registrationFailure: lastRegistrationFailure,
         ...(lastNetworkFailure ? { networkFailure: lastNetworkFailure } : {}),
     });
+    const requestDeadline = Date.now() + 8000;
     const request = boundedSignal(signal, 8000);
     try {
             throwIfAborted(request.signal);
@@ -128,18 +138,55 @@ async function registerPlaybackDevice(requestJson, { signal } = {}) {
             const cipher = crypto.createCipheriv('aes-128-cbc', derived.subarray(0, 16), derived.subarray(16, 32));
             const plaintext = Buffer.concat([crypto.createHash('sha512').update(compressed).digest(), compressed]);
             const data = Buffer.concat([Buffer.from('746305100000', 'hex'), random, cipher.update(plaintext), cipher.final()]);
-            const response = await requestJson(REGISTER_URL, {
-                method: 'POST',
-                headers: {
-                    'User-Agent': `com.phoenix.read/72232 (Linux; U; Android ${profile.os_version}; zh_CN; ${profile.device_model}; Build/${profile.build_id})`,
-                    Accept: 'application/json', 'Content-Type': 'application/octet-stream;tt-data=a',
-                    'log-encode-type': 'gzip', 'x-ss-dp': '8662', 'x-ss-req-ticket': String(now),
-                    'x-vc-bdturing-sdk-version': '4.0.3.cn', lc: '101', 'sdk-version': '2',
-                    'passport-sdk-version': '5051452', 'x-neptune': '-8|50:51:59:30:40:47:49:39',
-                    'x-ss-stub': crypto.createHash('md5').update(data).digest('hex').toUpperCase(),
-                },
-                data,
-            }, Date.now() + 8000, request.signal);
+            const requestHeaders = {
+                'User-Agent': `com.phoenix.read/72232 (Linux; U; Android ${profile.os_version}; zh_CN; ${profile.device_model}; Build/${profile.build_id})`,
+                Accept: 'application/json', 'Content-Type': 'application/octet-stream;tt-data=a',
+                'log-encode-type': 'gzip', 'x-ss-dp': '8662', 'x-ss-req-ticket': String(now),
+                'x-vc-bdturing-sdk-version': '4.0.3.cn', lc: '101', 'sdk-version': '2',
+                'passport-sdk-version': '5051452', 'x-neptune': '-8|50:51:59:30:40:47:49:39',
+                'x-ss-stub': crypto.createHash('md5').update(data).digest('hex').toUpperCase(),
+            };
+            const isRetryableHostFailure = (err) => {
+                if (!err || request.signal.aborted || err.code === 'ERR_CANCELED') return false;
+                if (['ECONNABORTED', 'ETIMEDOUT'].includes(err.code)) return true;
+                const status = Number(err.status);
+                if (status === 403 || (status >= 500 && status <= 599)) return true;
+                return Boolean(networkFailure(err.code)) || err.code === 'ERR_NETWORK';
+            };
+            let response;
+            let lastHostError;
+            for (let offset = 0; offset < REGISTER_HOSTS.length; offset += 1) {
+                throwIfAborted(request.signal);
+                const remaining = requestDeadline - Date.now();
+                if (remaining <= 0) {
+                    throw Object.assign(new Error('Host registration timed out'), { code: 'ETIMEDOUT' });
+                }
+                const hostIndex = (registerHostCursor + offset) % REGISTER_HOSTS.length;
+                const endpointUrl = `https://${REGISTER_HOSTS[hostIndex]}${REGISTER_PATH}`;
+                const hostBudgetMs = offset + 1 < REGISTER_HOSTS.length ? Math.min(2500, remaining) : remaining;
+                const hostBudget = boundedSignal(request.signal, hostBudgetMs);
+                try {
+                    response = await requestJson(endpointUrl, {
+                        method: 'POST',
+                        headers: requestHeaders,
+                        data,
+                    }, Date.now() + hostBudgetMs, hostBudget.signal);
+                    registerHostCursor = hostIndex;
+                    lastHostError = undefined;
+                    break;
+                } catch (hostError) {
+                    const normalizedError = (!request.signal.aborted && hostBudget.signal.aborted)
+                        ? Object.assign(new Error('Host registration timed out'), { code: 'ETIMEDOUT' })
+                        : hostError;
+                    lastHostError = normalizedError;
+                    if (offset + 1 >= REGISTER_HOSTS.length || !isRetryableHostFailure(normalizedError)) {
+                        throw normalizedError;
+                    }
+                } finally {
+                    hostBudget.dispose();
+                }
+            }
+            if (lastHostError) throw lastHostError;
             throwIfAborted(request.signal);
             const device_id = responseId(response, 'device_id');
             const iid = responseId(response, 'install_id');
