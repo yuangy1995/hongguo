@@ -126,6 +126,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const [seriesFilter, setSeriesFilter] = useState('');
   const [orderVersion, setOrderVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
+  const [deleteError, setDeleteError] = useState(null);
   const [statusModal, setStatusModal] = useState(null);
   const [statusModalPage, setStatusModalPage] = useState(1);
   const [seriesModalKey, setSeriesModalKey] = useState(null);
@@ -144,6 +145,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);
   const usageNoticeRef = useRef(null);
+  const deletingRef = useRef(false);
   const mergeRequestRef = useRef(false);
   const mergeDialogGenerationRef = useRef(0);
   const seriesDetailReqRef = useRef(0);
@@ -315,7 +317,7 @@ function DownloadManager({ onNavigate, active = true }) {
   const showToast = useCallback((text, type = 'success') => {
     setToast({ text, type });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = setTimeout(() => setToast(null), type === 'error' ? 6000 : 3200);
   }, []);
 
   useEffect(() => () => {
@@ -448,6 +450,34 @@ function DownloadManager({ onNavigate, active = true }) {
     return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + u[i];
   };
 
+  const runDeleteTasks = async (ids, deleteFiles) => {
+    const targetIds = (ids || []).filter(Boolean);
+    if (deletingRef.current || !targetIds.length) return;
+    deletingRef.current = true;
+    try {
+      const res = await window.electronAPI.deleteTasksWithFiles(targetIds, deleteFiles);
+      await Promise.all([refresh(), loadSeriesList()]);
+      if (!res?.success) {
+        const progress = Number.isFinite(res?.count) && Number.isFinite(res?.freed)
+          ? `已移除 ${res.count} 个任务记录，已释放 ${fmtSize(res.freed)}；` : '';
+        const message = progress + (res?.error || '删除失败，请重试');
+        setDeleteError({ message, ids: targetIds, canKeepFiles: Boolean(deleteFiles) });
+        showToast(message, 'error');
+        return;
+      }
+      setDeleteError(null);
+      showToast(deleteFiles
+        ? `已删除 ${res.count} 个任务，释放 ${fmtSize(res.freed)}`
+        : `已删除 ${res.count} 个任务记录（本地文件已保留）`);
+    } catch (error) {
+      const message = error.message || '删除失败，请重试';
+      setDeleteError({ message, ids: targetIds, canKeepFiles: Boolean(deleteFiles) });
+      showToast(message, 'error');
+    } finally {
+      deletingRef.current = false;
+    }
+  };
+
   /** 弹删除确认：默认只删记录，可勾选同时删除本地文件 */
   const askDelete = (list, label) => {
     const items = (list || []).filter(Boolean);
@@ -461,19 +491,7 @@ function DownloadManager({ onNavigate, active = true }) {
       withFile,
       estBytes,
       onOk: async (deleteFiles) => {
-        try {
-          const ids = items.map((t) => t.id);
-          const res = await window.electronAPI.deleteTasksWithFiles(ids, deleteFiles);
-          await Promise.all([refresh(), loadSeriesList()]);
-          if (!res?.success) {
-            const progress = Number.isFinite(res?.count) && Number.isFinite(res?.freed)
-              ? `已移除 ${res.count} 个任务记录，已释放 ${fmtSize(res.freed)}；` : '';
-            throw new Error(progress + (res?.error || '删除失败，请重试'));
-          }
-          showToast(deleteFiles
-            ? `已删除 ${res.count} 个任务，释放 ${fmtSize(res.freed)}`
-            : `已删除 ${res.count} 个任务记录（本地文件已保留）`);
-        } catch (error) { showToast(error.message || '删除失败，请重试', 'error'); }
+        await runDeleteTasks(items.map((t) => t.id), deleteFiles);
       },
     });
   };
@@ -1370,6 +1388,24 @@ function DownloadManager({ onNavigate, active = true }) {
       )}
 
       {loadError && <div className="alert alert-error" role="alert">{t(loadError)}<button className="btn btn-outline btn-sm" onClick={() => refresh(true)}>{t("重新加载")}</button></div>}
+      {deleteError && (
+        <div className="alert alert-error dm-delete-alert" role="alert">
+          <span>{t(deleteError.message)}</span>
+          <div className="dm-delete-alert-actions">
+            {deleteError.canKeepFiles && deleteError.ids.some(id => taskById.has(id)) && (
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => runDeleteTasks(deleteError.ids.filter(id => taskById.has(id)), false)}
+              >
+                {t("仅删除记录")}
+              </button>
+            )}
+            <button className="btn btn-outline btn-sm" onClick={() => setDeleteError(null)}>
+              {t("关闭提示")}
+            </button>
+          </div>
+        </div>
+      )}
       {seriesOptions.length > 1 && (
         <div className="dm-series-filter">
           <label htmlFor="dm-series-select">{t("按剧集查看")}</label>

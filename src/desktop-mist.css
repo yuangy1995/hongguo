@@ -2221,6 +2221,38 @@
 .desktop-mist .settings-section-content > .settings-card { min-width: 0; margin: 0; }
 .desktop-mist .settings-card { padding: 20px 24px; }
 .desktop-mist .settings-card + .settings-card { margin-top: 0; }
+.desktop-mist .settings-container > .settings-card + .settings-card { margin-top: 16px; }
+.desktop-mist :is(
+  .builtin-source-auth,
+  .diag-decode-bar,
+  .strategy-ai-panel,
+  .strategy-progress-panel,
+  .strategy-hub-link-bar,
+  .strategy-spec-box,
+  .ai-bridge-box,
+  .ai-inline-drawer,
+  .ai-cloud-drawer
+) {
+  background: var(--mist-glass-subtle, var(--bg-subtle));
+  border-color: var(--border-muted);
+}
+.desktop-mist :is(.diag-tool-card, .strategy-candidate-box, .strategy-trace-details, .ai-agent-row-wrap, .custom-strategy-list li, .source-order-list li) {
+  background: var(--mist-controls, var(--bg-card));
+}
+.desktop-mist .strategy-modal :is(.strategy-candidate-box, .strategy-hub-link-bar, .strategy-spec-box, .strategy-external-ai-box) {
+  background: var(--bg-subtle);
+}
+.desktop-mist .strategy-modal .strategy-external-ai-box {
+  background: var(--accent-soft);
+}
+.desktop-mist .builtin-source-risk {
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.28);
+}
+:root[data-theme="dark"] .desktop-mist .builtin-source-risk {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.34);
+}
 .desktop-mist .settings-autosave-status {
   justify-self: end;
   display: inline-flex;

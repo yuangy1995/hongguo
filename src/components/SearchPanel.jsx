@@ -426,7 +426,11 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       if (additions.length) {
         setResults(prev => {
           const map = new Map((prev || []).map(item => [`${item.source}:${item.series_id}`, item]));
-          for (const item of additions) map.set(`${item.source}:${item.series_id}`, item);
+          for (const item of additions) {
+            const key = `${item.source}:${item.series_id}`;
+            const existing = map.get(key);
+            map.set(key, existing ? { ...item, ...existing } : item);
+          }
           return rankSearchResults([...map.values()], kw);
         });
       }
@@ -486,7 +490,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
               <>
                 <RefreshCw size={13} className="spin" />{t(" 正在拉取分集…")}</>
             ) : (
-              <><span className="badge">{mediaSourceLabel(item.source, mediaSources)}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}</>
+              <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}</>
             )}
           </div>
         </div>

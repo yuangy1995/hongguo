@@ -1,30 +1,168 @@
 /**
  * store.js - 红果短剧持久化模块（兼容原资料格式）
- * 主 JSON 保存设置与资料索引；高频播放进度单独原子写入，避免拖慢播放。
+ * 主 JSON 保存设置与下载队列；短剧档案与高频播放进度分别独立原子写入，
+ * 避免下载队列更新时反复重写体积较大的短剧剧库或拖慢播放。
  */
 const fs = require('fs');
 const path = require('path');
-const { writeJsonAtomic } = require('./native/atomic-json');
+const { createCipheriv, createDecipheriv, hkdfSync, randomBytes } = require('crypto');
+const {
+  writeJsonAtomic,
+  writeJsonAtomicAsync,
+  isRetryableRenameError,
+  DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS,
+} = require('./native/atomic-json');
+
+function createWriteChannel() {
+  return {
+    generation: 0,
+    persistedGeneration: 0,
+    inFlight: false,
+    exhausted: false,
+    lastError: null,
+    lastErrorMessage: '',
+    lastErrorCode: '',
+    wakeSleep: null,
+    abortController: null,
+    retryPromise: null,
+    retryResetRequested: false,
+  };
+}
+
+function createWriteChannels() {
+  return {
+    data: createWriteChannel(),
+    series: createWriteChannel(),
+    playback: createWriteChannel(),
+  };
+}
 
 let dataFile = null;
 let playbackFile = null;
+let seriesFile = null;
 let cache = null; // { settings, tasks }
 let playbackCache = null;
+let seriesCache = null;
+let durable = '{}';
+let durableCompact = null;
+let durableSeriesCompact = null;
 let errorHandler = null;
 let readError = null;
 let playbackReadError = null;
+let seriesReadError = null;
 let playbackCleanupPending = false;
+let seriesCleanupPending = false;
+let playbackPersisted = false;
+let seriesPersisted = false;
 let writeError = false;
+let retryDelaysMs = DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS;
+let retryPlatform = null;
+let storeInstanceId = 0;
+let channels = createWriteChannels();
 let safeStorage = null;
+let localAiSecret = false;
 let runtimeProxyPassword = '';
 let proxyPasswordWarning = '';
+let runtimeAiApiKey = '';
+let aiApiKeyWarning = '';
 let maxBytes = 32 * 1024 * 1024;
 let playbackMaxBytes = 16 * 1024 * 1024;
+let seriesMaxBytes = 32 * 1024 * 1024;
+const COMPACT_JSON_THRESHOLD_BYTES = 64 * 1024;
 const PROXY_PASSWORD_CIPHER = 'proxy_password_ciphertext';
+const AI_API_KEY_CIPHER = 'ai_api_key_ciphertext';
+const LOCAL_AI_CIPHER_PREFIX = 'local:v1:';
+const LOCAL_AI_ENVELOPE_VERSION = 1;
+const LOCAL_AI_ENVELOPE_ALG = 'aes-256-gcm';
+const LOCAL_AI_KEY_BYTES = 32;
+const LOCAL_AI_IV_BYTES = 12;
+const LOCAL_AI_TAG_BYTES = 16;
+const LOCAL_AI_KEY_INFO = Buffer.from('hongguo-ai-api-key-v1', 'utf8');
+const LOCAL_AI_AAD = Buffer.from(`v${LOCAL_AI_ENVELOPE_VERSION}:${LOCAL_AI_ENVELOPE_ALG}:ai-api-key`, 'utf8');
 const SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；代理密码仅在本次运行期间保留，重启后需要重新输入。';
 const PROXY_PASSWORD_DECRYPT_FAILED = '已保存的代理密码无法解密；原密文已保留，可重新输入密码或清除。';
+const AI_SECURE_STORAGE_UNAVAILABLE = '系统安全存储不可用；AI API Key 仅在本次运行期间保留，重启后需要重新输入。';
+const AI_KEY_DECRYPT_FAILED = '已保存的 AI API Key 无法解密；原密文已保留，可重新输入或清除。';
 const READ_ERROR_MESSAGE = '读取本地数据失败，已保留原文件并暂停保存；请检查文件或目录权限，恢复数据后重启应用。';
 const PLAYBACK_READ_ERROR_MESSAGE = '读取播放进度失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
+const SERIES_READ_ERROR_MESSAGE = '读取短剧档案失败，已保留原文件并暂停覆盖；请检查文件或目录权限，恢复数据后重启应用。';
+const DATA_WRITE_ERROR_MESSAGE = '保存失败，请检查磁盘空间或目录权限；本次变更未能保存。';
+const SERIES_WRITE_ERROR_MESSAGE = '短剧档案保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+const PLAYBACK_WRITE_ERROR_MESSAGE = '播放进度保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
+const DATA_LOCK_ERROR_MESSAGE = '保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。';
+const SERIES_LOCK_ERROR_MESSAGE = '短剧档案保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。';
+const PLAYBACK_LOCK_ERROR_MESSAGE = '播放进度保存失败，目标文件可能正被其他程序占用，已保留原文件；请关闭占用后点击“重试保存”。';
+
+function effectivePlatform() {
+  return retryPlatform || (typeof process !== 'undefined' ? process.platform : '');
+}
+
+function isLockError(error) {
+  return isRetryableRenameError(error, effectivePlatform());
+}
+
+function lockErrorMessageFor(name) {
+  if (name === 'series') return SERIES_LOCK_ERROR_MESSAGE;
+  if (name === 'playback') return PLAYBACK_LOCK_ERROR_MESSAGE;
+  return DATA_LOCK_ERROR_MESSAGE;
+}
+
+function nonLockErrorMessageFor(name, error) {
+  if (error?.code === 'STORE_TOO_LARGE') return error.message;
+  if (name === 'series') return SERIES_WRITE_ERROR_MESSAGE;
+  if (name === 'playback') return PLAYBACK_WRITE_ERROR_MESSAGE;
+  return DATA_WRITE_ERROR_MESSAGE;
+}
+
+function firstExhaustedChannel() {
+  for (const name of ['data', 'series', 'playback']) {
+    if (channels[name].exhausted) return channels[name];
+  }
+  return null;
+}
+
+function reportChannelError(ch) {
+  try {
+    errorHandler?.({
+      error: ch.lastErrorMessage,
+      code: ch.lastErrorCode,
+      retryable: ch.lastErrorCode !== 'STORE_TOO_LARGE',
+    });
+  } catch {}
+}
+
+function markChannelExhausted(ch, error, message, code) {
+  ch.exhausted = true;
+  ch.lastError = error;
+  ch.lastErrorMessage = message;
+  ch.lastErrorCode = code;
+  writeError = true;
+  reportChannelError(ch);
+}
+
+function clearChannelError(ch) {
+  ch.exhausted = false;
+  ch.lastError = null;
+  ch.lastErrorMessage = '';
+  ch.lastErrorCode = '';
+  const remaining = firstExhaustedChannel();
+  if (remaining) {
+    writeError = true;
+    reportChannelError(remaining);
+  } else if (writeError) {
+    writeError = false;
+    try { errorHandler?.(null); } catch {}
+  }
+}
+
+function disposePendingChannels() {
+  storeInstanceId++;
+  for (const ch of Object.values(channels)) {
+    try { ch.abortController?.abort(); } catch {}
+    try { ch.wakeSleep?.('disposed'); } catch {}
+  }
+  channels = createWriteChannels();
+}
 
 function reportReadError(message = READ_ERROR_MESSAGE) {
   try { errorHandler?.({ error: message }); } catch {}
@@ -46,6 +184,112 @@ function encryptProxyPassword(password) {
   } catch {
     return null;
   }
+}
+
+function localAiKeyPath() {
+  return dataFile ? path.join(path.dirname(dataFile), '.ai-api-key.key') : '';
+}
+
+function readLocalAiKeyFile(keyPath) {
+  const stat = fs.lstatSync(keyPath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== LOCAL_AI_KEY_BYTES) {
+    throw new Error('Invalid local AI key file');
+  }
+  const key = fs.readFileSync(keyPath);
+  if (key.length !== LOCAL_AI_KEY_BYTES) throw new Error('Invalid local AI key size');
+  return key;
+}
+
+function readOrCreateLocalAiKey(keyPath) {
+  try {
+    return readLocalAiKeyFile(keyPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  const key = randomBytes(LOCAL_AI_KEY_BYTES);
+  let fd;
+  try {
+    fd = fs.openSync(keyPath, 'wx', 0o600);
+    fs.writeFileSync(fd, key);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    try { fs.chmodSync(keyPath, 0o600); } catch {}
+    return key;
+  } catch (error) {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+    if (error.code === 'EEXIST') return readLocalAiKeyFile(keyPath);
+    throw error;
+  }
+}
+
+function deriveLocalAiKey(masterKey) {
+  return Buffer.from(hkdfSync(
+    'sha256',
+    masterKey,
+    Buffer.from(path.basename(dataFile || 'data.json'), 'utf8'),
+    LOCAL_AI_KEY_INFO,
+    LOCAL_AI_KEY_BYTES,
+  ));
+}
+
+function encryptLocalAiKey(apiKey) {
+  const keyPath = localAiKeyPath();
+  if (!keyPath) return null;
+  try {
+    const masterKey = readOrCreateLocalAiKey(keyPath);
+    const iv = randomBytes(LOCAL_AI_IV_BYTES);
+    const cipher = createCipheriv(LOCAL_AI_ENVELOPE_ALG, deriveLocalAiKey(masterKey), iv);
+    cipher.setAAD(LOCAL_AI_AAD);
+    const encrypted = Buffer.concat([cipher.update(Buffer.from(apiKey, 'utf8')), cipher.final()]);
+    const envelope = {
+      v: LOCAL_AI_ENVELOPE_VERSION,
+      alg: LOCAL_AI_ENVELOPE_ALG,
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      data: encrypted.toString('base64'),
+    };
+    return `${LOCAL_AI_CIPHER_PREFIX}${Buffer.from(JSON.stringify(envelope), 'utf8').toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+function decryptLocalAiKey(storedCipher) {
+  const keyPath = localAiKeyPath();
+  if (!keyPath || !storedCipher.startsWith(LOCAL_AI_CIPHER_PREFIX)) {
+    throw new Error('Invalid local AI ciphertext');
+  }
+  const envelope = JSON.parse(Buffer.from(storedCipher.slice(LOCAL_AI_CIPHER_PREFIX.length), 'base64').toString('utf8'));
+  if (!envelope || typeof envelope !== 'object'
+    || envelope.v !== LOCAL_AI_ENVELOPE_VERSION
+    || envelope.alg !== LOCAL_AI_ENVELOPE_ALG
+    || typeof envelope.iv !== 'string'
+    || typeof envelope.tag !== 'string'
+    || typeof envelope.data !== 'string') {
+    throw new Error('Invalid local AI envelope');
+  }
+  const iv = Buffer.from(envelope.iv, 'base64');
+  const tag = Buffer.from(envelope.tag, 'base64');
+  const data = Buffer.from(envelope.data, 'base64');
+  if (iv.length !== LOCAL_AI_IV_BYTES || tag.length !== LOCAL_AI_TAG_BYTES) {
+    throw new Error('Invalid local AI cipher parameters');
+  }
+  const masterKey = readLocalAiKeyFile(keyPath);
+  const decipher = createDecipheriv(LOCAL_AI_ENVELOPE_ALG, deriveLocalAiKey(masterKey), iv);
+  decipher.setAAD(LOCAL_AI_AAD);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+}
+
+function encryptAiApiKey(apiKey) {
+  if (localAiSecret) return encryptLocalAiKey(apiKey);
+  const encrypted = encryptProxyPassword(apiKey);
+  if (encrypted) return encrypted;
+  // macOS ad-hoc 签名下 safeStorage 可能不可用或受 Keychain 限制，平稳降级为应用本地加密，不落明文。
+  if (effectivePlatform() === 'darwin') return encryptLocalAiKey(apiKey);
+  return null;
 }
 
 function decodeUrlPart(value) {
@@ -78,6 +322,65 @@ function stripPublicSecretFields(settings) {
   delete settings.proxy_password_set;
   delete settings.proxy_password_warning;
   delete settings.clear_proxy_password;
+}
+
+function stripPublicAiSecretFields(config) {
+  if (!config || typeof config !== 'object') return;
+  delete config.api_key;
+  delete config.api_key_set;
+  delete config.api_key_warning;
+  delete config.clear_api_key;
+}
+
+function hydrateAiApiKey(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  let changed = false;
+  if (Object.prototype.hasOwnProperty.call(config, 'api_key')) changed = true;
+  const plaintext = typeof config.api_key === 'string' ? config.api_key : '';
+  const storedCipher = typeof config[AI_API_KEY_CIPHER] === 'string' ? config[AI_API_KEY_CIPHER] : '';
+  stripPublicAiSecretFields(config);
+  delete config[AI_API_KEY_CIPHER];
+  runtimeAiApiKey = '';
+  aiApiKeyWarning = '';
+
+  if (plaintext) {
+    runtimeAiApiKey = plaintext;
+    const encrypted = encryptAiApiKey(plaintext);
+    if (encrypted) config[AI_API_KEY_CIPHER] = encrypted;
+    else aiApiKeyWarning = AI_SECURE_STORAGE_UNAVAILABLE;
+    return true;
+  }
+  if (!storedCipher) return changed;
+  config[AI_API_KEY_CIPHER] = storedCipher;
+  if (storedCipher.startsWith(LOCAL_AI_CIPHER_PREFIX)) {
+    try {
+      const decrypted = decryptLocalAiKey(storedCipher);
+      if (typeof decrypted !== 'string') throw new TypeError('Invalid decrypted AI API key');
+      runtimeAiApiKey = decrypted;
+    } catch {
+      aiApiKeyWarning = AI_KEY_DECRYPT_FAILED;
+    }
+    return changed;
+  }
+  if (!encryptionAvailable()) {
+    aiApiKeyWarning = localAiSecret ? AI_KEY_DECRYPT_FAILED : AI_SECURE_STORAGE_UNAVAILABLE;
+    return changed;
+  }
+  try {
+    const decrypted = safeStorage.decryptString(Buffer.from(storedCipher, 'base64'));
+    if (typeof decrypted !== 'string') throw new TypeError('Invalid decrypted AI API key');
+    runtimeAiApiKey = decrypted;
+    if (localAiSecret) {
+      const migrated = encryptLocalAiKey(decrypted);
+      if (migrated) {
+        config[AI_API_KEY_CIPHER] = migrated;
+        changed = true;
+      }
+    }
+  } catch {
+    aiApiKeyWarning = AI_KEY_DECRYPT_FAILED;
+  }
+  return changed;
 }
 
 function hydrateProxyPassword(settings) {
@@ -117,107 +420,297 @@ function hydrateProxyPassword(settings) {
 }
 
 function serializableCache() {
-  const source = cache || {};
-  const copy = { ...source };
-  if (playbackCache !== null) delete copy.playback;
-  if (source.settings && typeof source.settings === 'object' && !Array.isArray(source.settings)) {
-    const cleanSettings = { ...source.settings };
-    stripPublicSecretFields(cleanSettings);
-    if (!cleanSettings[PROXY_PASSWORD_CIPHER]) delete cleanSettings[PROXY_PASSWORD_CIPHER];
-    copy.settings = cleanSettings;
+  const copy = structuredClone(cache || {});
+  if (playbackPersisted) delete copy.playback;
+  if (seriesPersisted) delete copy.series;
+  if (copy.settings) {
+    stripPublicSecretFields(copy.settings);
+    if (!copy.settings[PROXY_PASSWORD_CIPHER]) delete copy.settings[PROXY_PASSWORD_CIPHER];
+  }
+  if (copy.aiConfig && typeof copy.aiConfig === 'object' && !Array.isArray(copy.aiConfig)) {
+    stripPublicAiSecretFields(copy.aiConfig);
+    if (!copy.aiConfig[AI_API_KEY_CIPHER]) delete copy.aiConfig[AI_API_KEY_CIPHER];
   }
   return copy;
 }
 
-// 只在超限时复制剧库条目。原子替换成功前，不能清空主进程仍在使用的分集。
-function writeStoreWithCompaction() {
-  const payload = serializableCache();
+function compactSeriesList(list, { includeDismissed = false } = {}) {
+  if (!Array.isArray(list)) return false;
+  let changed = false;
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const removable = item.forgotten === true || (includeDismissed && item.dismissed === true);
+    if (removable && Array.isArray(item.episodes) && item.episodes.length > 0) {
+      item.total = Math.max(Number(item.total) || 0, item.episodes.length);
+      item.episodes = [];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function compactOldestActiveSeries(payload, limitBytes) {
+  if (!Array.isArray(payload.series)) return false;
+  const candidates = payload.series
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item && typeof item === 'object' && Array.isArray(item.episodes) && item.episodes.length > 0)
+    .sort((a, b) => ((Number(a.item.updatedAt) || 0) - (Number(b.item.updatedAt) || 0)) || (b.index - a.index))
+    .map(({ item }) => item);
+  if (!candidates.length) return false;
+  let estimatedBytes = Buffer.byteLength(JSON.stringify(payload));
+  if (estimatedBytes <= limitBytes) return false;
+  let changed = false;
+  for (const item of candidates) {
+    const episodeBytes = Buffer.byteLength(JSON.stringify(item.episodes));
+    item.total = Math.max(Number(item.total) || 0, item.episodes.length);
+    item.episodes = [];
+    changed = true;
+    estimatedBytes -= Math.max(0, episodeBytes - 2);
+    if (estimatedBytes <= limitBytes) {
+      estimatedBytes = Buffer.byteLength(JSON.stringify(payload));
+      if (estimatedBytes <= limitBytes) break;
+    }
+  }
+  return changed;
+}
+
+function syncCompactedSeries(payload) {
+  if (!Array.isArray(payload?.series)) return;
+  if (Array.isArray(cache?.series)) {
+    cache.series.splice(0, cache.series.length, ...payload.series);
+  } else if (cache) {
+    cache.series = payload.series;
+  }
+}
+
+function writeStoreWithCompaction(payload) {
+  const compactBytes = Buffer.byteLength(JSON.stringify(payload));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
   try {
-    writeJsonAtomic(dataFile, payload, { maxBytes });
-    return;
+    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: initialPretty }), compacted: false };
   } catch (error) {
     if (error.code !== 'STORE_TOO_LARGE') throw error;
   }
-
-  const series = Array.isArray(payload.series) ? payload.series : [];
-  const candidates = [];
-  if (series.length) payload.series = series.slice();
-  for (const [index, item] of series.entries()) {
-    if (!Array.isArray(item?.episodes) || !item.episodes.length) continue;
-    const priority = item.forgotten ? 0 : item.dismissed ? 1 : 2;
-    candidates.push({ item, index, priority });
-  }
-  candidates.sort((a, b) => a.priority - b.priority
-    || (Number(a.item.updatedAt) || 0) - (Number(b.item.updatedAt) || 0) || b.index - a.index);
-
-  let bytes = Buffer.byteLength(JSON.stringify(payload));
-  const changed = [];
-  for (const { item, index, priority } of candidates) {
-    // 清过的档案先释放分集。紧凑 JSON 仍过大时才按时间清理活跃剧集。
-    if (priority === 2 && bytes <= maxBytes) break;
-    const compact = { ...item, total: Math.max(Number(item.total) || 0, item.episodes.length), episodes: [] };
-    bytes += Buffer.byteLength(JSON.stringify(compact)) - Buffer.byteLength(JSON.stringify(item));
-    payload.series[index] = compact;
-    changed.push(index);
-  }
-  writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 });
-  for (const index of changed) series[index] = payload.series[index];
-}
-
-// 写入异常时优先按磁盘持久态恢复，磁盘路径失效时回退保存前引用，避免常驻 32MB JSON 字符串副本
-function restoreDurableCache(fallback = null) {
-  if (readError || !dataFile) {
-    cache = { settings: {}, tasks: [] };
-    return;
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
-    cache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    if (fallback && cache && typeof cache === 'object') {
-      Object.assign(cache, fallback);
-    } else {
-      cache = fallback ? { ...fallback } : {};
+  let compacted = compactSeriesList(payload.series, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: initialPretty }), compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
     }
   }
-  if (!Array.isArray(cache.tasks)) cache.tasks = [];
-  if (!cache.settings || typeof cache.settings !== 'object' || Array.isArray(cache.settings)) cache.settings = {};
-  if (playbackCache !== null) delete cache.playback;
+  if (compactSeriesList(payload.series, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: initialPretty }), compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactOldestActiveSeries(payload, maxBytes)) {
+    compacted = true;
+  }
+  return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+}
+
+function writeSeriesWithCompaction(list, limitBytes = seriesMaxBytes) {
+  const next = Array.isArray(list) ? structuredClone(list) : [];
+  const compactBytes = Buffer.byteLength(JSON.stringify(next));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
+  try {
+    return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: initialPretty }), list: next, compacted: false };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(next, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: initialPretty }), list: next, compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(next, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: initialPretty }), list: next, compacted: true };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return { serialized: writeJsonAtomic(seriesFile, next, { maxBytes: limitBytes, pretty: 0 }), list: next, compacted };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  const wrapper = { series: next };
+  if (compactOldestActiveSeries(wrapper, limitBytes)) {
+    compacted = true;
+  }
+  return { serialized: writeJsonAtomic(seriesFile, wrapper.series, { maxBytes: limitBytes, pretty: 0 }), list: wrapper.series, compacted };
+}
+
+async function writeStoreWithCompactionAsync(payload, writeOptions) {
+  const compactBytes = Buffer.byteLength(JSON.stringify(payload));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
+  try {
+    return {
+      serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: initialPretty }),
+      compacted: false,
+    };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(payload.series, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: initialPretty }),
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(payload.series, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: initialPretty }),
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: 0 }),
+        compacted,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactOldestActiveSeries(payload, maxBytes)) {
+    compacted = true;
+  }
+  return {
+    serialized: await writeJsonAtomicAsync(dataFile, payload, { ...writeOptions, maxBytes, pretty: 0 }),
+    compacted,
+  };
+}
+
+async function writeSeriesWithCompactionAsync(list, limitBytes, writeOptions) {
+  const next = Array.isArray(list) ? structuredClone(list) : [];
+  const compactBytes = Buffer.byteLength(JSON.stringify(next));
+  const initialPretty = compactBytes > COMPACT_JSON_THRESHOLD_BYTES ? 0 : 2;
+  try {
+    return {
+      serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: initialPretty }),
+      list: next,
+      compacted: false,
+    };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  let compacted = compactSeriesList(next, { includeDismissed: false });
+  if (compacted) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: initialPretty }),
+        list: next,
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (compactSeriesList(next, { includeDismissed: true })) {
+    compacted = true;
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: initialPretty }),
+        list: next,
+        compacted: true,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  if (initialPretty !== 0) {
+    try {
+      return {
+        serialized: await writeJsonAtomicAsync(seriesFile, next, { ...writeOptions, maxBytes: limitBytes, pretty: 0 }),
+        list: next,
+        compacted,
+      };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
+  const wrapper = { series: next };
+  if (compactOldestActiveSeries(wrapper, limitBytes)) {
+    compacted = true;
+  }
+  return {
+    serialized: await writeJsonAtomicAsync(seriesFile, wrapper.series, { ...writeOptions, maxBytes: limitBytes, pretty: 0 }),
+    list: wrapper.series,
+    compacted,
+  };
 }
 
 function loadCache() {
   if (!dataFile) throw new Error('store 未初始化');
   if (cache) return cache;
   let secretsChanged = false;
-  let recovering = false;
+  let oversizedRecovery = false;
+  let fileExisted = false;
   try {
     const fileSize = fs.statSync(dataFile).size;
+    fileExisted = true;
     if (fileSize > maxBytes * 2) {
       throw Object.assign(new Error('STORE_TOO_LARGE'), { code: 'STORE_TOO_LARGE' });
     }
+    oversizedRecovery = fileSize > maxBytes;
     cache = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
     if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
       throw new TypeError('Invalid store document');
     }
-    for (const key of ['tasks', 'series', 'mergeTasks']) {
+    for (const key of ['tasks', 'series', 'mergeTasks', 'customStrategies']) {
       if (key in cache && !Array.isArray(cache[key])) throw new TypeError(`Invalid store ${key}`);
     }
-    for (const key of ['settings', 'playback', 'officialSeasons']) {
+    for (const key of ['settings', 'playback', 'officialSeasons', 'aiConfig']) {
       if (key in cache && (!cache[key] || typeof cache[key] !== 'object' || Array.isArray(cache[key]))) {
         throw new TypeError(`Invalid store ${key}`);
       }
     }
-    if (cache.settings) secretsChanged = hydrateProxyPassword(cache.settings);
-    if (fileSize > maxBytes) {
-      recovering = true;
-      writeStoreWithCompaction();
-      secretsChanged = false;
+    if ('localStrategyOverride' in cache && cache.localStrategyOverride !== null
+        && (typeof cache.localStrategyOverride !== 'object' || Array.isArray(cache.localStrategyOverride))) {
+      throw new TypeError('Invalid store localStrategyOverride');
+    }
+    if (oversizedRecovery && !(Array.isArray(cache.series) && cache.series.length > 0)) {
+      const payload = serializableCache();
+      const { serialized, compacted } = writeStoreWithCompaction(payload);
+      if (compacted) syncCompactedSeries(payload);
+      durable = serialized;
+      durableCompact = JSON.stringify(payload);
+      oversizedRecovery = false;
     }
   } catch (e) {
     cache = {};
-    runtimeProxyPassword = '';
-    proxyPasswordWarning = '';
-    if (recovering || e.code !== 'ENOENT') {
+    fileExisted = false;
+    if (e.code !== 'ENOENT') {
       const message = e.code === 'STORE_TOO_LARGE'
         ? `本地记录超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限；已保留原文件并暂停保存，请先备份并清理旧任务或剧库。`
         : READ_ERROR_MESSAGE;
@@ -228,30 +721,241 @@ function loadCache() {
   }
   if (!Array.isArray(cache.tasks)) cache.tasks = [];
   if (!cache.settings || typeof cache.settings !== 'object') cache.settings = {};
+  if (!cache.aiConfig || typeof cache.aiConfig !== 'object' || Array.isArray(cache.aiConfig)) cache.aiConfig = {};
+  secretsChanged = hydrateProxyPassword(cache.settings);
+  if (hydrateAiApiKey(cache.aiConfig)) secretsChanged = true;
+  const compactSnapshot = JSON.stringify(serializableCache());
+  durable = compactSnapshot;
+  durableCompact = fileExisted && !oversizedRecovery && !secretsChanged ? compactSnapshot : null;
   if (secretsChanged && !readError) flush();
   return cache;
 }
 
-function flush(fallback = null) {
+function applyDataPersisted(serialized, payload, targetGen) {
+  durable = serialized;
+  durableCompact = JSON.stringify(payload);
+  channels.data.persistedGeneration = Math.max(channels.data.persistedGeneration, targetGen);
+  if (playbackPersisted) {
+    if (cache) delete cache.playback;
+    playbackCleanupPending = false;
+  }
+  if (seriesPersisted) {
+    if (cache) delete cache.series;
+    seriesCleanupPending = false;
+  }
+  if (channels.data.persistedGeneration >= channels.data.generation) {
+    clearChannelError(channels.data);
+  }
+}
+
+function sleepChannel(ch, ms, instanceId) {
+  if (instanceId !== storeInstanceId) return Promise.resolve('disposed');
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      ch.wakeSleep = null;
+      resolve('timeout');
+    }, ms);
+    ch.wakeSleep = reason => {
+      clearTimeout(timer);
+      ch.wakeSleep = null;
+      resolve(reason || 'manual');
+    };
+  });
+}
+
+async function persistChannelAsync(name, targetGen, writeOptions, instanceId) {
+  if (name === 'data') {
+    if (!dataFile) return 'noop';
+    if (readError) throw readError;
+    const payload = serializableCache();
+    const compact = JSON.stringify(payload);
+    if (!playbackCleanupPending && !seriesCleanupPending && durableCompact !== null
+        && compact === durableCompact && Buffer.byteLength(compact) <= maxBytes && fs.existsSync(dataFile)) {
+      channels.data.persistedGeneration = Math.max(channels.data.persistedGeneration, targetGen);
+      return 'noop';
+    }
+    const { serialized, compacted } = await writeStoreWithCompactionAsync(payload, writeOptions);
+    if (instanceId !== storeInstanceId) return 'disposed';
+    if (compacted && targetGen === channels.data.generation) syncCompactedSeries(payload);
+    applyDataPersisted(serialized, payload, targetGen);
+    return 'written';
+  }
+  if (name === 'series') {
+    if (!seriesFile) return 'noop';
+    if (readError) throw readError;
+    if (seriesReadError) throw seriesReadError;
+    const next = Array.isArray(seriesCache) ? structuredClone(seriesCache) : [];
+    const compact = JSON.stringify(next);
+    if (seriesPersisted && durableSeriesCompact !== null && compact === durableSeriesCompact
+        && Buffer.byteLength(compact) <= seriesMaxBytes && fs.existsSync(seriesFile)) {
+      channels.series.persistedGeneration = Math.max(channels.series.persistedGeneration, targetGen);
+      return 'noop';
+    }
+    const result = await writeSeriesWithCompactionAsync(next, seriesMaxBytes, writeOptions);
+    if (instanceId !== storeInstanceId) return 'disposed';
+    if (targetGen === channels.series.generation) seriesCache = result.list;
+    durableSeriesCompact = JSON.stringify(result.list);
+    seriesPersisted = true;
+    channels.series.persistedGeneration = Math.max(channels.series.persistedGeneration, targetGen);
+    return 'written';
+  }
+  if (name === 'playback') {
+    if (!playbackFile) return 'noop';
+    if (readError) throw readError;
+    if (playbackReadError) throw playbackReadError;
+    const next = structuredClone(playbackCache || {});
+    await writeJsonAtomicAsync(playbackFile, next, { ...writeOptions, maxBytes: playbackMaxBytes });
+    if (instanceId !== storeInstanceId) return 'disposed';
+    playbackPersisted = true;
+    channels.playback.persistedGeneration = Math.max(channels.playback.persistedGeneration, targetGen);
+    return 'written';
+  }
+  return 'noop';
+}
+
+function startChannelRetry(name, { delays = retryDelaysMs, initialDelay = true } = {}) {
+  const ch = channels[name];
+  if (ch.inFlight) return ch.retryPromise;
+  const instanceId = storeInstanceId;
+  const schedule = Array.isArray(delays) ? [...delays] : [...DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS];
+  ch.inFlight = true;
+  ch.retryResetRequested = false;
+  ch.abortController = typeof AbortController === 'function' ? new AbortController() : null;
+
+  const promise = (async () => {
+    let attempt = 0;
+    let needDelay = initialDelay;
+    try {
+      while (instanceId === storeInstanceId) {
+        if (ch.retryResetRequested) {
+          ch.retryResetRequested = false;
+          attempt = 0;
+          needDelay = false;
+        }
+        if (needDelay) {
+          if (attempt >= schedule.length) {
+            markChannelExhausted(ch, ch.lastError, lockErrorMessageFor(name), 'STORE_LOCKED');
+            return { success: false, error: ch.lastErrorMessage, code: ch.lastErrorCode };
+          }
+          const wakeReason = await sleepChannel(ch, schedule[attempt], instanceId);
+          if (instanceId !== storeInstanceId || wakeReason === 'disposed') {
+            return { success: false, aborted: true };
+          }
+          if (wakeReason === 'manual' || ch.retryResetRequested) {
+            ch.retryResetRequested = false;
+            attempt = 0;
+          } else {
+            attempt++;
+          }
+        }
+        needDelay = false;
+
+        const targetGen = ch.generation;
+        const writeOptions = {
+          retryDelaysMs: [],
+          platform: effectivePlatform(),
+          signal: ch.abortController?.signal || null,
+          shouldAbort: () => instanceId !== storeInstanceId || ch.generation !== targetGen,
+        };
+        try {
+          const status = await persistChannelAsync(name, targetGen, writeOptions, instanceId);
+          if (instanceId !== storeInstanceId || status === 'disposed') {
+            return { success: false, aborted: true };
+          }
+          if (ch.persistedGeneration < ch.generation) {
+            attempt = 0;
+            needDelay = false;
+            continue;
+          }
+          clearChannelError(ch);
+          if (name === 'series') cleanupLegacySeries();
+          if (name === 'playback') cleanupLegacyPlayback();
+          return { success: true };
+        } catch (error) {
+          if (instanceId !== storeInstanceId) return { success: false, aborted: true };
+          if (error?.code === 'ATOMIC_WRITE_ABORTED') {
+            if (ch.abortController?.signal?.aborted) return { success: false, aborted: true };
+            // Newer state arrived before rename: drop stale snapshot and write the latest immediately.
+            needDelay = false;
+            continue;
+          }
+          if (isLockError(error)) {
+            ch.lastError = error;
+            if (ch.retryResetRequested) {
+              ch.retryResetRequested = false;
+              attempt = 0;
+              needDelay = false;
+              continue;
+            }
+            if (attempt < schedule.length) {
+              needDelay = true;
+              continue;
+            }
+            markChannelExhausted(ch, error, lockErrorMessageFor(name), 'STORE_LOCKED');
+            return { success: false, error: ch.lastErrorMessage, code: ch.lastErrorCode };
+          }
+          const message = nonLockErrorMessageFor(name, error);
+          const code = error?.code || 'STORE_WRITE_FAILED';
+          markChannelExhausted(ch, error, message, code);
+          return { success: false, error: message, code };
+        }
+      }
+      return { success: false, aborted: true };
+    } finally {
+      if (instanceId === storeInstanceId) {
+        ch.inFlight = false;
+        ch.wakeSleep = null;
+        ch.abortController = null;
+        ch.retryPromise = null;
+      }
+    }
+  })();
+
+  ch.retryPromise = promise;
+  return promise;
+}
+
+function flush() {
   if (!dataFile) return;
   if (readError) {
-    restoreDurableCache();
+    cache = JSON.parse(durable);
     reportReadError(readError.message);
     throw readError;
   }
+  const ch = channels.data;
+  const targetGen = ++ch.generation;
+  if (ch.inFlight) return;
+  const hadExhausted = ch.exhausted;
   try {
-    writeStoreWithCompaction();
-    if (writeError) {
-      writeError = false;
-      try { errorHandler?.(null); } catch {}
+    const payload = serializableCache();
+    const compact = JSON.stringify(payload);
+    if (!playbackCleanupPending && !seriesCleanupPending && durableCompact !== null
+        && compact === durableCompact && Buffer.byteLength(compact) <= maxBytes && fs.existsSync(dataFile)) {
+      ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+      if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
+      return;
     }
-    if (playbackCache !== null) playbackCleanupPending = false;
+    const { serialized, compacted } = writeStoreWithCompaction(payload);
+    if (compacted) syncCompactedSeries(payload);
+    applyDataPersisted(serialized, payload, targetGen);
   } catch (e) {
-    restoreDurableCache(fallback);
+    if (isLockError(e)) {
+      ch.lastError = e;
+      ch.lastErrorCode = 'STORE_LOCKED';
+      ch.lastErrorMessage = DATA_LOCK_ERROR_MESSAGE;
+      if (!hadExhausted && retryDelaysMs.length > 0) {
+        startChannelRetry('data', { delays: retryDelaysMs, initialDelay: true });
+        return;
+      }
+      markChannelExhausted(ch, e, DATA_LOCK_ERROR_MESSAGE, 'STORE_LOCKED');
+      return;
+    }
+    if (!hadExhausted) {
+      cache = JSON.parse(durable);
+      ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    }
     writeError = true;
-    const message = e.code === 'STORE_TOO_LARGE'
-      ? e.message
-      : '保存失败，请检查磁盘空间或目录权限；本次变更未能保存。';
+    const message = nonLockErrorMessageFor('data', e);
     try { errorHandler?.({ error: message }); } catch {}
     throw e;
   }
@@ -262,10 +966,128 @@ function playbackPathFor(filePath) {
   return path.join(path.dirname(filePath), `${path.basename(filePath, extension)}.playback${extension || '.json'}`);
 }
 
+function seriesPathFor(filePath) {
+  const extension = path.extname(filePath);
+  return path.join(path.dirname(filePath), `${path.basename(filePath, extension)}.series${extension || '.json'}`);
+}
+
 function playbackReadFailure(cause) {
   const error = new Error(PLAYBACK_READ_ERROR_MESSAGE, { cause });
   error.code = 'PLAYBACK_READ_FAILED';
   return error;
+}
+
+function seriesReadFailure(cause) {
+  const error = new Error(SERIES_READ_ERROR_MESSAGE, { cause });
+  error.code = 'SERIES_READ_FAILED';
+  return error;
+}
+
+function mergeSeriesLists(primary, legacy) {
+  const merged = Array.isArray(primary) ? structuredClone(primary) : [];
+  if (!Array.isArray(legacy) || legacy.length === 0) return { list: merged, changed: false };
+  const byId = new Map();
+  merged.forEach((item, index) => {
+    if (item && typeof item === 'object' && item.series_id != null) byId.set(String(item.series_id), index);
+  });
+  let changed = false;
+  for (const item of legacy) {
+    if (!item || typeof item !== 'object') continue;
+    const sid = item.series_id != null ? String(item.series_id) : '';
+    if (!sid || !byId.has(sid)) {
+      if (sid) byId.set(sid, merged.length);
+      merged.push(structuredClone(item));
+      changed = true;
+      continue;
+    }
+    const index = byId.get(sid);
+    const current = merged[index];
+    if ((Number(item.updatedAt) || 0) > (Number(current?.updatedAt) || 0)) {
+      merged[index] = structuredClone(item);
+      changed = true;
+    }
+  }
+  return { list: merged, changed };
+}
+
+function cleanupLegacySeries() {
+  if (!seriesPersisted || readError) return;
+  const hasLegacy = Boolean(cache && Object.prototype.hasOwnProperty.call(cache, 'series'));
+  if (!hasLegacy && !seriesCleanupPending) return;
+  if (hasLegacy) delete cache.series;
+  seriesCleanupPending = true;
+  try {
+    flush();
+  } catch {
+    seriesCleanupPending = true;
+  }
+}
+
+function cleanupLegacyPlayback() {
+  if (!playbackPersisted || readError) return;
+  const hasLegacy = Boolean(cache && Object.prototype.hasOwnProperty.call(cache, 'playback'));
+  if (!hasLegacy && !playbackCleanupPending) return;
+  if (hasLegacy) delete cache.playback;
+  playbackCleanupPending = true;
+  try {
+    flush();
+  } catch {
+    playbackCleanupPending = true;
+  }
+}
+
+function loadSeriesCache() {
+  if (seriesCache) return seriesCache;
+  if (seriesReadError) throw seriesReadError;
+  const legacy = Array.isArray(cache?.series) ? cache.series : null;
+  let fallback = legacy ? structuredClone(legacy) : [];
+  try {
+    if (fs.existsSync(seriesFile)) {
+      const fileSize = fs.statSync(seriesFile).size;
+      if (fileSize > seriesMaxBytes * 2) {
+        throw Object.assign(new Error('SERIES_TOO_LARGE'), { code: 'STORE_TOO_LARGE' });
+      }
+      const oversizedRecovery = fileSize > seriesMaxBytes;
+      const parsed = JSON.parse(fs.readFileSync(seriesFile, 'utf8'));
+      const list = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray(parsed.series) ? parsed.series : null);
+      if (!list) throw new TypeError('Invalid series document');
+      const { list: merged, changed } = mergeSeriesLists(list, legacy);
+      fallback = merged;
+      if (changed || oversizedRecovery) {
+        const result = writeSeriesWithCompaction(merged, seriesMaxBytes);
+        seriesCache = result.list;
+        durableSeriesCompact = JSON.stringify(result.list);
+      } else {
+        seriesCache = merged;
+        durableSeriesCompact = JSON.stringify(merged);
+      }
+      seriesPersisted = true;
+    } else {
+      if (legacy && legacy.length > 0) {
+        const result = writeSeriesWithCompaction(legacy, seriesMaxBytes);
+        seriesCache = result.list;
+        durableSeriesCompact = JSON.stringify(result.list);
+      } else {
+        seriesCache = [];
+        durableSeriesCompact = null;
+      }
+      seriesPersisted = true;
+    }
+    cleanupLegacySeries();
+    return seriesCache;
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      seriesCache = fallback;
+      durableSeriesCompact = null;
+      seriesPersisted = false;
+      return seriesCache;
+    }
+    seriesReadError = seriesReadFailure(error);
+    reportReadError(SERIES_READ_ERROR_MESSAGE);
+    throw seriesReadError;
+  }
 }
 
 function loadPlaybackCache() {
@@ -273,6 +1095,7 @@ function loadPlaybackCache() {
   if (playbackReadError) throw playbackReadError;
   const legacy = cache?.playback && typeof cache.playback === 'object' && !Array.isArray(cache.playback)
     ? cache.playback : null;
+  let fallback = legacy ? structuredClone(legacy) : {};
   try {
     if (fs.existsSync(playbackFile)) {
       if (fs.statSync(playbackFile).size > playbackMaxBytes) {
@@ -280,39 +1103,35 @@ function loadPlaybackCache() {
       }
       const parsed = JSON.parse(fs.readFileSync(playbackFile, 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('Invalid playback document');
-      playbackCache = { ...parsed };
+      const next = { ...parsed };
+      let changed = false;
       if (legacy) {
-        let changed = false;
         for (const [seriesId, record] of Object.entries(legacy)) {
-          const current = playbackCache[seriesId];
+          const current = next[seriesId];
           if (!current || Number(record?.updatedAt) > Number(current?.updatedAt)) {
-            playbackCache[seriesId] = record;
+            next[seriesId] = record;
             changed = true;
           }
         }
-        if (changed) writeJsonAtomic(playbackFile, playbackCache, { maxBytes: playbackMaxBytes });
       }
+      fallback = structuredClone(next);
+      if (changed) writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
+      playbackCache = next;
+      playbackPersisted = true;
     } else {
-      playbackCache = legacy || {};
+      const next = legacy ? structuredClone(legacy) : {};
       if (legacy && Object.keys(legacy).length) {
-        writeJsonAtomic(playbackFile, legacy, { maxBytes: playbackMaxBytes });
+        writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
       }
+      playbackCache = next;
+      playbackPersisted = true;
     }
-    if (cache && Object.prototype.hasOwnProperty.call(cache, 'playback')) {
-      delete cache.playback;
-      if (!readError) {
-        try {
-          flush();
-          playbackCleanupPending = false;
-        } catch {
-          playbackCleanupPending = true;
-        }
-      }
-    }
+    cleanupLegacyPlayback();
     return playbackCache;
   } catch (error) {
     if (error.code === 'ENOENT') {
-      playbackCache = legacy || {};
+      playbackCache = fallback;
+      playbackPersisted = false;
       return playbackCache;
     }
     playbackReadError = playbackReadFailure(error);
@@ -323,25 +1142,48 @@ function loadPlaybackCache() {
 
 function init(filePath, {
   safeStorage: injectedSafeStorage,
+  localAiSecret: injectedLocalAiSecret = false,
   maxBytes: injectedMaxBytes,
   playbackMaxBytes: injectedPlaybackMaxBytes,
+  seriesMaxBytes: injectedSeriesMaxBytes,
+  retryDelaysMs: injectedRetryDelaysMs,
+  platform: injectedPlatform,
 } = {}) {
+  disposePendingChannels();
   dataFile = filePath;
   playbackFile = playbackPathFor(filePath);
+  seriesFile = seriesPathFor(filePath);
   safeStorage = injectedSafeStorage || null;
+  localAiSecret = injectedLocalAiSecret === true;
   maxBytes = Number(injectedMaxBytes) > 0 ? Number(injectedMaxBytes) : 32 * 1024 * 1024;
   playbackMaxBytes = Number(injectedPlaybackMaxBytes) > 0 ? Number(injectedPlaybackMaxBytes) : 16 * 1024 * 1024;
+  seriesMaxBytes = Number(injectedSeriesMaxBytes) > 0 ? Number(injectedSeriesMaxBytes) : maxBytes;
+  retryDelaysMs = Array.isArray(injectedRetryDelaysMs) ? [...injectedRetryDelaysMs] : DEFAULT_WINDOWS_RENAME_RETRY_DELAYS_MS;
+  retryPlatform = typeof injectedPlatform === 'string' ? injectedPlatform : null;
   cache = null;
   playbackCache = null;
+  seriesCache = null;
+  durableCompact = null;
+  durableSeriesCompact = null;
   readError = null;
   playbackReadError = null;
+  seriesReadError = null;
   playbackCleanupPending = false;
+  seriesCleanupPending = false;
+  playbackPersisted = false;
+  seriesPersisted = false;
   writeError = false;
   runtimeProxyPassword = '';
   proxyPasswordWarning = '';
+  runtimeAiApiKey = '';
+  aiApiKeyWarning = '';
   loadCache();
-  try { loadPlaybackCache(); }
-  catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
+  if (!readError) {
+    try { loadSeriesCache(); }
+    catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
+    try { loadPlaybackCache(); }
+    catch { /* The error handler has already reported it; keep the rest of the app usable. */ }
+  }
 }
 
 function getSettings() {
@@ -358,8 +1200,7 @@ function getSettings() {
 
 function saveSettings(settings, { clearProxyPassword = false } = {}) {
   const current = loadCache();
-  // 仅备份 settings 子树，避免每次保存设置时深拷贝全量任务与剧库
-  const previousSettings = structuredClone(current.settings);
+  const previousCache = structuredClone(current);
   const previousPassword = runtimeProxyPassword;
   const previousWarning = proxyPasswordWarning;
   const incoming = settings && typeof settings === 'object' ? structuredClone(settings) : {};
@@ -399,49 +1240,224 @@ function saveSettings(settings, { clearProxyPassword = false } = {}) {
   try {
     flush();
   } catch (error) {
-    if (cache && !readError) cache.settings = previousSettings;
+    cache = previousCache;
     runtimeProxyPassword = previousPassword;
     proxyPasswordWarning = previousWarning;
     throw error;
   }
 }
 
+function getAiConfig({ includeSecret = false } = {}) {
+  const raw = loadCache().aiConfig;
+  const config = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  const hasStoredKey = Object.prototype.hasOwnProperty.call(config, AI_API_KEY_CIPHER) && Boolean(config[AI_API_KEY_CIPHER]);
+  delete config[AI_API_KEY_CIPHER];
+  stripPublicAiSecretFields(config);
+  config.api_key_set = Boolean(runtimeAiApiKey) || hasStoredKey;
+  if (aiApiKeyWarning) config.api_key_warning = aiApiKeyWarning;
+  if (includeSecret === true) config.api_key = runtimeAiApiKey;
+  return config;
+}
+
+function saveAiConfig(patch, { clearApiKey = false } = {}) {
+  const current = loadCache();
+  const previousCache = structuredClone(current);
+  const previousKey = runtimeAiApiKey;
+  const previousWarning = aiApiKeyWarning;
+  const base = current.aiConfig && typeof current.aiConfig === 'object' && !Array.isArray(current.aiConfig)
+    ? structuredClone(current.aiConfig)
+    : {};
+  const incoming = patch && typeof patch === 'object' && !Array.isArray(patch) ? structuredClone(patch) : {};
+  const shouldClear = clearApiKey === true || incoming.clear_api_key === true;
+  const requestedKey = typeof incoming.api_key === 'string' ? incoming.api_key.trim() : '';
+  const currentCipher = typeof base[AI_API_KEY_CIPHER] === 'string' ? base[AI_API_KEY_CIPHER] : '';
+
+  stripPublicAiSecretFields(incoming);
+  delete incoming[AI_API_KEY_CIPHER];
+  const merged = { ...base, ...incoming };
+  stripPublicAiSecretFields(merged);
+  delete merged[AI_API_KEY_CIPHER];
+
+  let nextKey = runtimeAiApiKey;
+  let nextCipher = currentCipher;
+  let nextWarning = aiApiKeyWarning;
+  if (shouldClear) {
+    nextKey = '';
+    nextCipher = '';
+    nextWarning = '';
+  } else if (requestedKey) {
+    const canKeepCipher = requestedKey === nextKey && nextCipher
+      && (!localAiSecret || nextCipher.startsWith(LOCAL_AI_CIPHER_PREFIX));
+    if (canKeepCipher) {
+      nextWarning = aiApiKeyWarning;
+    } else {
+      nextKey = requestedKey;
+      nextCipher = encryptAiApiKey(requestedKey) || '';
+      nextWarning = nextCipher ? '' : AI_SECURE_STORAGE_UNAVAILABLE;
+    }
+  } else if (nextKey && (!nextCipher || (localAiSecret && !nextCipher.startsWith(LOCAL_AI_CIPHER_PREFIX)))) {
+    nextCipher = encryptAiApiKey(nextKey) || nextCipher || '';
+    if (nextCipher) nextWarning = '';
+  }
+
+  if (nextCipher) merged[AI_API_KEY_CIPHER] = nextCipher;
+  current.aiConfig = merged;
+  runtimeAiApiKey = nextKey;
+  aiApiKeyWarning = nextWarning;
+  try {
+    flush();
+    if (shouldClear) {
+      const keyPath = localAiKeyPath();
+      if (keyPath) {
+        try { fs.unlinkSync(keyPath); } catch {}
+      }
+    }
+  } catch (error) {
+    cache = previousCache;
+    runtimeAiApiKey = previousKey;
+    aiApiKeyWarning = previousWarning;
+    throw error;
+  }
+  return getAiConfig();
+}
+
+function getLocalStrategyOverride() {
+  const state = loadCache().localStrategyOverride;
+  return state && typeof state === 'object' && !Array.isArray(state) ? structuredClone(state) : null;
+}
+
+function saveLocalStrategyOverride(override) {
+  const current = loadCache();
+  const previous = current.localStrategyOverride;
+  current.localStrategyOverride = override && typeof override === 'object' && !Array.isArray(override)
+    ? structuredClone(override)
+    : null;
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.localStrategyOverride = previous;
+    throw error;
+  }
+  return getLocalStrategyOverride();
+}
+
+function getCustomStrategies() {
+  const list = loadCache().customStrategies;
+  return Array.isArray(list) ? structuredClone(list) : [];
+}
+
+function saveCustomStrategies(list) {
+  const current = loadCache();
+  const previous = current.customStrategies;
+  current.customStrategies = Array.isArray(list) ? structuredClone(list) : [];
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.customStrategies = previous;
+    throw error;
+  }
+  return getCustomStrategies();
+}
+
 function getTasks() {
   return loadCache().tasks;
 }
 
+function stripFunctionsValue(value) {
+  if (typeof value === 'function') return undefined;
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map(stripFunctionsValue).filter(item => item !== undefined);
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
+    return structuredClone(value);
+  }
+  const clean = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'function') continue;
+    const next = stripFunctionsValue(entry);
+    if (next !== undefined) clean[key] = next;
+  }
+  return clean;
+}
+
 function stripTaskFunctions(tasks) {
   if (!Array.isArray(tasks)) return [];
-  return tasks.map((task) => {
-    if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
-    const clean = {};
-    for (const [key, value] of Object.entries(task)) {
-      if (typeof value === 'function') continue;
-      clean[key] = value;
-    }
-    return clean;
-  });
+  return tasks.map(stripFunctionsValue);
 }
 
 function saveTasks(tasks) {
   const current = loadCache();
-  const previous = current.tasks;
+  const previousTasks = current.tasks;
   current.tasks = stripTaskFunctions(tasks);
-  flush({ tasks: previous });
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.tasks = previousTasks;
+    throw error;
+  }
 }
 
-// ===== 短剧档案（让播放页在没有下载任务时也能列出完整分集）=====
+// ===== 短剧档案（独立文件保存，避免下载队列高频持久化时反复重写庞大剧库）=====
 function getSeries() {
-  const c = loadCache();
-  if (!Array.isArray(c.series)) c.series = [];
-  return c.series;
+  loadCache();
+  if (readError) return [];
+  try {
+    const list = loadSeriesCache();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 function saveSeries(list) {
-  const current = loadCache();
-  const previous = current.series;
-  current.series = list || [];
-  flush({ series: previous });
+  loadCache();
+  if (readError) throw readError;
+  loadSeriesCache();
+  const next = Array.isArray(list) ? structuredClone(list) : [];
+  const ch = channels.series;
+  const targetGen = ++ch.generation;
+  if (ch.inFlight) {
+    seriesCache = next;
+    return;
+  }
+  const hadExhausted = ch.exhausted;
+  const compact = JSON.stringify(next);
+  if (seriesPersisted && durableSeriesCompact !== null && compact === durableSeriesCompact
+      && Buffer.byteLength(compact) <= seriesMaxBytes && fs.existsSync(seriesFile)) {
+    seriesCache = next;
+    ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
+    cleanupLegacySeries();
+    return;
+  }
+  try {
+    const result = writeSeriesWithCompaction(next, seriesMaxBytes);
+    seriesCache = result.list;
+    durableSeriesCompact = JSON.stringify(result.list);
+    seriesPersisted = true;
+    ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
+  } catch (error) {
+    if (isLockError(error)) {
+      seriesCache = next;
+      ch.lastError = error;
+      ch.lastErrorCode = 'STORE_LOCKED';
+      ch.lastErrorMessage = SERIES_LOCK_ERROR_MESSAGE;
+      if (!hadExhausted && retryDelaysMs.length > 0) {
+        startChannelRetry('series', { delays: retryDelaysMs, initialDelay: true });
+        return;
+      }
+      markChannelExhausted(ch, error, SERIES_LOCK_ERROR_MESSAGE, 'STORE_LOCKED');
+      return;
+    }
+    if (!hadExhausted) ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    writeError = true;
+    const message = nonLockErrorMessageFor('series', error);
+    try { errorHandler?.({ error: message }); } catch {}
+    throw error;
+  }
+  cleanupLegacySeries();
 }
 
 // ===== 播放进度（断点续播）=====
@@ -458,38 +1474,44 @@ function getPlaybackItem(seriesId) {
   return item ? structuredClone(item) : null;
 }
 
-function commitPlayback(next) {
-  if (playbackCleanupPending) {
-    delete cache.playback;
-    try {
-      flush();
-      playbackCleanupPending = false;
-    } catch {
-      /* Playback is saved independently; a later main save will retry the cleanup. */
-    }
-  }
-  try {
-    writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
-    playbackCache = next;
-    if (writeError) {
-      writeError = false;
-      try { errorHandler?.(null); } catch {}
-    }
-  } catch (error) {
-    writeError = true;
-    const message = error.code === 'STORE_TOO_LARGE'
-      ? error.message
-      : '播放进度保存失败，已保留上次成功记录；请检查磁盘空间或目录权限。';
-    try { errorHandler?.({ error: message }); } catch {}
-    throw error;
-  }
-}
-
 function savePlayback(map) {
   loadCache();
   if (readError) throw readError;
   loadPlaybackCache();
-  commitPlayback(structuredClone(map || {}));
+  const next = structuredClone(map || {});
+  const ch = channels.playback;
+  const targetGen = ++ch.generation;
+  if (ch.inFlight) {
+    playbackCache = next;
+    return;
+  }
+  const hadExhausted = ch.exhausted;
+  try {
+    writeJsonAtomic(playbackFile, next, { maxBytes: playbackMaxBytes });
+    playbackCache = next;
+    playbackPersisted = true;
+    ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    if (ch.persistedGeneration >= ch.generation) clearChannelError(ch);
+  } catch (error) {
+    if (isLockError(error)) {
+      playbackCache = next;
+      ch.lastError = error;
+      ch.lastErrorCode = 'STORE_LOCKED';
+      ch.lastErrorMessage = PLAYBACK_LOCK_ERROR_MESSAGE;
+      if (!hadExhausted && retryDelaysMs.length > 0) {
+        startChannelRetry('playback', { delays: retryDelaysMs, initialDelay: true });
+        return;
+      }
+      markChannelExhausted(ch, error, PLAYBACK_LOCK_ERROR_MESSAGE, 'STORE_LOCKED');
+      return;
+    }
+    if (!hadExhausted) ch.persistedGeneration = Math.max(ch.persistedGeneration, targetGen);
+    writeError = true;
+    const message = nonLockErrorMessageFor('playback', error);
+    try { errorHandler?.({ error: message }); } catch {}
+    throw error;
+  }
+  cleanupLegacyPlayback();
 }
 
 function updatePlayback(updater) {
@@ -498,7 +1520,7 @@ function updatePlayback(updater) {
   loadPlaybackCache();
   const next = structuredClone(playbackCache || {});
   const result = updater(next);
-  commitPlayback(next);
+  savePlayback(next);
   return result;
 }
 
@@ -512,8 +1534,13 @@ function getMergeTasks() {
 function saveMergeTasks(list) {
   const current = loadCache();
   const previous = current.mergeTasks;
-  current.mergeTasks = list || [];
-  flush({ mergeTasks: previous });
+  current.mergeTasks = Array.isArray(list) ? structuredClone(list) : [];
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.mergeTasks = previous;
+    throw error;
+  }
 }
 
 // ===== 红果官方系列剧缓存（供本地与云端观看记录共用）=====
@@ -529,14 +1556,78 @@ function saveOfficialSeasons(map) {
   const current = loadCache();
   const previous = current.officialSeasons;
   current.officialSeasons = map && typeof map === 'object' && !Array.isArray(map) ? structuredClone(map) : {};
-  flush({ officialSeasons: previous });
+  try {
+    flush();
+  } catch (error) {
+    if (channels.data.exhausted) current.officialSeasons = previous;
+    throw error;
+  }
+}
+
+function hasPendingSaves() {
+  return Object.values(channels).some(ch => ch.inFlight || ch.exhausted || ch.persistedGeneration < ch.generation);
+}
+
+async function retryPendingSaves({ delays = retryDelaysMs } = {}) {
+  if (readError) return { success: false, error: readError.message, code: readError.code || 'STORE_READ_FAILED' };
+  const instanceId = storeInstanceId;
+  let lastFailure = null;
+  // Loop up to 2 passes so legacy cleanup queued by series/playback recovery also flushes.
+  for (let pass = 0; pass < 2; pass++) {
+    const active = [];
+    for (const name of ['series', 'playback', 'data']) {
+      const ch = channels[name];
+      if (!ch.inFlight && !ch.exhausted && ch.persistedGeneration >= ch.generation) continue;
+      if (ch.inFlight) {
+        ch.retryResetRequested = true;
+        ch.wakeSleep?.('manual');
+        active.push(ch.retryPromise);
+      } else {
+        active.push(startChannelRetry(name, { delays, initialDelay: false }));
+      }
+    }
+    if (!active.length) break;
+    const results = await Promise.all(active);
+    if (instanceId !== storeInstanceId) return { success: false, aborted: true };
+    const failed = results.find(result => result && result.success === false);
+    if (failed) lastFailure = failed;
+    if (!hasPendingSaves() || lastFailure) break;
+  }
+  if (!hasPendingSaves()) {
+    if (writeError) {
+      writeError = false;
+      try { errorHandler?.(null); } catch {}
+    }
+    return { success: true };
+  }
+  const exhausted = firstExhaustedChannel();
+  return {
+    success: false,
+    error: lastFailure?.error || exhausted?.lastErrorMessage || DATA_LOCK_ERROR_MESSAGE,
+    code: lastFailure?.code || exhausted?.lastErrorCode || 'STORE_LOCKED',
+  };
+}
+
+async function flushPendingSaves({ delays = retryDelaysMs } = {}) {
+  if (!hasPendingSaves()) return { success: true };
+  return retryPendingSaves({ delays });
 }
 
 module.exports = {
   setErrorHandler: (handler) => { errorHandler = handler; },
   init,
+  dispose: disposePendingChannels,
+  hasPendingSaves,
+  retryPendingSaves,
+  flushPendingSaves,
   getSettings,
   saveSettings,
+  getAiConfig,
+  saveAiConfig,
+  getLocalStrategyOverride,
+  saveLocalStrategyOverride,
+  getCustomStrategies,
+  saveCustomStrategies,
   getTasks,
   saveTasks,
   getSeries,

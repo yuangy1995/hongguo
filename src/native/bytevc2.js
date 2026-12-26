@@ -5,9 +5,10 @@ const { acquireTranscodeSlot, isTranscodeBusy } = require('./download-codec');
 
 // Downloads, codec unification, and prefetched episodes share one transcode budget;
 // bytevc2 additionally enforces at most 1 concurrent librempeg process due to high memory usage.
+const DEFAULT_STALL_TIMEOUT_MS = 45000;
 const abortError = () => Object.assign(new Error('已取消 ByteVC2 转码'), { code: 'ERR_CANCELED' });
 
-async function convertBytevc2({ executable, input, output, contentKey, duration, signal, cancelToken, onProgress, onPhase, onOutputCreated, reserveOutput, maxBytes = Infinity, getPriority = () => 0, fastConversion = false, downloadEncoder = null }) {
+async function convertBytevc2({ executable, input, output, contentKey, duration, signal, cancelToken, onProgress, onPhase, onOutputCreated, reserveOutput, maxBytes = Infinity, getPriority = () => 0, fastConversion = false, downloadEncoder = null, stallTimeoutMs = DEFAULT_STALL_TIMEOUT_MS }) {
   const cancelled = () => signal?.aborted || cancelToken?.reason;
   if (cancelled()) throw abortError();
   if (!executable) throw Object.assign(new Error('未找到内置 ByteVC2 解码组件，请重新下载完整版本后重试'), { code:'LOCAL_MEDIA_TOOL_ERROR' });
@@ -75,50 +76,61 @@ async function convertBytevc2({ executable, input, output, contentKey, duration,
             ...(Number.isFinite(maxBytes) ? ['-fs', String(maxBytes)] : []), '-f', 'mp4', output];
           await new Promise((resolve, reject) => {
             const child = require('node:child_process').spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: localMediaEnv(process.env, executable) });
-            let killTimer, watchdogTimer, buffer = '', stopping = false, stalled = false;
+            const effectiveStallMs = Number.isFinite(stallTimeoutMs) && stallTimeoutMs > 0 ? stallTimeoutMs : 0;
+            let killTimer, stallTimer, buffer = '', stopping = false, stalled = false, lastProgressSeconds = -1;
             const stop = () => {
               if (stopping) return;
               stopping = true;
+              clearTimeout(stallTimer);
               child.kill('SIGTERM');
               killTimer = setTimeout(() => child.kill('SIGKILL'), 2000);
               killTimer.unref?.();
             };
-            // 无输出活跃看门狗：防止解码子进程卡死永久占用全局转码槽位
-            const refreshWatchdog = () => {
-              clearTimeout(watchdogTimer);
-              watchdogTimer = setTimeout(() => {
+            const armStallTimer = () => {
+              clearTimeout(stallTimer);
+              if (!effectiveStallMs || stopping) return;
+              stallTimer = setTimeout(() => {
+                if (stopping || cancelled()) return;
                 stalled = true;
                 stop();
-              }, 120 * 1000);
-              watchdogTimer.unref?.();
+              }, effectiveStallMs);
+              stallTimer.unref?.();
             };
-            refreshWatchdog();
             const cleanup = () => {
               clearTimeout(killTimer);
-              clearTimeout(watchdogTimer);
+              clearTimeout(stallTimer);
               signal?.removeEventListener('abort', stop);
               cancelToken?.unsubscribe(stop);
             };
             child.stdout.on('data', data => {
-              refreshWatchdog();
               buffer += data.toString();
               const lines = buffer.split('\n'); buffer = lines.pop();
               for (const line of lines) {
                 const match = /^out_time_us=(\d+)/.exec(line);
-                if (match) { seconds = Number(match[1]) / 1e6; onProgress?.(seconds); }
+                if (match) {
+                  seconds = Number(match[1]) / 1e6;
+                  if (seconds > lastProgressSeconds) {
+                    lastProgressSeconds = seconds;
+                    armStallTimer();
+                  }
+                  onProgress?.(seconds);
+                }
               }
             });
             // Classify privately; native diagnostics may contain keys and paths.
             child.stderr.on('data', data => {
-              refreshWatchdog();
               diagnostics = (diagnostics + data.toString()).slice(-65536);
               terminalFailure ||= /No space left|Permission denied|Input\/output error|Disk quota|Read-only file system|File too large|Cannot allocate memory|Out of memory|Invalid data found|Error while decoding|Error submitting packet|corrupt|decryption/i.test(diagnostics);
             });
             child.once('error', cause => { cleanup(); reject(Object.assign(new Error('无法启动内置 ByteVC2 解码组件'), { code:'LOCAL_MEDIA_TOOL_ERROR', cause })); });
             child.once('close', code => {
               cleanup();
-              if (stalled && !cancelled()) reject(Object.assign(new Error('ByteVC2 转码响应超时，请重试本集'), { code: 'BYTEVC2_CONVERSION_FAILED' }));
-              else if (stopping || cancelled()) reject(abortError());
+              if (cancelled()) reject(abortError());
+              else if (stalled) reject(Object.assign(new Error('ByteVC2 转码长时间无响应，请重新获取片源或切换画质重试'), {
+                code: 'BYTEVC2_CONVERSION_STALLED',
+                hardwareEncoderFailed: encoder !== 'libx264' && !terminalFailure,
+              }));
+              else if (stopping) reject(abortError());
               else if (code !== 0) reject(Object.assign(new Error('ByteVC2 转码失败，请重新获取片源后重试'), {
                 code: 'BYTEVC2_CONVERSION_FAILED',
                 hardwareEncoderFailed: encoder !== 'libx264' && !terminalFailure
@@ -129,6 +141,7 @@ async function convertBytevc2({ executable, input, output, contentKey, duration,
             signal?.addEventListener('abort', stop, { once: true });
             cancelToken?.subscribe(stop);
             if (cancelled()) stop();
+            else armStallTimer();
           });
           if (cancelled()) throw abortError();
           await checkOutput();

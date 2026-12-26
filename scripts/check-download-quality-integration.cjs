@@ -944,10 +944,11 @@ const checks = [
 
   ['exclusive copy publishes downloads without linking temporary file identities', async () => {
     const originalLink = fs.linkSync, originalCopy = fs.promises.copyFile;
+    const expectedFlags = fs.constants.COPYFILE_EXCL | (fs.constants.COPYFILE_FICLONE || 0);
     try {
       const h = fixture(); let copies = 0;
       fs.linkSync = () => assert.fail('Downloads must not share an inode with deferred temporary files');
-      fs.promises.copyFile = (source, destination, flags) => { copies++; assert.equal(flags, fs.constants.COPYFILE_EXCL); return originalCopy(source, destination, flags); };
+      fs.promises.copyFile = (source, destination, flags) => { copies++; assert.equal(flags, expectedFlags); return originalCopy(source, destination, flags); };
       await h.handlers['hongguo-download-batch']({}, payload());
       await h.run('executeHongguoDownload(downloadTasks[0])');
       assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
@@ -958,12 +959,13 @@ const checks = [
   }],
   ['publication preserves raced existing files and reports failed copies', async () => {
     const originalCopy = fs.promises.copyFile;
+    const expectedFlags = fs.constants.COPYFILE_EXCL | (fs.constants.COPYFILE_FICLONE || 0);
     try {
       for (const conflict of [true, false]) {
         const h = fixture(); let copies = 0;
         fs.promises.copyFile = async (source, destination, flags) => {
           copies++;
-          assert.equal(flags, fs.constants.COPYFILE_EXCL);
+          assert.equal(flags, expectedFlags);
           if (!conflict) throw Object.assign(new Error('fixture copy failed'), { code:'EIO' });
           fs.writeFileSync(destination, 'preserve user file');
           return originalCopy(source, destination, flags);
@@ -976,6 +978,45 @@ const checks = [
         else assert.equal(fs.existsSync(h.saved()[0].savePath), false);
       }
     } finally { fs.promises.copyFile = originalCopy; }
+  }],
+  ['plain episode download persists tasks minimally instead of rewriting on unchanged checks and cleanup', async () => {
+    const h = fixture();
+    await h.handlers['hongguo-download-batch']({}, payload());
+    let saves = 0;
+    h.context.countSave = () => { saves += 1; };
+    h.run(`
+      const origSave = store.saveTasks;
+      store.saveTasks = tasks => { countSave(); return origSave(tasks); };
+    `);
+    await h.run('executeHongguoDownload(downloadTasks[0])');
+    assert.equal(h.saved()[0].status, 'completed', h.saved()[0].error);
+    assert.equal(h.saved()[0].temporaryDownloads.length, 0);
+    assert.ok(saves <= 2, `expected at most 2 task saves per plain episode, got ${saves}`);
+  }],
+  ['save-settings propagates download_codec to pending tasks, wakes queue on concurrency changes, and retry adopts latest codec', async () => {
+    const h = fixture({ width: 1080, height: 1920, quality: '1080p' });
+    h.run('applyProxyWithTimeout = async () => {};');
+    await h.handlers['hongguo-download-batch']({}, payload('1080p'));
+    let pumpCalls = 0;
+    h.context.recordPump = () => { pumpCalls++; };
+    h.run(`
+      const origPump = pumpQueue;
+      pumpQueue = () => { recordPump(); return origPump(); };
+      downloadTasks[0].status = 'pending';
+      downloadTasks[0].downloadCodec = 'h264';
+    `);
+    const switched = await h.handlers['save-settings']({}, { download_codec: 'hevc', max_concurrent_transcode: 4 });
+    assert.equal(switched.success, true, switched.error);
+    assert.equal(h.saved()[0].downloadCodec, 'hevc', 'pending task must adopt updated download_codec');
+    assert.ok(pumpCalls >= 1, 'save-settings must wake pumpQueue after updating concurrency');
+
+    h.run(`
+      downloadTasks[0].status = 'stopped';
+      downloadTasks[0].downloadCodec = 'h264';
+    `);
+    const retried = await h.handlers['retry-task']({}, h.saved()[0].id);
+    assert.equal(retried.success, true, retried.error);
+    assert.equal(h.saved()[0].downloadCodec, 'hevc', 'retried task must adopt current download_codec');
   }],
 
 ];

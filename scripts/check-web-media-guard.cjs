@@ -168,21 +168,23 @@ const checks = [
         (error, result) => error ? reject(error) : resolve(result))), /公网/);
     }
   }],
-  ['Fake-IP fallback resolves ordinary media through trusted DNS and still rejects mixed private answers', async () => {
+  ['Fake-IP resolution allows ordinary media over OS proxy while still rejecting literal IPs and mixed private answers', async () => {
     const records = [{ address: '198.18.14.190', family: 4 }];
-    const lookup = (guard, host) => new Promise((resolve, reject) => guard.lookup(host, { all: true },
+    const lookup = (guard, host, opts = { all: true }) => new Promise((resolve, reject) => guard.lookup(host, opts,
       (error, result) => error ? reject(error) : resolve(result)));
     const guard = guardWithDns(records).webMediaRequestOptions('https://hongguoduanju.com/video/a');
-    assert.equal((await lookup(guard, 'hongguoduanju.com'))[0].address, '8.8.8.8');
-    await assert.rejects(lookup(guardWithDns(records, '127.0.0.1').webMediaRequestOptions('https://hongguoduanju.com/a'), 'hongguoduanju.com'), /公网/,
+    assert.equal((await lookup(guard, 'hongguoduanju.com'))[0].address, '198.18.14.190');
+    const trusted = guardWithDns(records).webMediaRequestOptions('https://hongguoduanju.com/a', { trustedOfficialDns: true });
+    assert.equal((await lookup(trusted, 'hongguoduanju.com'))[0].address, '8.8.8.8');
+    await assert.rejects(lookup(guardWithDns(records, '127.0.0.1').webMediaRequestOptions('https://hongguoduanju.com/a', { trustedOfficialDns: true }), 'hongguoduanju.com'), /公网/,
       'trusted resolver must not be able to return a private address');
     const cdn = guardWithDns(records).webMediaRequestOptions('https://media.example/a');
-    assert.equal((await lookup(cdn, 'media.example'))[0].address, '8.8.8.8');
+    assert.equal((await lookup(cdn, 'media.example'))[0].address, '198.18.14.190');
     const redirected = await Promise.all((await Promise.all([
       lookup(guardWithDns(records).webMediaRequestOptions('https://media.example/a'), 'media.example'),
       lookup(guardWithDns(records).webMediaRequestOptions('https://sub.hongguoduanju.com/a'), 'sub.hongguoduanju.com'),
     ])).map(values => values[0].address));
-    assert.deepEqual(redirected, ['8.8.8.8', '8.8.8.8']);
+    assert.deepEqual(redirected, ['198.18.14.190', '198.18.14.190']);
     assert.throws(() => guardWithDns(records).webMediaRequestOptions('https://198.18.14.190/a'), /公网/);
     for (const address of ['127.0.0.1', '10.0.0.1', '192.168.1.1', 'fd00::1']) {
       const family = address.includes(':') ? 6 : 4;
@@ -196,15 +198,19 @@ const checks = [
       [{ address: 'fc00::42', family: 6 }],
       [{ address: '::ffff:198.18.14.190', family: 6 }],
     ]) {
-      assert.equal((await lookup(guardWithDns(dualRecords).webMediaRequestOptions('https://media.example/a'), 'media.example'))[0].address, '8.8.8.8',
-        'dual-stack and IPv6 Fake-IP ranges must fall back to trusted public DNS');
+      const resolved = await lookup(guardWithDns(dualRecords).webMediaRequestOptions('https://media.example/a'), 'media.example');
+      assert.equal(resolved[0].address, dualRecords[0].address,
+        'dual-stack and IPv6 Fake-IP ranges must pass through to OS TUN proxy');
     }
+    const v6Only = await lookup(guardWithDns([{ address: 'fc00::42', family: 6 }]).webMediaRequestOptions('https://media.example/a'), 'media.example', { all: true, family: 6 });
+    assert.equal(v6Only[0].address, 'fc00::42');
     const httpCdn = guardWithDns(records).webMediaRequestOptions('http://media.example/a');
-    assert.equal((await lookup(httpCdn, 'media.example'))[0].address, '8.8.8.8',
-      'initial http media URLs under Fake-IP must also fall back to trusted public DNS');
+    assert.equal((await lookup(httpCdn, 'media.example'))[0].address, '198.18.14.190',
+      'initial http media URLs under Fake-IP must also pass through');
     assert.throws(() => guardWithDns(records).webMediaRequestOptions('https://[fc00::42]/a'), /公网/);
     guard.beforeRedirect({}, { headers: { location: 'http://hongguoduanju.com/b' } }, { url: 'https://hongguoduanju.com/a' });
-    await assert.rejects(lookup(guard, 'hongguoduanju.com'), /公网/, 'downgraded redirect must not use trusted DNS');
+    assert.equal((await lookup(guard, 'hongguoduanju.com'))[0].address, '198.18.14.190',
+      'HTTPS->HTTP CDN redirect under Fake-IP must not be blocked');
   }],
   ['official secure DNS survives an unavailable or hanging resolver and cancels the loser', async () => {
     for (const hanging of [false, true]) {
@@ -227,7 +233,7 @@ const checks = [
           response.emit('end'); request.emit('close');
         });
         return request;
-      }).webMediaRequestOptions('https://hongguoduanju.com/a');
+      }).webMediaRequestOptions('https://hongguoduanju.com/a', { trustedOfficialDns: true });
       const lookup = () => new Promise((resolve, reject) => guard.lookup('hongguoduanju.com', { all: true },
         (error, value) => error ? reject(error) : resolve(value)));
       const values = await Promise.all([lookup(), lookup()]);
@@ -254,7 +260,7 @@ const checks = [
           response.emit('end'); request.emit('close');
         });
         return request;
-      }).webMediaRequestOptions('https://hongguoduanju.com/a');
+      }).webMediaRequestOptions('https://hongguoduanju.com/a', { trustedOfficialDns: true });
       await assert.rejects(new Promise((resolve, reject) => guard.lookup('hongguoduanju.com', { all: true },
         (error, value) => error ? reject(error) : resolve(value))), error =>
           error.code === (mode === 'tls' ? 'CERT_HAS_EXPIRED' : 'ERR_WEB_MEDIA_ADDRESS'));

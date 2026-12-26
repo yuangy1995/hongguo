@@ -40,3 +40,211 @@ test('active policy reorders and disables routes without changing the default se
   assert.deepEqual(routes.map(route => route.id), ['legacy', 'video_tab']);
   policy.setPolicy(null);
 });
+
+test('v2 custom routes allow public HTTPS with auth=none + extract, block SSRF and third-party signing', () => {
+  const normalized = policy.normalizePolicy({
+    revision: 5,
+    routes: [
+      {
+        id: 'custom_pub_1',
+        order: 5,
+        auth: 'none',
+        method: 'GET',
+        url: 'https://api.example.org/play',
+        values: { vid: '{{vid}}', ct: '{{contentType}}' },
+        headers: { referer: 'https://api.example.org/', 'x-client-ver': '2' },
+        extract: {
+          playUrlPath: 'data.list[0].url',
+          playHeaders: { referer: 'https://cdn.example.org/' },
+        },
+      },
+    ],
+  });
+  assert.equal(normalized.routes[0].id, 'custom_pub_1');
+  assert.equal(normalized.routes[0].extract.playUrlPath, 'data.list[0].url');
+
+  // applyRoutes includes custom_* routes in order
+  const applied = policy.applyRoutes([{ id: 'video_tab', order: 20 }], normalized);
+  assert.deepEqual(applied.map(r => r.id), ['custom_pub_1', 'video_tab']);
+
+  // extractByPath handles templates and array indices safely
+  const sample = { data: { 1004: { 9988: { list: [{ url: 'https://cdn.example.org/v.mp4' }] } } } };
+  assert.equal(
+    policy.extractByPath(sample, 'data.{{contentType}}.{{vid}}.list[0].url', { vid: '9988', contentType: '1004' }),
+    'https://cdn.example.org/v.mp4',
+  );
+  assert.equal(policy.extractByPath(sample, '__proto__.polluted'), undefined);
+
+  // Security rejections: SSRF, non-HTTPS, third-party signed, sensitive headers, bad extract path
+  for (const bad of [
+    { id: 'custom_no_url', auth: 'none' },
+    { id: 'custom_ssrf_1', auth: 'none', url: 'https://127.0.0.1/internal' },
+    { id: 'custom_ssrf_2', auth: 'none', url: 'https://169.254.169.254/latest/meta-data' },
+    { id: 'custom_ssrf_3', auth: 'none', url: 'https://localhost/secret' },
+    { id: 'custom_ssrf_4', auth: 'none', url: 'https://10.0.0.5/admin' },
+    { id: 'custom_ssrf_5', auth: 'none', url: 'https://[::1]/secret' },
+    { id: 'custom_ssrf_6', auth: 'none', url: 'https://service.local/api' },
+    { id: 'custom_http', auth: 'none', url: 'http://api.example.org/play' },
+    { id: 'custom_leak_sign', auth: 'v5', url: 'https://api.example.org/play' },
+    { id: 'custom_bad_hdr', auth: 'none', url: 'https://api.example.org/play', headers: { Authorization: 'Bearer x' } },
+    { id: 'custom_bad_ext', auth: 'none', url: 'https://api.example.org/play', extract: { playUrlPath: '__proto__.x' } },
+  ]) {
+    assert.throws(() => policy.normalizePolicy({ revision: 2, routes: [bad] }), `Expected rejection for ${bad.id}`);
+  }
+});
+
+test('isPrivateOrReservedIp blocks IPv6 transition/reserved forms and upstream-probe hardens public requests', async () => {
+  const upstreamProbe = require('./upstream-probe');
+
+  for (const blockedIp of [
+    '::',
+    '::1',
+    '::127.0.0.1',
+    '::7f00:1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '::ffff:0:7f00:1',
+    '64:ff9b::7f00:1',
+    '2002:7f00:1::',
+    '2001:0::1',
+    '2001:db8::1',
+    '100::1',
+    'fc00::1',
+    'fe80::1',
+    'ff02::1',
+  ]) {
+    assert.equal(policy.isPrivateOrReservedIp(blockedIp), true, `Expected ${blockedIp} to be blocked`);
+  }
+  for (const publicIp of ['1.1.1.1', '8.8.8.8', '::ffff:1.1.1.1', '2606:4700:4700::1111', '2400:da00::6666']) {
+    assert.equal(policy.isPrivateOrReservedIp(publicIp), false, `Expected ${publicIp} to be allowed`);
+  }
+
+  // Non-80/443 HTTP ports must be rejected even when allowHttp=true
+  assert.throws(
+    () => upstreamProbe.validatePublicUrl('http://api.example.org:11434/api/tags', { allowHttp: true }),
+    /仅支持标准 HTTP\(80\) \/ HTTPS\(443\) 端口/,
+  );
+
+  // Third-party public host requests must pass proxy:false, adapter:'http', and socket-level checked lookup
+  let capturedReq = null;
+  const rebindingLookup = async () => [{ address: '127.0.0.1', family: 4 }];
+  await upstreamProbe.requestPublicJson(
+    'https://api.example.org/play',
+    { method: 'GET' },
+    Date.now() + 5000,
+    undefined,
+    {
+      lookup: rebindingLookup,
+      httpClient: async (cfg) => {
+        capturedReq = cfg;
+        return { status: 200, data: '{"ok":true}', headers: {} };
+      },
+    },
+  );
+  assert.equal(capturedReq.proxy, false);
+  assert.equal(capturedReq.adapter, 'http');
+  assert.equal(typeof capturedReq.lookup, 'function');
+  await new Promise((resolve) => {
+    capturedReq.lookup('api.example.org', { all: true }, (err) => {
+      assert.ok(err, 'socket-level lookup must reject rebinding to 127.0.0.1');
+      assert.equal(err.code, 'SECURITY_BLOCKED');
+      resolve();
+    });
+  });
+});
+
+test('Fake-IP DNS compatibility allows resolved Fake-IP hostnames while blocking literals, mixed private answers, and enforcing V5 gzip', async () => {
+  const upstreamProbe = require('./upstream-probe');
+  const { signPlaybackV5 } = require('./playback-v5');
+
+  for (const fakeIp of ['198.18.0.1', '198.18.14.190', '198.19.255.254', '::ffff:198.18.14.190', '::ffff:198.19.0.1', 'fc00::1', 'fc00:3fff::42']) {
+    assert.equal(policy.isFakeIpAddress(fakeIp), true, `Expected ${fakeIp} to match Fake-IP`);
+    assert.equal(policy.isPrivateOrReservedIp(fakeIp), true, `Literal policy must still treat ${fakeIp} as reserved`);
+    assert.equal(policy.isAllowedResolvedIp(fakeIp), true);
+    assert.equal(policy.isAllowedResolvedIp(fakeIp, { allowFakeIp: false }), false);
+  }
+  for (const nonFake of ['10.0.0.1', '127.0.0.1', '169.254.169.254', '192.168.1.1', '198.20.0.1', 'fd00::1', 'fc00:4000::1', 'fe80::1', '::1', '8.8.8.8']) {
+    assert.equal(policy.isFakeIpAddress(nonFake), false, `Expected ${nonFake} not to match Fake-IP`);
+  }
+  assert.equal(policy.isAllowedResolvedIp('8.8.8.8'), true);
+  assert.equal(policy.isAllowedResolvedIp('127.0.0.1'), false);
+  assert.equal(policy.isAllowedResolvedIp('fd00::1'), false);
+
+  // Domain resolving to Fake-IP passes both assertPublicDns and socket-level checked lookup
+  for (const fakeRecs of [
+    [{ address: '198.18.14.190', family: 4 }],
+    [{ address: '::ffff:198.18.14.190', family: 6 }],
+    [{ address: 'fc00::42', family: 6 }],
+    [{ address: '198.18.14.190', family: 4 }, { address: '8.8.8.8', family: 4 }],
+  ]) {
+    await upstreamProbe.assertPublicDns('api5-normal-sinfonlineb.fqnovel.com', { lookup: async () => fakeRecs });
+  }
+  // Literal Fake-IP and mixed Fake-IP + private IP remain hard-blocked
+  await assert.rejects(() => upstreamProbe.assertPublicDns('198.18.14.190'), /内网|回环|保留/);
+  await assert.rejects(() => upstreamProbe.assertPublicDns('fc00::42'), /内网|回环|保留/);
+  await assert.rejects(
+    () => upstreamProbe.assertPublicDns('api5-normal-sinfonlineb.fqnovel.com', {
+      lookup: async () => [{ address: '198.18.14.190', family: 4 }, { address: '127.0.0.1', family: 4 }],
+    }),
+    /SSRF/,
+  );
+
+  // Socket-level checked lookup mirrors Fake-IP allow + mixed private reject
+  let capturedThirdParty = null;
+  await upstreamProbe.requestPublicJson(
+    'https://api.example.org/play',
+    { method: 'GET' },
+    Date.now() + 5000,
+    undefined,
+    {
+      lookup: async () => [{ address: '198.18.14.190', family: 4 }],
+      httpClient: async (cfg) => { capturedThirdParty = cfg; return { status: 200, data: '{"ok":true}', headers: {} }; },
+    },
+  );
+  await new Promise((resolve, reject) => {
+    capturedThirdParty.lookup('api.example.org', { all: true }, (err, list) => {
+      if (err) reject(err);
+      else { assert.equal(list[0].address, '198.18.14.190'); resolve(); }
+    });
+  });
+
+  // Official video CDN host in verifyPlayableStreamUrl allows explicit app proxy, while third-party stays direct
+  let officialCdnReq = null;
+  let thirdPartyCdnReq = null;
+  const mp4Bytes = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(32)]);
+  await upstreamProbe.verifyPlayableStreamUrl('https://v3-dy-o.zjcdn.com/video.mp4', {
+    httpClient: async (cfg) => { officialCdnReq = cfg; return { status: 206, headers: { 'content-type': 'video/mp4' }, data: mp4Bytes }; },
+  });
+  await upstreamProbe.verifyPlayableStreamUrl('https://cdn.example.org/video.mp4', {
+    httpClient: async (cfg) => { thirdPartyCdnReq = cfg; return { status: 206, headers: { 'content-type': 'video/mp4' }, data: mp4Bytes }; },
+  });
+  assert.equal(officialCdnReq.proxy, undefined);
+  assert.equal(thirdPartyCdnReq.proxy, false);
+  assert.equal(typeof thirdPartyCdnReq.lookup, 'function');
+
+  // auth='v5' POST must force gzip body even if gzipBody:false is passed
+  const v5Req = upstreamProbe.buildCustomRouteRequest({
+    url: 'https://reading.snssdk.com/reading/reader/full/v/',
+    method: 'POST',
+    auth: 'v5',
+    gzipBody: false,
+    body: { item_ids: '{{vid}}' },
+  }, {
+    identity: { iid: '123456', cdid: '00000000-0000-0000-0000-000000000001', device_id: '654321' },
+    playbackDeviceParams: {
+      aid: '8662',
+      version_name: '6.5.9',
+      version_code: '65900',
+      update_version_code: '65900',
+      channel: 'official',
+      os_version: '13',
+      device_type: 'Pixel',
+    },
+    vid: '74123456789',
+    signedRoute: (url, values, body) => signPlaybackV5({ base: url, values, body }),
+  });
+  assert.ok(Buffer.isBuffer(v5Req.body));
+  assert.equal(v5Req.body[0], 0x1f);
+  assert.equal(v5Req.body[1], 0x8b);
+  assert.ok(v5Req.headers['x-medusa'] && v5Req.headers['x-ss-stub']);
+});

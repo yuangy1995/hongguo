@@ -161,7 +161,7 @@ jobs:
       - name: Run playback source regression checks
         if: ${{ !inputs.build_only }}
         run: |
-          node --test src/native/playback-v5.test.cjs src/native/app-source-pacing.test.cjs src/native/app-source-video-tab.test.cjs src/native/app-source-inline-fallback.test.cjs src/native/github-127-diagnostics.test.cjs src/native/github-127-handoff.test.cjs src/native/github-127-transport.test.cjs src/native/hongguo-cancellation.test.cjs src/native/playback-device.test.cjs src/native/playback-signature.test.cjs src/native/sdk-playback.test.cjs src/native/account-session.test.cjs src/components/__tests__/audio-enhancement.test.mjs
+          node --test src/native/playback-v5.test.cjs src/native/app-source-pacing.test.cjs src/native/app-source-video-tab.test.cjs src/native/app-source-inline-fallback.test.cjs src/native/github-127-diagnostics.test.cjs src/native/github-127-handoff.test.cjs src/native/github-127-transport.test.cjs src/native/hongguo-cancellation.test.cjs src/native/playback-device.test.cjs src/native/playback-signature.test.cjs src/native/sdk-playback.test.cjs src/native/account-session.test.cjs src/components/__tests__/audio-enhancement.test.mjs src/native/atomic-json.test.cjs src/native/store-playback.test.cjs src/native/bytevc2.test.cjs src/native/site-auth.test.cjs src/native/source-policy.test.cjs src/native/ai-engine.test.cjs src/native/local-agent-bridge.test.cjs src/native/strategy-diagnose.test.cjs src/native/strategy-share.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/check-app-source.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -227,8 +227,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/windows-release | Out-Null
-          $version = (Get-Content package.json | ConvertFrom-Json).version
-          Copy-Item "dist/红果短剧-$version-便携版.exe" "dist/windows-release/hongguo-downloader-$version-win-x64.exe"
+          $pkg = Get-Content package.json | ConvertFrom-Json
+          $version = $pkg.version
+          $product = $pkg.build.productName
+          Copy-Item "dist/$product-$version-便携版.exe" "dist/windows-release/hongguo-downloader-$version-win-x64.exe"
           Compress-Archive -LiteralPath "dist/windows-release/hongguo-downloader-$version-win-x64.exe" -DestinationPath "dist/windows-release/hongguo-downloader-$version-win-x64.zip"
           Copy-Item "dist/hongguo-downloader-$version-win-x64-setup.exe" dist/windows-release/
           Copy-Item dist/latest.yml dist/windows-release/

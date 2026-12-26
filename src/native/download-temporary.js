@@ -147,7 +147,15 @@ async function removeOwnedFile(file, identity, canRemove = () => true) {
 async function reserveOwnedFile(file, onChange = () => {}) {
   const handle = await fs.open(file, 'wx', 0o600);
   let identity, lastIdentityKey = '', open = true;
-  const inspect = async () => {
+  const notifyIfChanged = stat => {
+    // 仅在文件身份首次分配或发生重分配时通知上层落盘，避免每次核验重复触发同步写盘
+    const nextId = identityOf(stat);
+    const nextKey = `${nextId.dev}:${nextId.ino}:${nextId.birthtimeNs ?? nextId.birthtimeMs}`;
+    if (nextKey === lastIdentityKey) return;
+    lastIdentityKey = nextKey;
+    onChange(stat);
+  };
+  const inspect = async ({ notify = true } = {}) => {
     let stat = await handle.stat({ bigint:true });
     // Some removable filesystems allocate their durable ID when the first byte is written.
     if (stat.size === 0n) {
@@ -157,13 +165,7 @@ async function reserveOwnedFile(file, onChange = () => {}) {
     const current = await fs.lstat(file, statOptions(stat));
     if (!current.isFile() || !sameLiveIdentity(current, stat)) return null;
     identity = stat;
-    // 仅在文件身份首次分配或发生重分配时通知上层落盘，避免每次核验重复触发同步写盘
-    const nextId = identityOf(stat);
-    const nextKey = `${nextId.dev}:${nextId.ino}:${nextId.birthtimeNs ?? nextId.birthtimeMs}`;
-    if (nextKey !== lastIdentityKey) {
-      lastIdentityKey = nextKey;
-      onChange(stat);
-    }
+    if (notify) notifyIfChanged(stat);
     return stat;
   };
   const check = async () => {
@@ -176,11 +178,17 @@ async function reserveOwnedFile(file, onChange = () => {}) {
   } catch (error) { await handle.close().catch(() => {}); throw error; }
   return { check,
     remove: async () => {
+      let stat = null;
       try {
-        if (!await inspect()) return false;
+        stat = await inspect({ notify: false });
+        if (!stat) return false;
         await fs.unlink(file);
         return true;
-      } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+      } catch (error) {
+        if (error.code === 'ENOENT') return true;
+        if (stat) notifyIfChanged(stat);
+        throw error;
+      }
     },
     close: async () => { if (open) { open = false; await handle.close(); } } };
 }
@@ -237,7 +245,13 @@ async function createDownloadTemporary(directory, { owner, onChange = () => {} }
     } finally { await Promise.all([...reservations.values()].map(reserved => reserved.close())); }
   };
   try { await reserve(input); }
-  catch (error) { onChange(record); await cleanup().catch(() => {}); throw error; }
+  catch (error) {
+    const cleaned = await cleanup().catch(() => null);
+    if (!cleaned?.missing) {
+      try { onChange(record); } catch (_) {}
+    }
+    throw error;
+  }
   return { input, output, transcoded, record, reserveOutput: () => reserve(output), reserveTranscoded: () => reserve(transcoded),
     removeOutput, removeTranscoded, close, cleanup,
     checkInput: async () => {

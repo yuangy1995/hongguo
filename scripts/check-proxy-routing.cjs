@@ -26,7 +26,15 @@ function load(env, initialSettings = { root }, requestError = null) {
   };
   Object.assign(app, { getVersion: () => 'test', getPath: () => root, commandLine: { appendSwitch() {} }, requestSingleInstanceLock: () => true, whenReady: () => ({ then() {} }) });
   const electron = { app, Menu: { buildFromTemplate: value => value, setApplicationMenu: value => menus.push(value) }, ipcMain: { handle: (name, fn) => handlers[name] = fn }, protocol: { registerSchemesAsPrivileged() {} }, session: { defaultSession: { setProxy: async config => proxyCalls.push(config) } } };
-  const context = vm.createContext({ require: name => name === 'electron' ? electron : name === './src/store' ? store : name === 'axios' ? { get: async (url, options) => { requests.push({ url, options }); if (typeof requestError === 'function') return requestError(url, options); if (requestError) throw requestError; return { status: 200 }; } } : req(name), __dirname: path.dirname(source), process: { ...process, env: { ...env } }, console: { log() {}, warn() {}, error() {} }, Buffer, URL, Response, Request, Headers, AbortController, setTimeout, clearTimeout });
+  let context;
+  const loadProxyIpc = () => {
+    const mod = { exports: {} };
+    const ipcFile = req.resolve('./src/native/proxy-ipc');
+    const fn = vm.runInContext(`(function(module, exports, require, __filename, __dirname) {\n${fs.readFileSync(ipcFile, 'utf8')}\n})`, context, { filename: ipcFile });
+    fn(mod, mod.exports, req, ipcFile, path.dirname(ipcFile));
+    return mod.exports;
+  };
+  context = vm.createContext({ require: name => name === 'electron' ? electron : name === './src/store' ? store : name === './src/native/proxy-ipc' ? loadProxyIpc() : name === 'axios' ? { get: async (url, options) => { requests.push({ url, options }); if (typeof requestError === 'function') return requestError(url, options); if (requestError) throw requestError; return { status: 200 }; } } : req(name), __dirname: path.dirname(source), process: { ...process, env: { ...env } }, console: { log() {}, warn() {}, error() {} }, Buffer, URL, Response, Request, Headers, AbortController, setTimeout, clearTimeout });
   vm.runInContext(fs.readFileSync(source, 'utf8'), context, { filename: source });
   require('./fixtures/trusted-ipc.cjs')(context, handlers);
   return { context, handlers, proxyCalls, requests, menus, session: electron.session.defaultSession, store, saved: () => structuredClone(saved) };
@@ -91,7 +99,11 @@ async function check(name, run) {
       assert(options.signal, 'the probe must supply a cancellation signal');
       options.signal.addEventListener('abort', () => reject(Object.assign(new Error('canceled'), {code:'ERR_CANCELED'})), {once:true});
     }));
-    h.context.setTimeout = (fn, ms) => setTimeout(fn, Math.min(ms, 5));
+    h.context.setTimeout = (fn, ms) => {
+      const timer = setTimeout(fn, Math.min(ms, 5));
+      timer.unref = () => timer;
+      return timer;
+    };
     const result = await h.handlers['test-proxy']({}, custom);
     assert.equal(result.success, false);
     assert.match(result.error, /超时/);
@@ -211,8 +223,8 @@ async function check(name, run) {
     const route = realResolver(h.context.process.env);
     await h.context.applyProxySettings(custom);
     assert.equal(route(target), 'http://127.0.0.1:19192');
-    assert.equal(h.context.process.env.NO_PROXY, undefined);
-    assert.equal(h.context.process.env.no_proxy, undefined);
+    assert.equal(h.context.process.env.NO_PROXY, '127.0.0.1,localhost,::1');
+    assert.equal(h.context.process.env.no_proxy, '127.0.0.1,localhost,::1');
     await h.context.applyProxySettings({ proxy_enabled: true, proxy_mode: 'direct' });
     assert.equal(route(target), '');
     await h.context.applyProxySettings(system);

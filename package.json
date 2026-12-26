@@ -1,8 +1,8 @@
 {
   "name": "hongguo-downloader",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "macRelease": {
-    "version": "1.1.5"
+    "version": "1.1.6"
   },
   "description": "红果短剧播放与下载",
   "main": "main.js",
@@ -59,8 +59,15 @@
   },
   "build": {
     "appId": "io.github.jackotom.hongguo-drama-mac",
-    "productName": "红果短剧",
-    "afterPack": "scripts/after-pack-mac-l10n.cjs",
+    "productName": "HongGuo",
+    "protocols": [
+      {
+        "name": "Hongguo Drama",
+        "schemes": [
+          "hongguo-drama"
+        ]
+      }
+    ],
     "directories": {
       "output": "dist"
     },
@@ -267,7 +274,7 @@
     "appImage": {
       "executableArgs": []
     },
-    "buildVersion": "1.1.5"
+    "buildVersion": "1.1.6"
   },
   "engines": {
     "node": ">=22.12"

@@ -2049,8 +2049,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       const converting = compatPrefetchRef.current.filter(task => !task.ready).length;
       slots -= converting;
       const cached = kept.filter(item => item.ready).length;
-      const detailText = [targets.length ? `在线预取 ${cached}/${targets.length} 集` : '',
-        converting ? `后台转码中 ${converting} 集` : '', queuedBytes >= 2 * 1024 ** 3 ? '已达预取容量，随播放继续' : ''];
+      const detailText = [targets.length ? t('在线预取 {0}/{1} 集', [cached, targets.length]) : '',
+        converting ? t('后台转码中 {0} 集', [converting]) : '', queuedBytes >= 2 * 1024 ** 3 ? t('已达预取容量，随播放继续') : ''];
       setGroupProgress(detailText.filter(Boolean).join(' · '));
     }
     const existing = new Set(kept.map(request => prefetchKey(request.seriesId, request.vid, request.quality)));
@@ -2308,10 +2308,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       }
       if (!mountedRef.current) return;
       if (group) {
-        const size = count ? `已释放 ${fmtSize(freed)}` : '没有可释放的原集缓存';
-        const note = [temporary?.freed ? `另释放拼接临时文件 ${fmtSize(temporary.freed)}` : '',
-          skipped ? `${skipped} 集按设置保留` : '', failure].filter(Boolean).join(' · ');
-        setCleanupReport({ sid, label: `第 ${group.number} 大集 · ${size}`, note, failed: !!failure });
+        const size = count ? t('已释放 {0}', [fmtSize(freed)]) : t('没有可释放的原集缓存');
+        const note = [temporary?.freed ? t('另释放拼接临时文件 {0}', [fmtSize(temporary.freed)]) : '',
+          skipped ? t('{0} 集按设置保留', [skipped]) : '', failure && t(failure)].filter(Boolean).join(' · ');
+        setCleanupReport({ sid, label: t('第 {0} 大集 · {1}', [group.number, size]), note, failed: !!failure });
       } else if (failure) showToast(failure);
       else if (count) showToast(`第 ${ci} 集已看完，清理文件和缓存（释放 ${fmtSize(freed)}）`);
       refreshCacheInfo();
@@ -2930,11 +2930,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         return;
       }
       const parts = [];
-      if (dm.ok) parts.push(`成功 ${dm.ok} 份`);
-      if (dm.skipped) parts.push(`已跳过 ${dm.skipped} 份`);
-      if (dm.fail) parts.push(`失败 ${dm.fail} 份`);
-      const countText = Number.isFinite(dm.items) ? `，共 ${dm.items} 条` : '';
-      const msg = `弹幕导出完成：${parts.join('、') || '无新增'}${countText}`;
+      if (dm.ok) parts.push(t('成功 {0} 份', [dm.ok]));
+      if (dm.skipped) parts.push(t('已跳过 {0} 份', [dm.skipped]));
+      if (dm.fail) parts.push(t('失败 {0} 份', [dm.fail]));
+      const countText = Number.isFinite(dm.items) ? t('，共 {0} 条', [dm.items]) : '';
+      const msg = `弹幕导出完成：${parts.join('、') || t('无新增')}${countText}`;
       setDanmakuProgress({
         requestId: request.requestId,
         status: dm.fail && !dm.ok && !dm.skipped ? 'error' : 'done',

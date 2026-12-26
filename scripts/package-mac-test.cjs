@@ -9,15 +9,16 @@ assert.equal(process.arch, 'arm64', '本地测试包面向 Apple 芯片 Mac');
 
 const root = path.resolve(__dirname, '..');
 const dist = path.join(root, 'dist');
-const product = '红果短剧本地测试';
+const product = 'HongGuoTest';
 const bundleName = `${product}.app`;
 const bundleId = 'io.github.yuangy1995.hongguo.local';
 const output = path.join(dist, 'local-mac-test', 'mac-arm64');
 const destination = path.join(output, bundleName);
 const legacyBuilds = [
   ['local-mac-1.0.0', '红果短剧.app', 'io.github.jackotom.hongguo-drama-mac'],
-  ['local-mac-1.0.0-isolated', bundleName, bundleId],
-  ['local-mac-1.0.0-mist-layout', bundleName, bundleId],
+  ['local-mac-1.0.0-isolated', '红果短剧本地测试.app', bundleId],
+  ['local-mac-1.0.0-mist-layout', '红果短剧本地测试.app', bundleId],
+  ['local-mac-test', '红果短剧本地测试.app', bundleId],
 ];
 
 const plist = (bundle, key) => execFileSync('/usr/libexec/PlistBuddy',
@@ -28,6 +29,8 @@ const plainDirectory = directory => fs.lstatSync(directory, { throwIfNoEntry: fa
 
 function verify(bundle) {
   assert.equal(plist(bundle, 'CFBundleShortVersionString'), macRelease.version);
+  assert.equal(plist(bundle, 'CFBundleVersion'), macRelease.version);
+  assert.equal(plist(bundle, 'CFBundleExecutable'), product);
   assert.equal(plist(bundle, 'CFBundleIdentifier'), bundleId);
   execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
 }

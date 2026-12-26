@@ -97,3 +97,38 @@ test('queue bar shows post-processing and the local resume action during cooldow
  assert.ok(ui.find(node=>node.children?.includes('正在转码/后处理 ')));
  ui.unmount();
 });
+
+test('failed delete with files surfaces inline alert and keep-files fallback', async () => {
+ const deleteCalls = [];
+ let currentTasks = [{ id: 'task-1', title: 'Fixture', status: 'completed', totalBytes: 1024 }];
+ const api = {
+  getDownloadTasks: async () => currentTasks,
+  getSeriesList: async () => [],
+  deleteTasksWithFiles: async (ids, deleteFiles) => {
+   deleteCalls.push({ ids: [...ids], deleteFiles });
+   if (deleteFiles) return { success: false, count: 0, freed: 0, error: '文件正被占用，无法删除' };
+   currentTasks = [];
+   return { success: true, count: ids.length, freed: 0 };
+  },
+ };
+ const ui = harness(api, { tasks: currentTasks, active: false });
+ ui.render();
+ ui.findTitled('删除本剧全部任务', 'dm-series-actions').props.onClick();
+ ui.render();
+ const confirm = ui.slots[11];
+ assert.ok(confirm?.onOk, 'delete confirm dialog should be open');
+ await confirm.onOk(true);
+ await tick();
+ ui.render();
+ assert.deepEqual(deleteCalls[0], { ids: ['task-1'], deleteFiles: true });
+ const alert = ui.find(node => node.props?.className?.includes?.('dm-delete-alert'));
+ assert.ok(alert, 'inline delete error alert must appear');
+ const keepFilesBtn = ui.findButton('仅删除记录');
+ assert.ok(keepFilesBtn, 'keep-files fallback button must appear');
+ await keepFilesBtn.props.onClick();
+ await tick();
+ ui.render();
+ assert.deepEqual(deleteCalls[1], { ids: ['task-1'], deleteFiles: false });
+ assert.equal(ui.find(node => node.props?.className?.includes?.('dm-delete-alert')), undefined);
+ ui.unmount();
+});

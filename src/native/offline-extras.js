@@ -159,7 +159,11 @@ function walkMediaFiles(rootDir, maxDepth = 3) {
   return results;
 }
 
-function relinkDownloadTasks(tasks, scanDirs, { readDirectoryIdentity, runningDownloads } = {}) {
+function relinkDownloadTasks(tasks, scanDirs, {
+  readDirectoryIdentity,
+  readFileIdentity: readFileIdentityFn = readFileIdentity,
+  runningDownloads,
+} = {}) {
   const dirs = [...new Set((Array.isArray(scanDirs) ? scanDirs : [scanDirs]).filter(Boolean).map(d => path.resolve(d)))];
   const diskFiles = [];
   const seenPaths = new Set();
@@ -228,7 +232,7 @@ function relinkDownloadTasks(tasks, scanDirs, { readDirectoryIdentity, runningDo
       if (Number(old?.size || task.totalBytes) !== file.size) continue;
       if (!old && file.parentKey !== titleKey && file.parentKey !== oldParent) continue;
       try {
-        const identity = readFileIdentity(file.path);
+        const identity = readFileIdentityFn(file.path);
         if (old && !sameFileObject(old, identity) && (!old.contentHash || old.contentHash !== identity.contentHash)) continue;
         if (!old && readDirectoryIdentity) {
           const birth = Number(identity.birthtimeNs) / 1e6;

@@ -120,8 +120,16 @@ assert.deepEqual(availableRelease({ tag_name: 'v1.1.4' }, '1.1.3', macSource), {
 assert.deepEqual(availableRelease({ tag_name: 'v1.1.5' }, '1.1.4', macSource), {
   version: '1.1.5', url: 'https://github.com/yuangy1995/hongguo/releases/tag/v1.1.5',
 });
-assert.equal(pkg.version, '1.1.5', 'Current source release target must be 1.1.5');
-assert.equal(pkg.build.buildVersion, pkg.version);
+assert.deepEqual(availableRelease({ tag_name: 'v1.1.6' }, '1.1.5', macSource), {
+  version: '1.1.6', url: 'https://github.com/yuangy1995/hongguo/releases/tag/v1.1.6',
+});
+assert.equal(pkg.version, '1.1.6', 'Current source release target must be 1.1.6');
+const effectiveBuildVersion = pkg.build.buildVersion ?? pkg.version;
+assert.equal(
+  effectiveBuildVersion,
+  pkg.version,
+  `Desktop buildVersion (${effectiveBuildVersion}) must match package version (${pkg.version}) so CFBundleVersion does not collide with the next release`,
+);
 assert.equal(lock.version, pkg.version, 'Lockfile version must match the release');
 assert.equal(lock.packages[''].version, pkg.version, 'Lockfile root package must match the release');
 assert.equal(availableRelease({ tag_name: 'v2.0' }, '1.80.0').version, '2.0.0');

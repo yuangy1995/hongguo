@@ -101,20 +101,25 @@ jobs:
           tested="$(mktemp -d)"
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/红果短剧.app"
+          app="$(find "$mount" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          test -n "$app" && test -d "$app"
+          app_name="$(basename "$app")"
           codesign --verify --deep --strict "$app"
           codesign -dv "$app" 2>&1 | grep -F 'Signature=adhoc'
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$version"
+          exec_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          test -n "$exec_name"
           if [ "$ARCH" = x64 ]; then expected=x86_64; else expected=arm64; fi
-          test "$(lipo "$app/Contents/MacOS/红果短剧" -archs)" = "$expected"
+          test "$(lipo "$app/Contents/MacOS/$exec_name" -archs)" = "$expected"
           packaged_sdk="$app/Contents/Resources/app.asar.unpacked/build/sdk-playback/darwin-$ARCH/hongguo-sdk-playback"
           test -x "$packaged_sdk"
           test "$(lipo "$packaged_sdk" -archs)" = "$expected"
           "$packaged_sdk" --help 2>&1 | grep -F -- '--video'
-          ditto "$app" "$tested/红果短剧.app"
+          ditto "$app" "$tested/$app_name"
           hdiutil detach "$mount"
           trap - EXIT
-          node scripts/verify-mac-release.cjs "$tested/红果短剧.app" dist/mac-release/mac-result.json
+          node scripts/verify-mac-release.cjs "$tested/$app_name" dist/mac-release/mac-result.json
           cp "$dmg" "$RUNNER_TEMP/hongguo-media/"*source.tar.gz dist/mac-release/
           printf '%s\n' "$GITHUB_SHA" > dist/mac-release/SOURCE-SHA.txt
           cd dist/mac-release

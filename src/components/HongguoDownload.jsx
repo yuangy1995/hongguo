@@ -172,7 +172,7 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     setErrorMsg('');
     setSeriesData(data);
     clearTextExport();
-    setSelectedVids(new Set(data.episodes.filter((ep) => !ep.locked).map((ep) => ep.vid)));
+    setSelectedVids(new Set(data.episodes.filter((ep) => !ep.locked && !ep.account_locked).map((ep) => ep.vid)));
     setSuccessMsg(`已选中《${data.series_title}》共 ${data.total} 集，可直接播放或提交下载`);
   };
 
@@ -208,8 +208,8 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
       if (request !== resolveRequest.current) return;
       if (res?.success && res.data) {
         setSeriesData(res.data);
-        // 默认全选，网页未提供的集数自动尝试 App 片源。
-        const allVids = new Set(res.data.episodes.filter((ep) => !ep.locked).map((ep) => ep.vid));
+        // 默认全选免费公开集；海外已登录会员的付费集（account_locked）不自动批量勾选，防手滑批量抓取触发封号。
+        const allVids = new Set(res.data.episodes.filter((ep) => !ep.locked && !ep.account_locked).map((ep) => ep.vid));
         setSelectedVids(allVids);
         setSuccessMsg(`解析成功！找到《${res.data.series_title}》共 ${res.data.total} 集`);
       } else {
@@ -235,10 +235,10 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     setSelectedVids(next);
   };
 
-  // 全选
+  // 全选（自动跳过锁定集与海外会员付费集，避免一键全选触发封号风控）
   const handleSelectAll = () => {
     if (!seriesData) return;
-    setSelectedVids(new Set(seriesData.episodes.filter((ep) => !ep.locked).map((ep) => ep.vid)));
+    setSelectedVids(new Set(seriesData.episodes.filter((ep) => !ep.locked && !ep.account_locked).map((ep) => ep.vid)));
   };
 
   // 反选
@@ -246,7 +246,7 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     if (!seriesData) return;
     const next = new Set();
     for (const ep of seriesData.episodes) {
-      if (!ep.locked && !selectedVids.has(ep.vid)) {
+      if (!ep.locked && !ep.account_locked && !selectedVids.has(ep.vid)) {
         next.add(ep.vid);
       }
     }
@@ -271,7 +271,7 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     } else if (type === 'last30') {
       targetEps = eps.slice(Math.max(0, total - 30));
     }
-    setSelectedVids(new Set(targetEps.filter((ep) => !ep.locked).map((ep) => ep.vid)));
+    setSelectedVids(new Set(targetEps.filter((ep) => !ep.locked && !ep.account_locked).map((ep) => ep.vid)));
   };
 
   // 根据区间字符串应用筛选 (如 "1-30" 或 "1,5,10-20")
@@ -579,7 +579,7 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
               <div className="series-meta">
                 <h3 className="series-title">《{seriesData.series_title}》</h3>
                 <div className="series-tags">
-                  <span className="badge">{mediaSourceLabel(seriesData.series_id, mediaSources)}</span>
+                  <span className="badge">{t(mediaSourceLabel(seriesData.series_id, mediaSources))}</span>
                   <span className="badge">{t("共 ")}{t(seriesData.total)}{t(" 集")}</span>
                   <span className="badge badge-secondary">{t("已选 ")}{t(selectedVids.size)}{t(" 集")}</span>
                 </div>
@@ -750,6 +750,9 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
           )}
 
           {seriesData.episodes.some((ep) => ep.locked) && <p className="settings-hint">{t("锁定集需在来源平台解锁，本应用不提供解锁；全选和范围选择会自动跳过。")}</p>}
+          {/^(reelshort|dramabox):/.test(String(seriesData.series_id || '')) && (
+            <p className="settings-hint builtin-source-risk-inline" role="note">{t("风险提示：如已登录个人会员账号，请仅按正常观看需求使用，切勿拼命下载或批量抓取付费视频，高频请求极易触发平台风控导致封号，请勿滥用。")}</p>
+          )}
 
           <SeasonSwitcher seriesId={seriesData.series_id} active={active} switchingId={switchingSeasonId}
             busy={submitting || openingPlayer} onSelectSeason={handleSwitchSeason} />

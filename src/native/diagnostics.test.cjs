@@ -83,3 +83,67 @@ test('fixLoopbackProxy updates NO_PROXY and switches unreachable custom host/por
   assert.equal(saved.proxy_enabled, false);
   assert.equal(applied.proxy_mode, 'direct');
 });
+
+test('diagnoseLocalPlay and fixLoopbackProxy work with real proxy_host/proxy_port settings and createProxyConfig', async () => {
+  // Case 1: Dead custom loopback proxy configured via proxy_host/proxy_port
+  const env1 = { HTTP_PROXY: 'http://127.0.0.1:7890', HTTPS_PROXY: 'http://127.0.0.1:7890' };
+  const proxyCfg1 = createProxyConfig({ env: env1 });
+  const deadSettings = { proxy_enabled: true, proxy_mode: 'custom', proxy_host: '127.0.0.1', proxy_port: '7890' };
+  const beforeReport = await diagnoseLocalPlay({ ...normal, env: env1, settings: deadSettings, probePort: async () => false });
+  assert.equal(beforeReport.checks.find(c => c.id === 'proxy-loopback').status, 'error');
+
+  let saved1 = null;
+  const fix1 = await fixLoopbackProxy({
+    env: env1,
+    settings: deadSettings,
+    saveSettings: async (s) => { saved1 = s; },
+    applyProxy: async (s) => { proxyCfg1.applyToEnv(proxyCfg1.resolve(s), env1); },
+    probePort: async () => false,
+  });
+  assert.equal(fix1.switchedToDirect, true);
+  assert.equal(saved1.proxy_enabled, false);
+  assert.equal(saved1.proxy_mode, 'direct');
+  assert.equal(env1.HTTP_PROXY, undefined);
+  assert.equal(env1.HTTPS_PROXY, undefined);
+  assert.ok(env1.NO_PROXY.includes('127.0.0.1'));
+  const afterReport1 = await diagnoseLocalPlay({ ...normal, env: env1, settings: saved1, probePort: async () => false });
+  assert.equal(afterReport1.checks.find(c => c.id === 'proxy-loopback').status, 'ok');
+  assert.match(afterReport1.summary, /设置 → 来源与网络/);
+
+  // Case 2: Live custom loopback proxy keeps NO_PROXY loopback bypass after applyToEnv
+  const env2 = {};
+  const proxyCfg2 = createProxyConfig({ env: env2 });
+  const liveSettings = { proxy_enabled: true, proxy_mode: 'custom', proxy_host: '127.0.0.1', proxy_port: '7890' };
+  proxyCfg2.applyToEnv(proxyCfg2.resolve(liveSettings), env2);
+  assert.ok(env2.NO_PROXY.includes('127.0.0.1'));
+  assert.ok(env2.NO_PROXY.includes('localhost'));
+  const fix2 = await fixLoopbackProxy({
+    env: env2,
+    settings: liveSettings,
+    applyProxy: async (s) => { proxyCfg2.applyToEnv(proxyCfg2.resolve(s), env2); },
+    probePort: async () => true,
+  });
+  assert.equal(fix2.switchedToDirect, false);
+  assert.equal(env2.HTTP_PROXY, 'http://127.0.0.1:7890');
+  assert.ok(env2.NO_PROXY.includes('127.0.0.1'));
+  const afterReport2 = await diagnoseLocalPlay({ ...normal, env: env2, settings: liveSettings, probePort: async () => true });
+  assert.equal(afterReport2.checks.find(c => c.id === 'proxy-loopback').status, 'ok');
+
+  // Case 3: System mode with dead loopback env switches to direct and keeps dead env cleaned after applyProxy
+  const env3 = { HTTP_PROXY: 'http://127.0.0.1:18999' };
+  const proxyCfg3 = createProxyConfig({ env: env3 });
+  const sysSettings = { proxy_enabled: true, proxy_mode: 'system' };
+  let saved3 = null;
+  const fix3 = await fixLoopbackProxy({
+    env: env3,
+    settings: sysSettings,
+    saveSettings: async (s) => { saved3 = s; },
+    applyProxy: async (s) => { proxyCfg3.applyToEnv(proxyCfg3.resolve(s), env3); },
+    probePort: async () => false,
+  });
+  assert.equal(fix3.switchedToDirect, true);
+  assert.equal(saved3.proxy_enabled, false);
+  assert.equal(saved3.proxy_mode, 'direct');
+  assert.equal(env3.HTTP_PROXY, undefined);
+  assert.ok(env3.NO_PROXY.includes('127.0.0.1'));
+});

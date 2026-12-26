@@ -135,10 +135,21 @@ const picker = ui => ui.find(n => n.props.className?.includes('series-picker-btn
   await test('storage recovery event clears the displayed failure', async () => {
     const source = fs.readFileSync(require.resolve('../src/App.jsx'), 'utf8');
     const effect = source.match(/useEffect\(\(\) => window\.electronAPI\.onStorageError\?\.\([\s\S]*?\), \[\]\);/)[0];
-    let receive, displayed;
-    vm.runInNewContext(effect, { useEffect: fn => fn(), setStorageError: value => { displayed = value; }, window: { electronAPI: { onStorageError: fn => { receive = fn; } } } });
-    receive({ error: '模拟保存失败' }); assert.equal(displayed, '模拟保存失败');
-    receive(null); assert.equal(displayed, '');
+    let receive, displayed, retryable, retrying;
+    vm.runInNewContext(effect, {
+      useEffect: fn => fn(),
+      setStorageError: value => { displayed = value; },
+      setStorageErrorRetryable: value => { retryable = value; },
+      setStorageRetrying: value => { retrying = value; },
+      window: { electronAPI: { onStorageError: fn => { receive = fn; } } },
+    });
+    receive({ error: '模拟保存失败', retryable: true });
+    assert.equal(displayed, '模拟保存失败');
+    assert.equal(retryable, true);
+    receive(null);
+    assert.equal(displayed, '');
+    assert.equal(retryable, false);
+    assert.equal(retrying, false);
   });
   process.exitCode = failures ? 1 : 0;
 })();

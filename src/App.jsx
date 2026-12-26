@@ -82,6 +82,10 @@ export default function App({ platformPages = {} }) {
   const [libraryTabRequest, setLibraryTabRequest] = useState(null);
   const [visited, setVisited] = useState(() => [page]);
   const [storageError, setStorageError] = useState('');
+  const [storageErrorRetryable, setStorageErrorRetryable] = useState(false);
+  const [storageRetrying, setStorageRetrying] = useState(false);
+  const [settingsSectionFocus, setSettingsSectionFocus] = useState(null);
+  const [incomingStrategyDraft, setIncomingStrategyDraft] = useState(null);
   const [appInfo, setAppInfo] = useState(null); // { version, brand, appName }
   const [appIconId, setAppIconId] = useState(getAppIcon);
   const currentAppIcon = getAppIconOption(appIconId);
@@ -169,7 +173,27 @@ export default function App({ platformPages = {} }) {
 
   useEffect(() => window.electronAPI.onStorageError?.((data) => {
     setStorageError(data === null ? '' : data?.error || '数据保存失败，请检查磁盘空间和目录权限后重试。');
+    setStorageErrorRetryable(Boolean(data && data.retryable));
+    if (data === null) setStorageRetrying(false);
   }), []);
+
+  const handleRetrySaveStore = async () => {
+    if (storageRetrying) return;
+    setStorageRetrying(true);
+    try {
+      const result = await window.electronAPI.retrySaveStore?.();
+      if (result?.success) {
+        setStorageError('');
+        setStorageErrorRetryable(false);
+      } else if (result && result.success === false && result.error) {
+        setStorageError(result.error);
+      }
+    } catch (error) {
+      setStorageError(error?.message || '数据保存失败，请检查磁盘空间和目录权限后重试。');
+    } finally {
+      setStorageRetrying(false);
+    }
+  };
 
   const navigate = useCallback((nextPage) => {
     const mappedPage = nextPage === 'calendar' ? 'history' : nextPage === 'download' ? 'browse' : nextPage;
@@ -187,6 +211,11 @@ export default function App({ platformPages = {} }) {
     setPage(mappedPage);
   }, []);
 
+  const openSettingsSection = useCallback((section) => {
+    if (section) setSettingsSectionFocus({ section, ts: Date.now() });
+    navigate('settings');
+  }, [navigate]);
+
   // 主进程发来的导航指令（例如浏览页点「立即播放」）
   useEffect(() => {
     if (!window.electronAPI.onNavigate) return undefined;
@@ -196,9 +225,29 @@ export default function App({ platformPages = {} }) {
         setPlayerTarget({ ...data.payload, ts: Date.now() });
         return;
       }
-      if (data.payload) setPlayerTarget({ ...data.payload, ts: Date.now() });
+      if (data.page === 'settings' && data.payload?.section) {
+        setSettingsSectionFocus({ section: data.payload.section, ts: Date.now() });
+      } else if (data.payload) {
+        setPlayerTarget({ ...data.payload, ts: Date.now() });
+      }
       navigate(data.page);
     });
+  }, [navigate]);
+
+  // 监听 hongguo-drama://import-strategy 深链导入草稿，自动跳转到设置「来源与网络」并弹出导入确认
+  useEffect(() => {
+    let active = true;
+    const handleStrategyDraft = (draft) => {
+      if (!active || !draft) return;
+      setIncomingStrategyDraft({ draft, ts: Date.now() });
+      setSettingsSectionFocus({ section: 'network', ts: Date.now() });
+      navigate('settings');
+    };
+    const unsubscribe = window.electronAPI.onStrategyDraftReceived?.(handleStrategyDraft);
+    window.electronAPI.strategyGetPendingDraft?.().then((res) => {
+      if (active && res?.success && res.draft) handleStrategyDraft(res.draft);
+    }).catch(() => {});
+    return () => { active = false; unsubscribe?.(); };
   }, [navigate]);
 
   const renderPage = (id) => {
@@ -243,10 +292,19 @@ export default function App({ platformPages = {} }) {
       case 'manager':
         return <DownloadManager active={page === id} onNavigate={navigate} />;
       case 'diagnostics':
-        return <DiagnosticsSettings />;
+        return <DiagnosticsSettings standalone onOpenStrategyCenter={() => openSettingsSection('network')} />;
       case 'settings':
         if (platformPages.settings) return React.createElement(platformPages.settings, { active: page === id, appInfo });
-        return <><SettingsPage active={page === id} preview={appInfo?.preview} configNote={appInfo?.configNote} wakeRegionFocus={wakeRegionFocus} />
+        return <><SettingsPage
+          active={page === id}
+          preview={appInfo?.preview}
+          configNote={appInfo?.configNote}
+          wakeRegionFocus={wakeRegionFocus}
+          sectionFocus={settingsSectionFocus}
+          incomingStrategyDraft={incomingStrategyDraft}
+          onConsumeIncomingDraft={() => setIncomingStrategyDraft(null)}
+          onNavigate={navigate}
+        />
           {(layout === 'portrait' || sidebarCollapsed) && page === id && <AccountSidebar onCheckpoint={captureAccountCheckpoint} />}</>;
       default:
         return <Browse active={page === 'browse'} onNavigate={navigate} searchRequest={browseSearchRequest} />;
@@ -433,7 +491,7 @@ export default function App({ platformPages = {} }) {
           <button className="btn btn-outline btn-sm" disabled={wakeSettingsOpening} onClick={() => toggleStealth(false)}>{t("退出小窗")}</button>
         </div></div>}
         {stealthError && <div className="app-storage-error" role="alert">{t(stealthError)}</div>}
-        {storageError && <div className="app-storage-error" role="alert"><span>{t(storageError)}</span><button className="btn btn-outline btn-sm" onClick={() => setStorageError('')}>{t("关闭提示")}</button></div>}
+        {storageError && <div className="app-storage-error" role="alert"><span>{t(storageError)}</span><div className="app-storage-error-actions">{storageErrorRetryable && <button className="btn btn-primary btn-sm" disabled={storageRetrying} onClick={handleRetrySaveStore}>{t(storageRetrying ? "正在重试..." : "重试保存")}</button>}<button className="btn btn-outline btn-sm" onClick={() => { setStorageError(''); setStorageErrorRetryable(false); }}>{t("关闭提示")}</button></div></div>}
         {visited.map((id) => <main className="main-content" data-page={id} hidden={page !== id}
           aria-label={page === id ? t(currentPage?.label) : undefined} key={id}>{renderPage(id)}</main>)}
       </div>

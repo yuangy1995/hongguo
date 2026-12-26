@@ -104,8 +104,12 @@ function createProxyConfig({ env = process.env, testUrl = DEFAULT_TEST_URL } = {
       if (resolved.mode === 'system') {
         if (originalEnv[key] !== undefined) targetEnv[key] = originalEnv[key];
         else delete targetEnv[key];
-      } else if (resolved.mode === 'custom' && resolved.url && key.toLowerCase() !== 'no_proxy') {
-        targetEnv[key] = resolved.url;
+      } else if (resolved.mode === 'custom' && resolved.url) {
+        if (key.toLowerCase() === 'no_proxy') {
+          targetEnv[key] = '127.0.0.1,localhost,::1';
+        } else {
+          targetEnv[key] = resolved.url;
+        }
       } else {
         delete targetEnv[key];
       }

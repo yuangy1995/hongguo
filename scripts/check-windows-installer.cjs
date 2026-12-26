@@ -47,6 +47,7 @@ async function runInstallerCheck() {
   const mediaDir = path.join(temp, 'downloads');
   const setup = path.join(root, 'dist', setupName);
   const exe = path.join(installDir, pkg.build.productName + '.exe');
+  const legacyExe = path.join(installDir, '红果短剧.exe');
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   let child, socket, sequence = 0;
   const pending = new Map();
@@ -82,10 +83,10 @@ async function runInstallerCheck() {
     }
   }
 
-  function install(installer = setup) {
+  function install(installer = setup, expectedExe = exe) {
     // /D must be the final NSIS argument; this path belongs only to this CI run.
     execFileSync(installer, ['/S', '/currentuser', '/D=' + installDir], { timeout: 120000, windowsHide: true, stdio: 'pipe' });
-    assert(fs.existsSync(exe), 'NSIS did not install the application at the isolated destination');
+    assert(fs.existsSync(expectedExe), 'NSIS did not install the application at the isolated destination');
   }
 
   function evaluate(expression) {
@@ -101,8 +102,8 @@ async function runInstallerCheck() {
     });
   }
 
-  async function launch(expectedVersion = pkg.version) {
-    child = spawn(exe, ['--mute-audio', '--user-data-dir=' + profile, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=9440'], { stdio: 'ignore' });
+  async function launch(expectedVersion = pkg.version, targetExe = exe) {
+    child = spawn(targetExe, ['--mute-audio', '--user-data-dir=' + profile, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=9440'], { stdio: 'ignore' });
     let launchError;
     child.once('error', error => { launchError = error; });
     let target;
@@ -187,8 +188,8 @@ async function runInstallerCheck() {
       settings: isolatedSettings,
       series: [{ series_id: historyId, series_title: 'Installer upgrade verification', total: 2, episodes: [] }],
     }));
-    install(oldSetup);
-    await launch(previousRelease.version);
+    install(oldSetup, legacyExe);
+    await launch(previousRelease.version, legacyExe);
     assert.equal((await evaluate('(async () => { const settings = await window.electronAPI.getSettings(); return window.electronAPI.saveSettings({ ...settings, download_quality: "1080p" }); })()')).success, true);
     assert.equal((await evaluate(`window.electronAPI.savePlaybackPosition(${JSON.stringify(historyId)}, 2, 37.5)`)).success, true);
     assert.equal(await evaluate(`localStorage.setItem("hongguo-upgrade-smoke", "from-${previousRelease.version}"); localStorage.getItem("hongguo-upgrade-smoke")`), `from-${previousRelease.version}`);

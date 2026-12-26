@@ -61,8 +61,7 @@ function blockedAddress() {
   return Object.assign(new Error('官网片源及其跳转、解析结果必须指向公网'), { code: 'ERR_WEB_MEDIA_ADDRESS', mediaRetryable: true });
 }
 
-// The local VPN's Fake-IP route can return a different CDN result. Fall back to fixed
-// HTTPS resolvers only when every system answer is Fake-IP; never connect to Fake-IP.
+// Fixed HTTPS resolvers used only when trustedOfficialDns is explicitly requested.
 const publicDnsCache = new Map(), publicDnsPending = new Map();
 const PUBLIC_DNS_CACHE_LIMIT = 256;
 // 复用安全 DoH 解析 Agent 实例，避免每次解析重复创建 Agent 对象
@@ -147,11 +146,13 @@ function webMediaRequestOptions(value, { trustedOfficialDns = false } = {}) {
         if (error) return callback(error);
         // Validate actual socket resolution; a separate preflight permits rebinding.
         if (target && (!addresses.length || addresses.some(item => !isPublicAddress(item.address)))) {
-          const fakeFallback = addresses.length > 0
+          // For ordinary media on a legitimate public hostname, permit pure Fake-IP / Fake-IP+public answers
+          // so OS TUN proxies keep domain routing intact; mixed true-private answers remain hard-blocked.
+          const fakeAllowed = addresses.length > 0
             && addresses.some(item => isFakeAddress(item.address))
             && addresses.every(item => isFakeAddress(item.address) || isPublicAddress(item.address));
-          if (fakeFallback && !entry.downgraded && settings.family !== 6) {
-            resolvePublicAddresses(hostname).then(finish, callback);
+          if (fakeAllowed) {
+            finish(addresses);
             return;
           }
           return callback(blockedAddress());

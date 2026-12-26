@@ -68,7 +68,16 @@ const SETTINGS_SECTIONS = [
   ['network', '来源与网络'], ['updates', '通知与更新'],
 ];
 
-function SettingsPage({ active = true, preview = false, configNote = '', wakeRegionFocus = 0 }) {
+function SettingsPage({
+  active = true,
+  preview = false,
+  configNote = '',
+  wakeRegionFocus = 0,
+  sectionFocus = null,
+  incomingStrategyDraft = null,
+  onConsumeIncomingDraft = null,
+  onNavigate = null,
+}) {
   useLanguage();
   const skin = useSkin();
   const danmakuSource = useDanmakuSource();
@@ -77,6 +86,11 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
   const settingsPage = useRef(null);
   useSoftCheckboxDrag(settingsPage);
   useEffect(() => { if (wakeRegionFocus) setSection('playback'); }, [wakeRegionFocus]);
+  useEffect(() => {
+    if (!sectionFocus?.section) return;
+    setSection(sectionFocus.section);
+    settingsPage.current?.closest('.main-content')?.scrollTo({ top: 0 });
+  }, [sectionFocus?.ts]);
   const [saved, setSaved] = useState(false);
   const [confirmAutoDelete, setConfirmAutoDelete] = useState(false);
   const [proxyOpen, setProxyOpen] = useState(false);
@@ -538,7 +552,11 @@ function SettingsPage({ active = true, preview = false, configNote = '', wakeReg
       </section>
       <div className="settings-source-cards" hidden={section !== 'network'}>
         <BuiltinSources />
-        <SourcePackSettings />
+        <SourcePackSettings
+          incomingDraft={incomingStrategyDraft}
+          onConsumeIncomingDraft={onConsumeIncomingDraft}
+          onOpenDiagnostics={onNavigate ? () => onNavigate('diagnostics') : undefined}
+        />
         <CustomSources active={active && section === 'network'} />
         {window.electronAPI?.rotateDeviceFingerprint && (
           <section className="settings-card" aria-label={t('设备指纹轮换')}>

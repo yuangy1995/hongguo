@@ -286,3 +286,78 @@
   -webkit-backdrop-filter: blur(12px) saturate(180%);
   box-shadow: var(--glass-depth), 0 0 0 0.5px var(--glass-rim-shade), 0 4px 10px -4px rgba(0, 0, 0, 0.30);
 }
+
+/* 磨砂玻璃皮肤：AI 诊断、策略中心与海外登录区块可读性适配 */
+:root[data-skin="frosted"] .desktop-mist .ai-mode-tabs {
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border-color: var(--border-muted);
+}
+:root[data-skin="frosted"] .desktop-mist .ai-mode-tab {
+  border-radius: 999px;
+}
+:root[data-skin="frosted"] .desktop-mist :is(
+  .builtin-source-auth,
+  .diag-decode-bar,
+  .diag-tool-card,
+  .strategy-ai-panel,
+  .strategy-progress-panel,
+  .strategy-candidate-box,
+  .strategy-hub-link-bar,
+  .strategy-spec-box,
+  .ai-bridge-box,
+  .ai-inline-drawer,
+  .ai-cloud-drawer,
+  .source-pack-status > div
+) {
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 1px 3px rgba(20, 30, 50, 0.06);
+}
+:root[data-skin="frosted"][data-theme="dark"] .desktop-mist :is(
+  .builtin-source-auth,
+  .diag-decode-bar,
+  .diag-tool-card,
+  .strategy-ai-panel,
+  .strategy-progress-panel,
+  .strategy-candidate-box,
+  .strategy-hub-link-bar,
+  .strategy-spec-box,
+  .ai-bridge-box,
+  .ai-inline-drawer,
+  .ai-cloud-drawer,
+  .source-pack-status > div
+) {
+  background: rgba(34, 36, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+:root[data-skin="frosted"] .desktop-mist :is(.ai-active-banner, .strategy-override-banner, .strategy-external-ai-box) {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--accent-border);
+  box-shadow: var(--glass-depth), 0 4px 14px -6px rgba(10, 122, 255, 0.18);
+}
+:root[data-skin="frosted"][data-theme="dark"] .desktop-mist :is(.ai-active-banner, .strategy-override-banner, .strategy-external-ai-box) {
+  background: rgba(28, 42, 62, 0.72);
+  border-color: var(--accent-border);
+}
+:root[data-skin="frosted"] .desktop-mist :is(.ai-agent-row-wrap, .custom-strategy-list li, .source-order-list li) {
+  background: rgba(255, 255, 255, 0.52);
+}
+:root[data-skin="frosted"][data-theme="dark"] .desktop-mist :is(.ai-agent-row-wrap, .custom-strategy-list li, .source-order-list li) {
+  background: rgba(32, 34, 40, 0.68);
+}
+:root[data-skin="frosted"] .desktop-mist .ai-agent-list li.is-selected .ai-agent-row-wrap,
+:root[data-skin="frosted"] .desktop-mist .custom-strategy-list li.is-active {
+  background: rgba(255, 255, 255, 0.82);
+}
+:root[data-skin="frosted"][data-theme="dark"] .desktop-mist .ai-agent-list li.is-selected .ai-agent-row-wrap,
+:root[data-skin="frosted"][data-theme="dark"] .desktop-mist .custom-strategy-list li.is-active {
+  background: rgba(38, 62, 92, 0.72);
+}
+:root[data-skin="frosted"] .desktop-mist .strategy-modal {
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+}
+:root[data-skin="frosted"] .desktop-mist .strategy-textarea {
+  border-radius: 14px;
+}

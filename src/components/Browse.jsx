@@ -17,6 +17,7 @@ const PAGE_CACHE_KEY = 'hongguo.catalog.page.v1';
 const CATALOG_CHANNEL_KEY = 'hongguo.catalog.channel.v1';
 const PAGE_CACHE_MAX = 8;
 const PAGE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const isRankingCategory = slug => typeof slug === 'string' && (slug.startsWith('hot-') || slug === 'new-drama-rank');
 
 function ContinueWatching({ active }) {
   const [record, setRecord] = useState(null);
@@ -252,7 +253,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
       // page the user is already on when refreshing another page or after an expired back.
       const useCached = cached && (!appCatalog || !sameView || samePage);
       const fallbackUrl = source === 'hongguo' && catalogChannel === 'web'
-        ? `https://hongguoduanju.com/${cat.startsWith('hot-') ? 'rank' : 'category'}/${encodeURIComponent(cat)}${gen ? `/${encodeURIComponent(gen)}` : ''}${pg > 1 ? `?page=${pg}` : ''}` : '';
+        ? `https://hongguoduanju.com/${cat === 'new-drama' || cat === 'new-drama-rank' ? 'rank/new-drama' : `${isRankingCategory(cat) ? 'rank' : 'category'}/${encodeURIComponent(cat)}`}${gen ? `/${encodeURIComponent(gen)}` : ''}${pg > 1 ? `?page=${pg}` : ''}` : '';
       setUnsupported(false);
       setError('');
       setRefreshNotice('');
@@ -309,7 +310,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
         setMeta(next.meta);
         setSourceUrl(next.sourceUrl);
         if (next.results.length) {
-          if (!cat.startsWith('hot-')) {
+          if (!isRankingCategory(cat)) {
             discoveryPages.delete(queryKey);
             discoveryPages.set(queryKey, next);
             if (discoveryPages.size > 24) discoveryPages.delete(discoveryPages.keys().next().value);
@@ -321,7 +322,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
             const sameOrder = previousResults.length === next.results.length
               && previousResults.every((item, index) => String(item.series_id) === String(next.results[index]?.series_id));
             setRefreshNotice(sameOrder
-              ? cat.startsWith('hot-')
+              ? isRankingCategory(cat)
                 ? `刷新完成：来源榜单顺序未变化（${next.results.length} 部）。`
                 : `刷新完成：来源返回的短剧及顺序未变化（${next.results.length} 部）。`
               : `刷新完成：片单已更新（${next.results.length} 部）。`);
@@ -467,7 +468,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
       setRandomMode(false);
       if (slug === category) return;
     }
-    if (!slug.startsWith('hot-') && slug !== 'comic') return selectDiscoveryBatch(slug, '');
+    if (!isRankingCategory(slug) && slug !== 'comic') return selectDiscoveryBatch(slug, '');
     if (slug === category) return;
     invalidateList();
     refreshFirstPage.current = false;
@@ -482,7 +483,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
   };
 
   const switchGenre = (slug) => {
-    if (!category.startsWith('hot-') && category !== 'comic') return selectDiscoveryBatch(category, slug);
+    if (!isRankingCategory(category) && category !== 'comic') return selectDiscoveryBatch(category, slug);
     if (slug === genre) return;
     invalidateList();
     refreshToFirstPage.current = false;
@@ -546,8 +547,8 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
         episodes,
         completedCount: episodes.filter((e) => e.status === 'completed').length,
       });
-      // 默认全选未下载的
-      setSelectedIdx(new Set(episodes.filter((e) => !e.locked && e.status !== 'completed').map((e) => e.vid_index)));
+      // 默认全选未下载的免费公开集（跳过海外会员付费集 account_locked，防手滑批量抓取封号）
+      setSelectedIdx(new Set(episodes.filter((e) => !e.locked && !e.account_locked && e.status !== 'completed').map((e) => e.vid_index)));
     } catch (e) {
       if (request === detailRequest.current) showToast('打开失败: ' + e.message, 'error');
     } finally {
@@ -563,12 +564,12 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
     setSelectedIdx(next);
   };
 
-  // 区间快选：1-50 / 前10 / 后30 / 全选 / 清空
-  const applyRange = (expr) => {
+  // 区间快选：用户手填区间保留精确范围；快捷按钮（前10/前30/后30）默认跳过海外付费集
+  const applyRange = (expr, skipAccountLocked = false) => {
     if (!detail) return;
     try {
       const nums = parseEpisodeRange(expr, detail.episodes.length);
-      setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked && nums.has(e.vid_index)).map((e) => e.vid_index)));
+      setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked && (!skipAccountLocked || !e.account_locked) && nums.has(e.vid_index)).map((e) => e.vid_index)));
       setRangeError('');
     } catch (error) { setRangeError(error.message); }
   };
@@ -692,7 +693,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
         {source === 'hongguo' ? <>
           {[false, true].map(ranking => {
             const group = (categories.length ? categories : [{ slug: 'real-drama', label: '真人剧' }])
-              .filter(c => c.slug.startsWith('hot-') === ranking);
+              .filter(c => (c.group === 'rank' || isRankingCategory(c.slug)) === ranking);
             return group.length > 0 && <div className="browse-cats" role="group" aria-label={t(ranking ? '热播榜单' : '短剧分类')} key={String(ranking)}>
               {group.map((c) => (
                 <button
@@ -724,9 +725,10 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
         </div>
       ) : <>
       {sourcesError && <p className="browse-source-note" role="status">{t("来源列表更新失败，暂用上次列表。可在设置重新保存来源后重试。")}</p>}
-      {source.startsWith('custom:') && <p className="browse-source-note">{t("来自 ")}{mediaSourceLabel(source, mediaSources)}{t(" 的接口目录，按来源顺序显示，不代表热播榜。")}</p>}
+      {source.startsWith('custom:') && <p className="browse-source-note">{t("来自 ")}{t(mediaSourceLabel(source, mediaSources))}{t(" 的接口目录，按来源顺序显示，不代表热播榜。")}</p>}
       {source === 'xifan' && <p className="browse-source-note">{t("当前提供题材分类，西饭热播榜暂未接入。")}</p>}
-      {source === 'reelshort' && <p className="browse-source-note">{t("官网公开片单，按原顺序显示，每类最多 12 部；当前只提供首页快照，无后续分页。受地区限制，付费集请在官方平台确认权限。")}</p>}
+      {source === 'reelshort' && <p className="browse-source-note">{t("官网公开片单，按原顺序显示，每类最多 12 部；当前只提供首页快照，无后续分页。如需按个人会员权限观看，可在「设置 → 来源与网络」登录官网账号（请勿批量抓取或拼命下载，极易封号）。")}</p>}
+      {source === 'dramabox' && <p className="browse-source-note">{t("DramaBox 官网公开片单；如需按个人会员权限观看，可在「设置 → 来源与网络」登录官网账号（请勿批量抓取或拼命下载，极易封号）。")}</p>}
 
       {/* 题材 chips */}
       <div className="browse-filters">
@@ -773,8 +775,8 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                 activeIndex={Math.min(stackIndex, visibleResults.length - 1)}
                 onSelectIndex={setStackIndex}
                 onExpandItem={item => openSeries(item)}
-                ranking={category.startsWith('hot-')}
-                sourceLabel={mediaSourceLabel(source, mediaSources)}
+                ranking={isRankingCategory(category)}
+                sourceLabel={t(mediaSourceLabel(source, mediaSources))}
               />
             )}
             <div className="browse-grid">
@@ -885,7 +887,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                     {detail.cover && <img key={detail.cover} src={detail.cover} alt="" className="browse-drawer-cover" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                     <div className="browse-drawer-meta">
                       <div className="browse-drawer-count">
-                        {mediaSourceLabel(detail.series_id, mediaSources)}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}
+                        {t(mediaSourceLabel(detail.series_id, mediaSources))}{t(" · 共 ")}{t(detail.total)}{t(" 集 · 已下载 ")}<b>{t(detail.completedCount)}</b>{t(" 集")}
                         {detail.completion_status === 'completed' && <span className="browse-drawer-status">{t("已完结")}</span>}
                         {detail.completion_status === 'ongoing' && <span className="browse-drawer-status">{t("更新中")}</span>}
                       </div>
@@ -901,6 +903,9 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}
                       {detail.episodes.some((ep) => ep.locked) && <div className="browse-drawer-sub">{t("标记“锁定”的集数需在来源平台解锁，本应用不提供解锁。")}</div>}
+                      {/^(reelshort|dramabox):/.test(String(detail.series_id || '')) && (
+                        <div className="browse-drawer-sub builtin-source-risk-inline" role="note">{t("风险提示：如已登录个人会员账号，请仅按正常观看需求使用，切勿拼命下载或批量抓取付费视频，高频请求极易触发平台风控导致封号，请勿滥用。")}</div>
+                      )}
                     </div>
                     <div className="browse-drawer-hero-actions">
                       <button className="btn btn-primary browse-play-primary" disabled={!detail.episodes.some((ep) => !ep.locked)} onClick={playNow}>
@@ -931,10 +936,10 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                 <div className="browse-drawer-foot">
                   <div className="browse-dl-tools">
                     <div className="preset-row">
-                      <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`)}>{t("前10集")}</button>
-                      <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`)}>{t("前30集")}</button>
-                      <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`)}>{t("后30集")}</button>
-                      <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked).map((e) => e.vid_index)))}>{t("全选")}</button>
+                      <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(10, detail.total)}`, true)}>{t("前10集")}</button>
+                      <button className="btn-chip" onClick={() => applyRange(`1-${Math.min(30, detail.total)}`, true)}>{t("前30集")}</button>
+                      <button className="btn-chip" onClick={() => applyRange(`${Math.max(1, detail.total - 29)}-${detail.total}`, true)}>{t("后30集")}</button>
+                      <button className="btn-chip" onClick={() => setSelectedIdx(new Set(detail.episodes.filter((e) => !e.locked && !e.account_locked).map((e) => e.vid_index)))}>{t("全选")}</button>
                       <button className="btn-chip" onClick={() => setSelectedIdx(new Set())}>{t("清空")}</button>
                     </div>
                     <div className="browse-range-row">

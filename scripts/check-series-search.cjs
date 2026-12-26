@@ -148,5 +148,82 @@ function searchModule() { assert.ok(fs.existsSync(file), 'bounded search module 
       assert.equal(unsupported.success, false); assert.equal(calls.length, 0);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
+  await check('seasonTitle strips separators before explicit seasons while keeping bare trailing digits fuzzy', () => {
+    const { seasonTitle } = require('../src/native/watch-history');
+    assert.deepEqual(seasonTitle('持械入宋：第一季'), { base: '持械入宋', season: 1, explicit: true });
+    assert.deepEqual(seasonTitle('持械入宋：第十二季'), { base: '持械入宋', season: 12, explicit: true });
+    assert.deepEqual(seasonTitle('少夫人来自东北'), { base: '少夫人来自东北', season: 1, explicit: false });
+    assert.deepEqual(seasonTitle('少夫人来自东北2'), { base: '少夫人来自东北2', season: 1, explicit: false });
+    assert.deepEqual(seasonTitle('重返1998'), { base: '重返1998', season: 1, explicit: false });
+  });
+  await check('searchSeries expands all seasons in order and keeps alternate producer versions grouped', async () => {
+    const s1 = { series_id: '7671966197985856536', series_title: '持械入宋：第一季' };
+    const s2 = { series_id: '7676706788724460568', series_title: '持械入宋：第二季' };
+    const s11 = { series_id: '7704532495357725721', series_title: '持械入宋：第十一季' };
+    const alt1 = { series_id: '7666404568275635224', series_title: '持械入宋' };
+    const alt2 = { series_id: '7675687876633316377', series_title: '持械入宋第二季' };
+    const searchCalls = [];
+    const expandCalls = [];
+    const expanded = await searchModule().searchSeries(
+      '持械入宋：第十一季',
+      async kw => { searchCalls.push(kw); return ok([s11, alt1]); },
+      [],
+      {
+        expandSeasons: async id => {
+          expandCalls.push(id);
+          if (id === s11.series_id) return { success: true, results: [s2, s1] };
+          if (id === alt1.series_id) return { success: true, results: [alt2] };
+          return { success: true, results: [] };
+        },
+      }
+    );
+    assert.deepEqual(searchCalls, ['持械入宋：第十一季'], 'official season expansion skips redundant keyword retries');
+    assert.deepEqual(expandCalls, [s11.series_id, alt1.series_id]);
+    assert.deepEqual(expanded.results.map(item => item.series_id), [s1.series_id, s2.series_id, s11.series_id, alt1.series_id, alt2.series_id]);
+    assert.equal(expanded.results[0].same_series, true);
+    assert.equal(expanded.results[0].season_count, 3);
+    assert.equal(expanded.results[0].series_group_relevance, 0);
+  });
+  await check('searchSeries orders numeric/Chinese-numeral families accurately and skips unrelated/self-only expansion', async () => {
+    const r1 = { series_id: '7701000000000000001', series_title: '重返18' };
+    const r2 = { series_id: '7701000000000000002', series_title: '重返18：第二季' };
+    const numeric = await searchModule().searchSeries(
+      '重返18',
+      async () => ok([r2]),
+      [],
+      { expandSeasons: async () => ({ success: true, results: [r1] }) }
+    );
+    assert.deepEqual(numeric.results.map(item => item.series_id), [r1.series_id, r2.series_id]);
+
+    const zh1 = { series_id: '7702000000000000001', series_title: '少夫人来自东北' };
+    const zh2 = { series_id: '7702000000000000002', series_title: '少夫人来自东北二' };
+    const zh3 = { series_id: '7702000000000000003', series_title: '少夫人来自东北三' };
+    const zhExpanded = await searchModule().searchSeries(
+      '少夫人来自东北',
+      async () => ok([zh2]),
+      [],
+      { expandSeasons: async () => ({ success: true, results: [zh3, zh1] }) }
+    );
+    assert.deepEqual(zhExpanded.results.map(item => item.series_id), [zh1.series_id, zh2.series_id, zh3.series_id]);
+
+    let unrelatedExpands = 0;
+    await searchModule().searchSeries(
+      '目标剧名',
+      async () => ok([{ series_id: '7703000000000000001', series_title: '完全无关的剧' }]),
+      [],
+      { expandSeasons: async () => { unrelatedExpands++; return { success: true, results: [] }; } }
+    );
+    assert.equal(unrelatedExpands, 0, 'unrelated primary results must not trigger season expansion requests');
+
+    const fallbackCalls = [];
+    const selfOnly = await searchModule().searchSeries(
+      '双子房客',
+      async kw => { fallbackCalls.push(kw); return ok(kw === '双子房客' ? [first] : [second]); },
+      [],
+      { expandSeasons: async () => ({ success: true, results: [first] }) }
+    );
+    assert.deepEqual(fallbackCalls, ['双子房客', '双子房客第二季', '双子房客第2季'], 'self-only responses must not suppress keyword season fallback');
+    assert.ok(selfOnly.results.some(item => item.series_id === second.series_id));
+  });
   if (failures) process.exitCode = 1;
 })();

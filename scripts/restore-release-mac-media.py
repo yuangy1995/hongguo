@@ -45,7 +45,10 @@ for name, checksum in assets[arch].items():
     mount = tempfile.mkdtemp(prefix='hongguo-mac-media-')
     try:
         subprocess.run(['hdiutil', 'attach', str(target), '-readonly', '-nobrowse', '-mountpoint', mount], check=True)
-        bin_dir = Path(mount) / '红果短剧.app' / 'Contents' / 'Resources' / 'bin'
+        apps = sorted(p for p in Path(mount).glob('*.app') if p.is_dir() and not p.is_symlink())
+        if not apps:
+            raise ValueError(f'DMG 中未找到应用包：{name}')
+        bin_dir = apps[0] / 'Contents' / 'Resources' / 'bin'
         for tool in ('ffmpeg', 'ffprobe', 'librempeg'):
             dest = tools / tool
             shutil.copy2(bin_dir / tool, dest)

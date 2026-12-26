@@ -896,9 +896,35 @@
   background: var(--soft-raised-bg);
   box-shadow: var(--soft-card-shadow);
 }
+:root[data-skin="soft"] .desktop-mist .builtin-source-entry {
+  border-bottom: 0;
+  padding: 0;
+}
 :root[data-skin="soft"] .desktop-mist .proxy-switch-row + .proxy-switch-row,
-:root[data-skin="soft"] .desktop-mist .builtin-source-row + .builtin-source-row {
-  margin-top: 9px;
+:root[data-skin="soft"] .desktop-mist .builtin-source-row + .builtin-source-row,
+:root[data-skin="soft"] .desktop-mist .builtin-source-entry + .builtin-source-entry {
+  margin-top: 10px;
+}
+:root[data-skin="soft"] .desktop-mist .builtin-source-auth-block {
+  margin-top: 8px;
+  gap: 8px;
+}
+:root[data-skin="soft"] .desktop-mist .builtin-source-auth {
+  border: 0;
+  border-radius: 14px;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+  padding: 10px 14px;
+}
+:root[data-skin="soft"] .desktop-mist .builtin-source-risk {
+  border-radius: 14px;
+  border: 1px solid rgba(199, 63, 63, 0.28);
+  background: var(--danger-bg);
+  box-shadow: var(--soft-inset-sm);
+}
+:root[data-skin="soft"][data-theme="dark"] .desktop-mist .builtin-source-risk {
+  border-color: rgba(248, 113, 113, 0.34);
+  background: rgba(127, 29, 29, 0.26);
 }
 :root[data-skin="soft"] .desktop-mist .proxy-switch-row > .proxy-switch-text {
   order: 1;
@@ -1461,4 +1487,152 @@
     grid-template-columns: 96px minmax(0, 1fr);
     gap: 14px;
   }
+}
+
+/* AI 自检修复、本机 AI 引擎与取源策略中心新拟物适配 */
+:root[data-skin="soft"] .desktop-mist :is(
+  .diag-decode-bar,
+  .strategy-ai-panel,
+  .strategy-progress-panel,
+  .strategy-candidate-box,
+  .strategy-hub-link-bar,
+  .strategy-spec-box,
+  .strategy-trace-details,
+  .ai-bridge-box,
+  .ai-inline-drawer,
+  .ai-cloud-drawer,
+  .source-pack-status > div
+) {
+  border: 0;
+  border-radius: 15px;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+}
+:root[data-skin="soft"] .desktop-mist :is(
+  .ai-active-banner,
+  .strategy-override-banner,
+  .strategy-external-ai-box
+) {
+  border: 1px solid var(--accent-border);
+  border-radius: 16px;
+  background: var(--soft-raised-bg);
+  box-shadow: var(--soft-card-shadow);
+}
+:root[data-skin="soft"] .desktop-mist .diag-tool-card {
+  border: 0;
+  border-radius: 16px;
+  background: var(--soft-raised-bg);
+  box-shadow: var(--soft-card-shadow);
+}
+:root[data-skin="soft"] .desktop-mist .diag-tool-card:hover:not(:disabled) {
+  background: var(--soft-hover-bg);
+  box-shadow: var(--soft-keycap-hover);
+}
+:root[data-skin="soft"] .desktop-mist .diag-tool-card:active:not(:disabled) {
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+  transform: none;
+}
+:root[data-skin="soft"] .desktop-mist :is(
+  .diag-tool-action,
+  .source-order-test,
+  .source-order-arrow,
+  .ai-agent-pick-btn
+) {
+  border: 0;
+  background: var(--soft-raised-bg);
+  box-shadow: var(--soft-keycap-shadow);
+}
+:root[data-skin="soft"] .desktop-mist :is(.source-order-test, .source-order-arrow, .ai-agent-pick-btn):hover:not(:disabled) {
+  background: var(--soft-hover-bg);
+  box-shadow: var(--soft-keycap-hover);
+  color: var(--accent-text);
+}
+:root[data-skin="soft"] .desktop-mist .source-order-test.is-ok {
+  background: var(--success-bg);
+  color: var(--success);
+}
+:root[data-skin="soft"] .desktop-mist .source-order-test.is-fail {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+:root[data-skin="soft"] .desktop-mist .ai-mode-tabs {
+  border: 0;
+  border-radius: 13px;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+  padding: 4px;
+}
+:root[data-skin="soft"] .desktop-mist .ai-mode-tab {
+  border-radius: 9px;
+}
+:root[data-skin="soft"] .desktop-mist .ai-mode-tab.is-active {
+  background: var(--soft-raised-bg) !important;
+  color: var(--accent-text) !important;
+  box-shadow: var(--soft-keycap-shadow) !important;
+}
+:root[data-skin="soft"] .desktop-mist :is(.ai-agent-list, .custom-strategy-list, .source-order-list) {
+  border: 0;
+  border-radius: 16px;
+  padding: 6px;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+:root[data-skin="soft"] .desktop-mist :is(.ai-agent-list, .custom-strategy-list, .source-order-list) > li {
+  border-top: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--soft-raised-bg);
+  box-shadow: var(--soft-keycap-shadow);
+}
+:root[data-skin="soft"] .desktop-mist .ai-agent-list > li {
+  padding: 0;
+}
+:root[data-skin="soft"] .desktop-mist .ai-agent-row-wrap {
+  background: transparent;
+}
+:root[data-skin="soft"] .desktop-mist .ai-agent-row-wrap:hover {
+  background: var(--soft-hover-bg);
+}
+:root[data-skin="soft"] .desktop-mist .ai-agent-list li.is-selected .ai-agent-row-wrap,
+:root[data-skin="soft"] .desktop-mist .custom-strategy-list li.is-active {
+  background: var(--soft-hover-bg);
+  box-shadow: inset 3px 0 0 var(--soft-led), var(--soft-keycap-shadow);
+}
+:root[data-skin="soft"] .desktop-mist .ai-agent-radio {
+  border: 0;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+}
+:root[data-skin="soft"] .desktop-mist .ai-agent-radio.is-checked {
+  background: var(--soft-led);
+  box-shadow: var(--soft-led-glow);
+  color: #fff;
+}
+:root[data-skin="soft"] .desktop-mist .source-order-toggle {
+  border: 0;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+}
+:root[data-skin="soft"] .desktop-mist .source-order-toggle.is-enabled {
+  background: var(--soft-led);
+  box-shadow: var(--soft-led-glow);
+}
+:root[data-skin="soft"] .desktop-mist .strategy-route-pill {
+  border: 0;
+  background: var(--soft-raised-bg);
+  box-shadow: var(--soft-keycap-shadow);
+}
+:root[data-skin="soft"] .desktop-mist .strategy-textarea {
+  border: 0;
+  border-radius: 14px;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+}
+:root[data-skin="soft"] .desktop-mist .dm-delete-alert {
+  border-radius: 15px;
+  box-shadow: var(--soft-inset-sm);
 }

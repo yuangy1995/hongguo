@@ -75,7 +75,8 @@ async function defaultStageAppFromDmg(dmgFile, workDir, expectedVersion, expecte
   await execFileAsync('/usr/bin/hdiutil', ['attach', dmgFile, '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mountDir]);
   try {
     const entries = await readdir(mountDir, { withFileTypes: true });
-    const appEntry = entries.find(entry => entry.name === '红果短剧.app' && entry.isDirectory() && !entry.isSymbolicLink())
+    const appEntry = entries.find(entry => entry.name === 'HongGuo.app' && entry.isDirectory() && !entry.isSymbolicLink())
+      || entries.find(entry => entry.name === '红果短剧.app' && entry.isDirectory() && !entry.isSymbolicLink())
       || entries.find(entry => entry.name.endsWith('.app') && entry.isDirectory() && !entry.isSymbolicLink());
     if (!appEntry) throw Object.assign(new Error('Missing application bundle'), { invalidBundle: true });
     const mountedApp = path.join(mountDir, appEntry.name);

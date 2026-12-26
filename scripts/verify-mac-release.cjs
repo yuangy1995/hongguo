@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net'), os = require('node:os');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { connect, sleep } = require('./fixtures/cdp.cjs');
 const { version } = require('../package.json');
 const [,, bundle, receipt] = process.argv;
@@ -17,7 +17,9 @@ const qa = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-mac-check-'));
   const profile=path.join(qa,'profile'), media=path.join(qa,'media');
   fs.mkdirSync(profile); fs.mkdirSync(media);
   fs.writeFileSync(path.join(profile, 'data.json'), JSON.stringify({settings:{root:media,app_updates_enabled:false,watch_updates_enabled:false}}));
-  const exe=path.join(bundle,'Contents/MacOS/红果短剧');
+  const execName = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', path.join(bundle, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
+  assert(execName && path.basename(execName) === execName && execName !== '.' && execName !== '..', 'Invalid CFBundleExecutable');
+  const exe = path.join(bundle, 'Contents/MacOS', execName);
   const log=fs.openSync(path.join(qa,'app.log'),'w');
   const child=spawn(exe,[
     '--mute-audio','--lang=zh-CN','--user-data-dir='+profile,'--disable-background-timer-throttling',

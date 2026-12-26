@@ -97,6 +97,7 @@ test('discards a cancelled partial image and permits retry', async t => {
 });
 
 test('resolves macOS app bundle paths safely', () => {
+  assert.equal(resolveMacAppPath('/Applications/HongGuo.app/Contents/MacOS/HongGuo'), '/Applications/HongGuo.app');
   assert.equal(resolveMacAppPath('/Applications/红果短剧.app/Contents/MacOS/红果短剧'), '/Applications/红果短剧.app');
   assert.equal(resolveMacAppPath('/Users/test/App/Custom.app/Contents/MacOS/Electron'), '/Users/test/App/Custom.app');
   assert.equal(resolveMacAppPath('/usr/local/bin/node'), null);
@@ -104,14 +105,14 @@ test('resolves macOS app bundle paths safely', () => {
 });
 
 test('self-replaces writable macOS app bundle and quits without opening DMG', async t => {
-  const execPath = '/Applications/红果短剧.app/Contents/MacOS/红果短剧';
-  const stagedPath = '/tmp/staged/红果短剧.app';
+  const execPath = '/Applications/HongGuo.app/Contents/MacOS/HongGuo';
+  const stagedPath = '/tmp/staged/HongGuo.app';
   const applied = [];
   let quits = 0, blocker = '还有下载任务未完成';
   const { updater, opened, states } = await fixture(t, {
     execPath,
     installBlocker: () => blocker,
-    canSelfReplace: async target => target === '/Applications/红果短剧.app',
+    canSelfReplace: async target => target === '/Applications/HongGuo.app',
     stageAppFromDmg: async (_file, _dir, expectedVersion, expectedArch) => {
       assert.equal(expectedVersion, version);
       assert.equal(expectedArch, 'arm64');
@@ -133,7 +134,7 @@ test('self-replaces writable macOS app bundle and quits without opening DMG', as
   assert.equal(installed.state.status, 'installing');
   assert.equal(opened.length, 0);
   assert.equal(applied.length, 1);
-  assert.equal(applied[0].targetAppPath, '/Applications/红果短剧.app');
+  assert.equal(applied[0].targetAppPath, '/Applications/HongGuo.app');
   assert.equal(applied[0].stagedApp, stagedPath);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(quits, 1);
@@ -141,7 +142,7 @@ test('self-replaces writable macOS app bundle and quits without opening DMG', as
 });
 
 test('falls back to opening DMG on staging errors and rejects invalid bundles', async t => {
-  const execPath = '/Applications/红果短剧.app/Contents/MacOS/红果短剧';
+  const execPath = '/Applications/HongGuo.app/Contents/MacOS/HongGuo';
   const fallback = await fixture(t, {
     execPath,
     canSelfReplace: async () => true,
