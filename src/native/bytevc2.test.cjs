@@ -531,7 +531,13 @@ test('stalled hardware conversion falls back to software encoder and stalled sof
   const swRejected = assert.rejects(swRun, error => error.code === 'BYTEVC2_CONVERSION_STALLED');
   while (!sw.calls.length) await new Promise(resolve => setImmediate(resolve));
   sw.children[0].stdout.write('out_time_us=1200000\nprogress=continue\n');
-  await swRejected;
+  // stallTimer is unref'd in production so it never pins a dying process; keep the mock event loop alive until it fires.
+  const keepAlive = setTimeout(() => {}, 2000);
+  try {
+    await swRejected;
+  } finally {
+    clearTimeout(keepAlive);
+  }
   assert.equal(sw.calls.length, 1);
   assert.equal(fs.existsSync(sw.output), false);
 });

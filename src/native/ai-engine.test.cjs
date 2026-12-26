@@ -13,16 +13,17 @@ test('buildAugmentedPath adds macOS/Linux and Windows common CLI paths including
   try {
     const nvmV22 = path.join(dir, '.nvm', 'versions', 'node', 'v22.14.0', 'bin');
     fs.mkdirSync(nvmV22, { recursive: true });
+    const posixHome = dir.split(path.sep).join('/');
     const posixPath = aiEngine.buildAugmentedPath({
       env: { PATH: '/usr/bin' },
       platform: 'darwin',
-      homeDir: dir,
+      homeDir: posixHome,
     });
     assert.ok(posixPath.includes('/opt/homebrew/bin'));
     assert.ok(posixPath.includes('/usr/local/bin'));
-    assert.ok(posixPath.includes(path.join(dir, '.local', 'bin')));
-    assert.ok(posixPath.includes(path.join(dir, '.bun', 'bin')));
-    assert.ok(posixPath.includes(nvmV22));
+    assert.ok(posixPath.includes(path.posix.join(posixHome, '.local', 'bin')));
+    assert.ok(posixPath.includes(path.posix.join(posixHome, '.bun', 'bin')));
+    assert.ok(posixPath.includes(path.posix.join(posixHome, '.nvm', 'versions', 'node', 'v22.14.0', 'bin')));
 
     const winPath = aiEngine.buildAugmentedPath({
       env: { PATH: 'C:\\Windows\\System32', APPDATA: 'C:\\Users\\demo\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local', USERPROFILE: 'C:\\Users\\demo' },
@@ -41,11 +42,12 @@ test('detectLocalAgents finds installed CLI and probes local Ollama/LM Studio en
   const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ai-bin-'));
   const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hongguo-ai-sandbox-'));
   try {
-    const fakeCodex = path.join(binDir, 'codex');
-    fs.writeFileSync(fakeCodex, '#!/bin/sh\necho codex 0.1.0\n', { mode: 0o755 });
+    const isWin = process.platform === 'win32';
+    const fakeCodex = path.join(binDir, isWin ? 'codex.exe' : 'codex');
+    fs.writeFileSync(fakeCodex, isWin ? 'MZ' : '#!/bin/sh\necho codex 0.1.0\n', { mode: 0o755 });
     const agents = await aiEngine.detectLocalAgents({
       env: { PATH: binDir },
-      platform: 'darwin',
+      platform: process.platform,
       homeDir: binDir,
       sandboxDir,
       execFile: (exe, args, opts, cb) => {
