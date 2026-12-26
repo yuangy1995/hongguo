@@ -357,3 +357,17 @@ test('strict inputs reject malformed URLs, imprecise identities, non-string quer
     assert.ok(!error.message.includes(VALUES.device_id), 'errors must not contain identities');
   }
 });
+
+test('Medusa reflects profile os_api and device_brand when provided and defaults os_api to 36', () => {
+  const api = load();
+  const defaultDevice = fields(fields(messageFor(api).message.get(23)).get(12));
+  assert.equal(sint(defaultDevice, 24), 36);
+  const rotated = messageFor(api, {
+    values: { ...VALUES, device_type: '24117RK2CC', device_brand: 'Xiaomi', os_version: '15', os_api: '35' },
+  });
+  const rotatedDevice = fields(fields(rotated.message.get(23)).get(12));
+  assert.equal(sint(rotatedDevice, 24), 35);
+  assert.equal(text(rotatedDevice, 31), 'Xiaomi');
+  assert.equal(text(rotatedDevice, 34), 'Xiaomi');
+  assert.equal(text(rotatedDevice, 30), '24117RK2CC');
+});

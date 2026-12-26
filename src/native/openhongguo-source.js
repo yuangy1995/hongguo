@@ -254,6 +254,12 @@ function createOpenhongguoSource({
 } = {}) {
   let anonymousLimitedUntil = 0;
   let resettingDevice = null;
+  let activeClient = null;
+  const loadClient = async signal => {
+    const client = await withAbort(getClient(), signal);
+    activeClient = client;
+    return client;
+  };
   const noteFailure = error => {
     if (error?.code === 'ANONYMOUS_LIMITED') anonymousLimitedUntil = now() + anonymousLimitCooldownMs;
     return error;
@@ -266,6 +272,12 @@ function createOpenhongguoSource({
     }
     return resettingDevice;
   };
+  function resetAnonymousState() {
+    anonymousLimitedUntil = 0;
+    if (activeClient && typeof activeClient.resetDevice === 'function') {
+      void resetDeviceOnce(activeClient).catch(() => {});
+    }
+  }
   async function resolve(vid, options = {}) {
     throwIfAborted(options.signal);
     if (now() < anonymousLimitedUntil) {
@@ -274,7 +286,7 @@ function createOpenhongguoSource({
         cooldown: true,
       });
     }
-    const client = await withAbort(getClient(), options.signal);
+    const client = await loadClient(options.signal);
     let result;
     try {
       result = await withAbort(client.resolvePlayback(String(vid)), options.signal);
@@ -315,7 +327,7 @@ function createOpenhongguoSource({
         cooldown: true,
       });
     }
-    const client = await withAbort(getClient(), options.signal);
+    const client = await loadClient(options.signal);
     let details;
     try {
       details = await withAbort(client.getSeriesBatch([sid]), options.signal);
@@ -423,7 +435,7 @@ function createOpenhongguoSource({
     const budget = boundedSignal(options.signal, timeout);
     try {
       throwIfAborted(budget.signal);
-      const client = await withAbort(getClient(), budget.signal);
+      const client = await loadClient(budget.signal);
       throwIfAborted(budget.signal);
       const request = () => withAbort(client.search(query, {
           ...(cursor ? { cursor } : {}),
@@ -455,7 +467,7 @@ function createOpenhongguoSource({
     }
   }
 
-  return { resolve, list, search };
+  return { resolve, list, search, resetAnonymousState };
 }
 
 const provider = createOpenhongguoSource();
@@ -470,4 +482,5 @@ module.exports = {
   fetchEpisodeList: (...args) => provider.list(...args),
   fetchPlayUrlSingle: (...args) => provider.resolve(...args),
   search: (...args) => provider.search(...args),
+  resetAnonymousState: () => provider.resetAnonymousState(),
 };

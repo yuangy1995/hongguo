@@ -61,12 +61,32 @@ const PLAYBACK_DEVICE = { ...DEVICE, version_code: '74332', version_name: '7.4.3
     manifest_version_code: '74332', update_version_code: '74332', pv_player: '74332' };
 const PLAYBACK_UA = VIDEO_UA.replace(DEVICE.version_code, PLAYBACK_DEVICE.version_code);
 
-function resetPlaybackState() {
-    playbackReadyAt = 0;
-    playbackRejection = null;
+function resetPlaybackState({ preserveCooldown = false } = {}) {
     playbackEmptyRounds = 0;
-    playbackIdentityResetAt = 0;
     playbackV8CooldownUntil = 0;
+    if (!preserveCooldown) {
+        playbackReadyAt = 0;
+        playbackRejection = null;
+        playbackIdentityResetAt = 0;
+    }
+}
+
+function isIdentityRestrictionError(error) {
+    if (!error) return false;
+    if ([401, 403, 429].includes(Number(error.status))) return true;
+    if (error.code === 'BUSINESS_REJECTED' && Number(error.businessCode) === 110001) return true;
+    if (error.code === 'DEVICE_REGISTRATION_FAILED'
+        && !['TIMEOUT', 'NETWORK_ERROR'].includes(String(error.registrationFailure || ''))) return true;
+    return false;
+}
+
+function rotatePlaybackIdentity({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - playbackIdentityResetAt < 30000) return false;
+    playbackDevice.resetPlaybackDevice?.({ rotateProfile: playbackDevice.isAutoRotateEnabled?.() !== false });
+    playbackIdentityResetAt = now;
+    playbackEmptyRounds = 0;
+    return true;
 }
 
 function identityProfileParams(identity) {
@@ -95,6 +115,12 @@ function buildProfileUserAgent(identity, versionCode = '71332') {
     const profile = playbackDevice.getDeviceProfileForIdentity?.(identity);
     if (!profile) return VIDEO_UA.replace('71332', String(versionCode));
     return `com.phoenix.read/${versionCode} (Linux; U; Android ${profile.os_version}; zh_CN; ${profile.device_model}; Build/${profile.build_id}; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)`;
+}
+
+function buildProfileShortUserAgent(identity, versionCode = '72232') {
+    const profile = playbackDevice.getDeviceProfileForIdentity?.(identity);
+    if (!profile) return SEARCH_UA.replace('72232', String(versionCode));
+    return `com.phoenix.read/${versionCode} (Linux; U; Android ${profile.os_version}; zh_CN; ${profile.device_model}; Build/${profile.build_id})`;
 }
 
 function beginPlaybackV8Probe() {
@@ -303,8 +329,15 @@ class AesV3 {
 }
 function xmxor(data, key) { const encoded=Buffer.alloc(data.length); for(let i=0;i<data.length;i+=1){const at=(i*4)&28;const d0=key[at],d1=key[at+1];let d2=((((data[i]<<4)|(data[i]>>>4))&255)+d0);d2=(~d2)^d1;d2=((((d2&255)<<3)|((d2&255)>>>5))&255);d2=(d2+d1)&255;d2=(d2^d0)&255;encoded[data.length-i-1]=(~d2)&255;} let last=encoded[encoded.length-1]^encoded[encoded.length-2];const first=encoded[0];encoded[0]=(~last+first)&255;encoded[1]=((encoded[0]^encoded[encoded.length-1]^254)+encoded[1])&255;encoded[2]=(encoded[2]+((last-first)^(((encoded[1]<<3)|(encoded[1]>>>5))&255)^2))&255;for(let i=0;i<encoded.length-4;i+=1){const temp=(((encoded[i+2]<<3)|(encoded[i+2]>>>5))&255)^encoded[i+1]^(i+3);encoded[i+3]=(~temp+encoded[i+3])&255;}encoded[encoded.length-1]^=encoded[encoded.length-2];let sum=0;for(let i=0;i<encoded.length-1;i+=1)sum+=encoded[i+1];encoded[0]=((encoded[0]^encoded[1])+sum)&255;return encoded; }
 function keyHash(signKey, random) { const input=Buffer.concat([signKey,le32(random),signKey]); const hash=sm3(input); const d1=(random>>16)&255; let d2=((d1<<11)|(random>>>24))^(d1>>5)^d1; d2=(~d2)>>>0; return [hash,le32(d2)]; }
-function buildMedusa(url, body, khronos, device) {
-    const bodyMd5=body?crypto.createHash('md5').update(body).digest():Buffer.alloc(16); const querySm3=sm3(url.split('?')[1]); const ts=le32(khronos); const queryBodyTs=hashF13(querySm3,bodyMd5,ts,khronos); const nested=proto([[1,111,'sint'],[2,10,'sint'],[3,694367,'sint'],[5,586952199,'sint']]); const messageRand=Math.floor(Math.random()*0x100000000); const envLaunch=Math.floor(Math.random()*21)+100; const envPid=Math.floor(Math.random()*2000)+10001; const env=proto([[1,envLaunch,'sint'],[2,146331399,'sint'],[3,146331396,'sint'],[5,7,'sint'],[6,'v04.06.04.03-bugfix'],[7,envPid,'sint'],[12,deviceProto(device.device_id, playbackDevice.getDeviceProfileForIdentity?.(device)),'message'],[13,proto([[1,Math.floor(Date.now()/1000),'sint'],[2,-2,'sint'],[4,200,'sint']]),'message'],[14,device.version_name]]); const queryHash=sm3(Buffer.concat([Buffer.from(url.split('?')[1]),bodyMd5,Buffer.from('none')])); const message=proto([[1,Buffer.from('f7e85ffad7d7dc3bd62ac87057cf6118','hex'),'bytes'],[2,3,'sint'],[3,messageRand,'sint'],[4,'8662'],[5,device.device_id],[6,'1588093228'],[7,device.version_name],[8,'v04.06.04-ml-android'],[9,67503104,'sint'],[10,Buffer.from('4001000000000000','hex'),'bytes'],[12,khronos,'sint'],[13,queryBodyTs,'bytes'],[14,querySm3.subarray(0,6),'bytes'],[15,nested,'message'],[16,PROCESS_NONCE],[17,khronos,'sint'],[19,queryHash,'bytes'],[20,'none'],[21,312,'sint'],[23,env,'message'],[24,'{\"cmr\":16777216,\"cmr2\":16777216,\"un_h\":1879194040,\"vpn\":0,\"kd\":0,\"fkd\":3672518972,\"pd\":-1872573247,\"dyn\":\"\",\"do\":0,\"tk\":true}']]); const random=Math.floor(Math.random()*0x100000000); const [hash,seed]=keyHash(Buffer.from('8ebdfa3806ecc5cee79423e6029ed82540bc2218bb7eae f71cb691f7aa8aa2f5'.replace(/ /g,''),'hex'),random); let transformed=xmxor(message,hash); transformed=Buffer.concat([Buffer.from('4001000000000000','hex'),transformed]).reverse(); for(let i=0;i<transformed.length;i+=1)transformed[i]^=seed[(~i)&3]; const check=((querySm3[0]&63)<<14)|0x18000001|((queryBodyTs[0]&63)<<8); const xmRand=Math.floor(Math.random()*0x100000000); const packed=Buffer.concat([Buffer.from([0x35]),le32(xmRand),le32(check),transformed,Buffer.from([random>>16,random>>24])]); const encrypted=new AesV3(Buffer.from('f1593376766ea98d34f31b057a9d5be4','hex'),khronos).encrypt(packed,Buffer.from('1fe109a4125283f418de9e051a969e12','hex')); const version=Buffer.from('03000000f7e85ffad7d7dc3bd62ac87057cf6118','hex'); const prefix=Buffer.alloc(20); for(let i=0;i<20;i+=4) prefix.writeUInt32LE(u32(version.readUInt32LE(i)^khronos),i); return Buffer.concat([prefix,Buffer.from([random&255,(random>>8)&255,0,1]),encrypted]).toString('base64');
+function buildMedusa(url, body, khronos, device, identity = device) {
+    const profile = playbackDevice.getDeviceProfileForIdentity?.(identity) || (device?.device_type ? {
+        device_model: device.device_type,
+        device_brand: device.device_brand || 'Redmi',
+        device_manufacturer: device.device_manufacturer || device.device_brand || 'Redmi',
+        os_version: device.os_version || '16',
+        os_api: Number(device.os_api) || 36,
+    } : null);
+    const bodyMd5=body?crypto.createHash('md5').update(body).digest():Buffer.alloc(16); const querySm3=sm3(url.split('?')[1]); const ts=le32(khronos); const queryBodyTs=hashF13(querySm3,bodyMd5,ts,khronos); const nested=proto([[1,111,'sint'],[2,10,'sint'],[3,694367,'sint'],[5,586952199,'sint']]); const messageRand=Math.floor(Math.random()*0x100000000); const envLaunch=Math.floor(Math.random()*21)+100; const envPid=Math.floor(Math.random()*2000)+10001; const env=proto([[1,envLaunch,'sint'],[2,146331399,'sint'],[3,146331396,'sint'],[5,7,'sint'],[6,'v04.06.04.03-bugfix'],[7,envPid,'sint'],[12,deviceProto(device.device_id, profile),'message'],[13,proto([[1,Math.floor(Date.now()/1000),'sint'],[2,-2,'sint'],[4,200,'sint']]),'message'],[14,device.version_name]]); const queryHash=sm3(Buffer.concat([Buffer.from(url.split('?')[1]),bodyMd5,Buffer.from('none')])); const message=proto([[1,Buffer.from('f7e85ffad7d7dc3bd62ac87057cf6118','hex'),'bytes'],[2,3,'sint'],[3,messageRand,'sint'],[4,'8662'],[5,device.device_id],[6,'1588093228'],[7,device.version_name],[8,'v04.06.04-ml-android'],[9,67503104,'sint'],[10,Buffer.from('4001000000000000','hex'),'bytes'],[12,khronos,'sint'],[13,queryBodyTs,'bytes'],[14,querySm3.subarray(0,6),'bytes'],[15,nested,'message'],[16,PROCESS_NONCE],[17,khronos,'sint'],[19,queryHash,'bytes'],[20,'none'],[21,312,'sint'],[23,env,'message'],[24,'{\"cmr\":16777216,\"cmr2\":16777216,\"un_h\":1879194040,\"vpn\":0,\"kd\":0,\"fkd\":3672518972,\"pd\":-1872573247,\"dyn\":\"\",\"do\":0,\"tk\":true}']]); const random=Math.floor(Math.random()*0x100000000); const [hash,seed]=keyHash(Buffer.from('8ebdfa3806ecc5cee79423e6029ed82540bc2218bb7eae f71cb691f7aa8aa2f5'.replace(/ /g,''),'hex'),random); let transformed=xmxor(message,hash); transformed=Buffer.concat([Buffer.from('4001000000000000','hex'),transformed]).reverse(); for(let i=0;i<transformed.length;i+=1)transformed[i]^=seed[(~i)&3]; const check=((querySm3[0]&63)<<14)|0x18000001|((queryBodyTs[0]&63)<<8); const xmRand=Math.floor(Math.random()*0x100000000); const packed=Buffer.concat([Buffer.from([0x35]),le32(xmRand),le32(check),transformed,Buffer.from([random>>16,random>>24])]); const encrypted=new AesV3(Buffer.from('f1593376766ea98d34f31b057a9d5be4','hex'),khronos).encrypt(packed,Buffer.from('1fe109a4125283f418de9e051a969e12','hex')); const version=Buffer.from('03000000f7e85ffad7d7dc3bd62ac87057cf6118','hex'); const prefix=Buffer.alloc(20); for(let i=0;i<20;i+=4) prefix.writeUInt32LE(u32(version.readUInt32LE(i)^khronos),i); return Buffer.concat([prefix,Buffer.from([random&255,(random>>8)&255,0,1]),encrypted]).toString('base64');
 }
 function helios(khronos) {
     const random = Math.floor(Math.random() * 0x100000000); const data = Buffer.concat([le32(random), Buffer.from('8662')]); const digest = crypto.createHash('md5').update(data).digest(); const ascii = Buffer.from(digest.toString('hex'), 'ascii'); const words = [];
@@ -397,10 +430,12 @@ function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', 
     }
     if (routeId === 'video_tab') {
         const route = routeWith({ auth: 'player', url: VIDEO_TAB_API });
+        const fp = identityProfileParams(identity);
         const signed = signedRoute(route.url, {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-            channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
-            os_version: '12', update_version_code: '74332',
+            channel: 'vivo_8662_64', device_platform: 'android', device_type: fp.device_type,
+            device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api,
+            update_version_code: '74332',
             iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
             video_id: String(vid), video_id_type: '0', device_level: '1',
             need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
@@ -420,9 +455,11 @@ function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', 
             video_id: String(vid),
         }, route.body));
         const body = gzipSync(Buffer.from(payload));
+        const fp = identityProfileParams(identity);
         return signedRoute(route.url, {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-            channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
+            channel: 'vivo_8662_64', device_platform: 'android', device_type: fp.device_type,
+            device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api,
             update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
         }, body, { ...route, headers: { 'user-agent': buildProfileUserAgent(identity, '74332'), ...(route.headers || {}) } });
     }
@@ -448,9 +485,11 @@ function buildRaceRequest(kind, identity, vid, contentType = '1004', host = '', 
         dr_scene: 'player',
     }, route.body));
     const body = gzipSync(Buffer.from(payload));
+    const fp = identityProfileParams(identity);
     return signedRoute(route.url, {
         aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-        channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
+        channel: 'vivo_8662_64', device_platform: 'android', device_type: fp.device_type,
+        device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api,
         update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
     }, body, { ...route, headers: { 'user-agent': buildProfileUserAgent(identity, '74332'), ...(route.headers || {}) } });
 }
@@ -466,11 +505,13 @@ function playerPayload(vids, contentType) {
 function playbackRequest(payload, identity, videoId = '', routeId = 'legacy', host = '') {
     const route = { ...(routeId === 'legacy' ? { auth: 'player' } : {}), ...(sourcePolicy.route(routeId) || {}) };
     const body = gzipSync(Buffer.from(payload));
+    const fp = identityProfileParams(identity);
     const values = videoId
         ? { aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-            channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
+            channel: 'vivo_8662_64', device_platform: 'android', device_type: fp.device_type,
+            device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api,
             update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }
-        : { ...PLAYBACK_DEVICE, ...identityProfileParams(identity), iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id };
+        : { ...PLAYBACK_DEVICE, ...fp, iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id };
     const base = videoId
         ? (routeId === 'player_a' ? PLAYER_API.replace('sinfonlineb.', 'sinfonlinea.') : PLAYER_API)
         : VIDEO_API;
@@ -487,8 +528,10 @@ function playbackModelRequest(identity, videoId, base, contentType = '1004', rou
         video_id: String(videoId),
     }, route.body));
     const body = gzipSync(Buffer.from(payload));
+    const fp = identityProfileParams(identity);
     return signedRoute(base, { aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-        channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
+        channel: 'vivo_8662_64', device_platform: 'android', device_type: fp.device_type,
+        device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api,
         update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }, body, route, { userAgent: buildProfileUserAgent(identity, '74332') });
 }
 
@@ -516,10 +559,12 @@ function preloadRequest(identity, videoId, contentType = '1004', routeId = 'prel
 function videoTabRequest(identity, videoId, routeId = 'video_tab', host = '') {
     const route = { auth: 'player', ...sourcePolicy.route(routeId) };
     if (sourcePolicy.getPolicy().revision <= 1 && route.auth === 'v5') route.auth = 'player';
+    const fp = identityProfileParams(identity);
     const signed = signedRoute(edgeUrl(VIDEO_TAB_API, host), {
             aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-            channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
-            os_version: '12', update_version_code: '74332',
+            channel: 'vivo_8662_64', device_platform: 'android', device_type: fp.device_type,
+            device_brand: fp.device_brand, os_version: fp.os_version, os_api: fp.os_api,
+            update_version_code: '74332',
             iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
             video_id: String(videoId), video_id_type: '0', device_level: '1',
             need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
@@ -541,7 +586,8 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
         throw Object.assign(new Error('App 搜索设备身份无效'), { code: 'APP_INPUT' });
     }
     // Search uses the hongguoTV 7.2.2.32 profile and only hash branch 0.
-    const device = { ...DEVICE, version_code: '72232', version_name: '7.2.2.32', manifest_version_code: '72232',
+    const fp = identityProfileParams(identity);
+    const device = { ...DEVICE, ...fp, version_code: '72232', version_name: '7.2.2.32', manifest_version_code: '72232',
         update_version_code: '72232', pv_player: '72232', iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid };
     const khronos = Math.floor(Date.now() / 1000), ticketBase = Date.now();
     const base = { ...device, query: String(keyword || '').slice(0, 80), count: '20', tab_type: '11',
@@ -563,12 +609,12 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
     }
     const random = Math.floor(Math.random() * 65536);
     const headers = {
-        'User-Agent': SEARCH_UA, Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'User-Agent': buildProfileShortUserAgent(identity, '72232'), Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
         'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, null, khronos, random), 'x-helios': helios(khronos),
-        'x-medusa': buildMedusa(url, null, khronos, device), 'x-tt-dt': '',
+        'x-medusa': buildMedusa(url, null, khronos, device, identity), 'x-tt-dt': '',
     };
     return { url, headers };
 }
@@ -643,7 +689,8 @@ function signedAccountRequest(apiPath, values = {}, identity, payload, options =
     const useNewerProfile = LIBRARY_FOLDER_PATHS.includes(apiPath) || (payload !== undefined && EXTRA_ACCOUNT_WRITE_PATHS.includes(apiPath));
     const versionCode = useNewerProfile ? '73932' : '72232';
     const versionName = useNewerProfile ? '7.3.9.32' : '7.2.2.32';
-    const device = { ...DEVICE, version_code: versionCode, version_name: versionName, manifest_version_code: versionCode,
+    const fp = identityProfileParams(identity);
+    const device = { ...DEVICE, ...fp, version_code: versionCode, version_name: versionName, manifest_version_code: versionCode,
         update_version_code: versionCode, pv_player: versionCode, iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid };
     const khronos = Math.floor(Date.now() / 1000), ticketBase = Date.now();
     const queryPrefix = `${pythonUrlEncode({ ...values, ...device, ts: String(khronos) })}&_rticket=`;
@@ -659,14 +706,14 @@ function signedAccountRequest(apiPath, values = {}, identity, payload, options =
         if (n === 127) throw new Error('无法生成账号请求签名');
     }
     const headers = {
-        'User-Agent': useNewerProfile ? SEARCH_UA.replace('72232', versionCode) : SEARCH_UA,
+        'User-Agent': buildProfileShortUserAgent(identity, versionCode),
         Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
         'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
         'x-helios': helios(khronos),
-        'x-medusa': buildMedusa(url, body, khronos, device), 'x-tt-dt': '',
+        'x-medusa': buildMedusa(url, body, khronos, device, identity), 'x-tt-dt': '',
     };
     if (body) { headers['Content-Type'] = 'application/json; charset=utf-8'; headers['x-ss-stub'] = md5(body); }
     if (gzip) {
@@ -730,14 +777,17 @@ function signedPassportRequest(apiPath, {
     }
     const versionCode = '73932';
     const versionName = '7.3.9.32';
+    const fp = identityProfileParams(identity);
+    const profile = playbackDevice.getDeviceProfileForIdentity?.(identity);
     const appDevice = {
         ...DEVICE,
+        ...fp,
         version_code: versionCode,
         version_name: versionName,
         manifest_version_code: versionCode,
         update_version_code: versionCode,
         pv_player: versionCode,
-        rom_version: 'W528JS release-keys',
+        rom_version: profile?.rom_version || 'W528JS release-keys',
         iid: identity.iid,
         device_id: identity.device_id,
         cdid: identity.cdid,
@@ -766,7 +816,7 @@ function signedPassportRequest(apiPath, {
         if (n === 255) throw new Error('无法生成账号登录签名');
     }
     const headers = {
-        'User-Agent': SEARCH_UA.replace('72232', versionCode),
+        'User-Agent': buildProfileShortUserAgent(identity, versionCode),
         Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-dp': '8662',
         'x-ss-req-ticket': String(requestTicket),
@@ -784,7 +834,7 @@ function signedPassportRequest(apiPath, {
         'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
         'x-helios': helios(khronos),
-        'x-medusa': buildMedusa(url, body, khronos, appDevice),
+        'x-medusa': buildMedusa(url, body, khronos, appDevice, identity),
         'x-tt-dt': '',
     };
     if (body) {
@@ -969,26 +1019,21 @@ async function fetchAppPlayUrl(vid, options = {}) {
                     }
                     if (empty && !allowSdk) throw error;
                     if (identityRotated || (!empty && !rejected)) throw error;
-                    if (empty && Date.now() - playbackIdentityResetAt < 30000) throw error;
-                    playbackDevice.resetPlaybackDevice?.({ rotateProfile: playbackDevice.isAutoRotateEnabled?.() !== false });
-                    playbackIdentityResetAt = Date.now();
-                    playbackEmptyRounds = 0;
+                    if (!rotatePlaybackIdentity({ force: rejected })) throw error;
                     identityRotated = true;
                 }
             }
         }
         catch (error) {
             throwIfAborted(options.signal);
-            const retryIdentity = ['EMPTY_RESPONSE', 'ETIMEDOUT', 'ECONNABORTED'].includes(error.code)
-                || error.code === 'BUSINESS_REJECTED' && Number(error.businessCode) === 110001;
+            const hardRestriction = isIdentityRestrictionError(error);
+            const immediateEmptyRotate = !allowSdk && error.code === 'EMPTY_RESPONSE';
+            const retryIdentity = hardRestriction || immediateEmptyRotate
+                || ['EMPTY_RESPONSE', 'ETIMEDOUT', 'ECONNABORTED', 'BUSINESS_REJECTED', 'MISSING_MODEL'].includes(error.code);
             if (retryIdentity) {
                 playbackEmptyRounds++;
-                const now = Date.now();
-                if (error.code === 'BUSINESS_REJECTED' && Number(error.businessCode) === 110001
-                    || playbackEmptyRounds >= 2 && now - playbackIdentityResetAt >= 30000) {
-                    playbackDevice.resetPlaybackDevice?.({ rotateProfile: playbackDevice.isAutoRotateEnabled?.() !== false });
-                    playbackIdentityResetAt = now;
-                    playbackEmptyRounds = 0;
+                if (hardRestriction || immediateEmptyRotate || playbackEmptyRounds >= 2) {
+                    rotatePlaybackIdentity({ force: hardRestriction });
                 }
             }
             if (!options.preferSdk && allowSdk) {
@@ -1538,15 +1583,20 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
                 await delay(250, undefined, { signal: options.signal }).catch(error => { throwIfAborted(options.signal); throw error; });
                 continue;
             }
+            if (isIdentityRestrictionError(error) || error.code === 'EMPTY_RESPONSE') {
+                rotatePlaybackIdentity({ force: isIdentityRestrictionError(error) });
+            }
             throw error;
         }
         throwIfAborted(options.signal);
         const businessCode = detailBusinessCode(response);
         if (businessCode === 0) break;
-        throw Object.assign(new Error('App 详情接口拒绝请求'), {
+        const rejected = Object.assign(new Error('App 详情接口拒绝请求'), {
             code: 'BUSINESS_REJECTED',
             ...(businessCode != null ? { businessCode } : {}),
         });
+        rotatePlaybackIdentity({ force: isIdentityRestrictionError(rejected) });
+        throw rejected;
     }
     const vd = response.data?.video_data;
     if (!vd || String(vd.series_id || '') !== sid) {

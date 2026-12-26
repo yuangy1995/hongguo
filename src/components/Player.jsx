@@ -1588,7 +1588,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         if (res?.diskCompat) {
           if (revision === compatCacheRevision.current && (!prefetched || request.vidIndex === vidIndex)
             && stateRef.current.bgCompatTranscode && !stateRef.current.softwareDecode) {
-            if (!prefetched && !force && allowMovie && cacheNext && group?.playable.some(part => part.vid_index === vidIndex)) {
+            if (!prefetched && !force && allowMovie && cacheNext && Date.now() >= movieNextCheck.current && group?.playable.some(part => part.vid_index === vidIndex)) {
               const ready = await prepareMovie(group, vidIndex, true);
               if (onlineRequestRef.current !== request) return;
               if (ready && moviePool.current.has(ready)) playingMovie.current = ready;

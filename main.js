@@ -4849,15 +4849,10 @@ function registerLocalProtocol() {
         return new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
       }
 
-      const rawRange = request.headers.get('range');
-      const range = mediaRange(rawRange, size);
+      const range = mediaRange(request.headers.get('range'), size);
       if (range === false) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
       if (range) {
-        // Cap open-ended local range responses so paused <video> elements release
-        // localFileReaders and OS file handles promptly instead of blocking file deletion.
-        const openEnded = /^bytes=\d+-$/.test(String(rawRange || '').trim());
-        const start = range.start;
-        const end = openEnded ? Math.min(range.end, start + 2 * 1024 * 1024 - 1) : range.end;
+        const { start, end } = range;
         return new Response(request.method === 'HEAD' ? null : localMediaBody(filePath, { start, end }, request.signal), {
           status: 206,
           headers: {
@@ -4901,14 +4896,24 @@ async function decryptContentKeyFile(input, output, contentKey, { signal, cancel
         '-protocol_whitelist', 'file,pipe', '-threads', '1', '-decryption_key', contentKey, '-i', input, '-map', '0:v:0', '-map', '0:a?',
         '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', output],
       { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: localMediaEnv(process.env, executable) });
-      let cancelled = false, killTimer;
+      let cancelled = false, timedOut = false, killTimer;
+      const stopChild = () => {
+        child.kill('SIGTERM');
+        killTimer = setTimeout(() => child.kill('SIGKILL'), 2000);
+        killTimer.unref?.();
+      };
       const abort = () => {
         if (cancelled) return;
-        cancelled = true; child.kill('SIGTERM');
-        killTimer = setTimeout(() => child.kill('SIGKILL'), 2000);
+        cancelled = true; stopChild();
       };
+      const timeoutTimer = setTimeout(() => {
+        if (cancelled || timedOut) return;
+        timedOut = true; stopChild();
+      }, 60000);
+      timeoutTimer.unref?.();
       const cleanup = () => {
         clearTimeout(killTimer);
+        clearTimeout(timeoutTimer);
         signal?.removeEventListener('abort', abort);
         cancelToken?.unsubscribe(abort);
       };
@@ -4921,6 +4926,7 @@ async function decryptContentKeyFile(input, output, contentKey, { signal, cancel
       child.once('close', code => {
         cleanup();
         if (cancelled) reject(new Error('已取消媒体解密'));
+        else if (timedOut) reject(mediaTransferError('媒体解密超时，请重新获取片源后重试'));
         else if (code !== 0) reject(new Error(`媒体解密失败（FFmpeg 退出码 ${code}），请重新获取片源后重试`));
         else resolve();
       });
@@ -4953,6 +4959,18 @@ async function fetchDecryptedEpisodeOnce(vid, onProgress, seriesId, playInfo, si
   const response = await requestMedia(playInfo, { signal });
   const total = Number(response.headers['content-length']) || 0;
   if (total > maxBytes) { response.data.destroy(); throw tooLarge(); }
+  const STREAM_IDLE_TIMEOUT_MS = 30000;
+  let idleTimer = null;
+  let idleTimedOut = false;
+  const clearIdleTimer = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+  const armIdleTimer = () => {
+    clearIdleTimer();
+    idleTimer = setTimeout(() => {
+      idleTimedOut = true;
+      response.data.destroy(mediaTransferError('视频缓冲超时，请重试'));
+    }, STREAM_IDLE_TIMEOUT_MS);
+    idleTimer.unref?.();
+  };
   const chunks = [];
   let received = 0, lastProgress = 0;
   if (playInfo.contentKey || playInfo.codec === 'bytevc2') {
@@ -4960,14 +4978,17 @@ async function fetchDecryptedEpisodeOnce(vid, onProgress, seriesId, playInfo, si
     try {
       temporary = await fsp.mkdtemp(path.join(app.getPath('temp'), 'hongguo-decrypt-'));
       const input = path.join(temporary, 'encrypted.mp4'), output = path.join(temporary, 'decoded.mp4');
+      armIdleTimer();
       response.data.on('data', chunk => {
+        armIdleTimer();
         received += chunk.length;
-        if (received > maxBytes) { response.data.destroy(tooLarge()); return; }
+        if (received > maxBytes) { clearIdleTimer(); response.data.destroy(tooLarge()); return; }
         if (onProgress && (Date.now() - lastProgress >= 150 || received === total)) {
           onProgress(received, total); lastProgress = Date.now();
         }
       });
       await pipeline(response.data, fs.createWriteStream(input, { mode: 0o600 }), { signal });
+      clearIdleTimer();
       if (!received || (total && received !== total)) throw mediaTransferError('视频下载不完整，请重试');
       if (playInfo.codec === 'bytevc2') {
         let conversionMeta;
@@ -4986,18 +5007,31 @@ async function fetchDecryptedEpisodeOnce(vid, onProgress, seriesId, playInfo, si
       }
       if ((await fsp.stat(output)).size > maxBytes) throw tooLarge();
       return await fsp.readFile(output);
+    } catch (error) {
+      if (idleTimedOut && !signal?.aborted) throw mediaTransferError('视频缓冲超时，请重试');
+      throw error;
     } finally {
+      clearIdleTimer();
       response.data.destroy();
       if (temporary) await fsp.rm(temporary, { recursive: true, force: true });
     }
   }
-  for await (const chunk of response.data) {
-    received += chunk.length;
-    if (received > maxBytes) { response.data.destroy(); throw tooLarge(); }
-    chunks.push(chunk);
-    if (onProgress && (Date.now() - lastProgress >= 150 || received === total)) {
-      onProgress(received, total); lastProgress = Date.now();
+  armIdleTimer();
+  try {
+    for await (const chunk of response.data) {
+      armIdleTimer();
+      received += chunk.length;
+      if (received > maxBytes) { clearIdleTimer(); response.data.destroy(); throw tooLarge(); }
+      chunks.push(chunk);
+      if (onProgress && (Date.now() - lastProgress >= 150 || received === total)) {
+        onProgress(received, total); lastProgress = Date.now();
+      }
     }
+  } catch (error) {
+    if (idleTimedOut && !signal?.aborted) throw mediaTransferError('视频缓冲超时，请重试');
+    throw error;
+  } finally {
+    clearIdleTimer();
   }
   if (signal?.aborted) throw new Error('已取消播放');
   if (!received || (total && received !== total)) throw mediaTransferError('视频下载不完整，请重试');
@@ -5129,7 +5163,11 @@ ipcMain.handle('prepare-online-play', async (event, payload) => {
       }
       session.job = job;
       if (job.progress) sendToRenderer('online-play-progress', { vid: sourceVid, seriesId, vidIndex, requestId, ...job.progress });
-      entry = await job.promise;
+      try {
+        entry = await job.promise;
+      } finally {
+        if (session.job === job) session.job = null;
+      }
     }
     if (!onlineSessions.has(streamId)) throw new Error('已取消播放');
     session.entry = { ...entry }; entry.lastUsed = Date.now();
@@ -6029,6 +6067,15 @@ ipcMain.handle('set-auto-rotate-device-fingerprint', (_event, enabled) => enqueu
     return { success: false, error: safeErrorText(error?.message || '设置保存失败，请重试') };
   }
 }));
+function syncDeviceFingerprintRotation({ preserveCooldown = false } = {}) {
+  try { require('./src/native/app-source').resetPlaybackState?.({ preserveCooldown }); } catch (_) {}
+  try { require('./src/native/app-race-source').reset?.(); } catch (_) {}
+  try { require('./src/native/hongguo').clearResponseCache?.(); } catch (_) {}
+  try { require('./src/native/sdk-playback').clearSdkModelCache?.(); } catch (_) {}
+  try { require('./src/native/openhongguo-source').resetAnonymousState?.(); } catch (_) {}
+  clearHongguoSourceBackoff();
+}
+
 ipcMain.handle('rotate-device-fingerprint', async (event) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
     return { success: false, error: 'Window unavailable' };
@@ -6036,10 +6083,7 @@ ipcMain.handle('rotate-device-fingerprint', async (event) => {
   try {
     const playbackDevice = require('./src/native/playback-device');
     playbackDevice.resetPlaybackDevice({ rotateProfile: true });
-    require('./src/native/app-source').resetPlaybackState?.();
-    require('./src/native/app-race-source').reset?.();
-    require('./src/native/hongguo').clearResponseCache?.();
-    clearHongguoSourceBackoff();
+    syncDeviceFingerprintRotation({ preserveCooldown: false });
     const profile = playbackDevice.getCurrentDeviceProfile();
     return {
       success: true,
@@ -8647,6 +8691,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     const playbackDeviceModule = require('./src/native/playback-device');
     playbackDeviceModule.setAutoRotateProfile(settings.auto_rotate_device_fingerprint !== false);
     playbackDeviceModule.onDeviceProfileChange?.((profile) => {
+      syncDeviceFingerprintRotation({ preserveCooldown: true });
       sendToRenderer('device-fingerprint-changed', {
         profile: { id: profile.id, brand: profile.device_brand, model: profile.device_model, osVersion: profile.os_version },
         total: playbackDeviceModule.DEVICE_PROFILES.length,

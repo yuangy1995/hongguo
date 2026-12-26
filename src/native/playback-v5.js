@@ -196,16 +196,19 @@ function xmxor(data, key) {
 function medusa(query, f13, ts, who, field21 = 369, now = Date.now()) {
   const flags = Buffer.alloc(8);
   const brand = who.device_brand || 'HONOR';
+  const manufacturer = who.device_manufacturer || brand;
+  const parsedOsApi = Number(who.os_api);
+  const osApi = Number.isInteger(parsedOsApi) && parsedOsApi > 0 ? parsedOsApi : 36;
   const envLaunch = Math.floor(Math.random() * 21) + 100;
   const envPid = Math.floor(Math.random() * 2000) + 10001;
   const device = proto([[1,1,'sint'], [2,2,'sint'], [3,'8662'], [4,who.device_id],
     [5,DEVICE_TOKEN], [6,'!noperm!'], [7,-888888,'sint'], [8,-888888,'sint'], [9,3,'sint'],
     [10,-888888,'sint'], [11,'!notset!'], [12,'Asia/Shanghai,8'], [13,'zh_CN'], [14,4,'sint'],
     [16,0,'float'], [17,0,'float'], [18,0,'float'], [19,0,'float'], [20,0,'float'], [21,0,'float'],
-    [22,who.os_version], [23,41,'sint'], [24,36,'sint'], [25,PROCESS_STARTED,'sint'],
+    [22,who.os_version], [23,41,'sint'], [24,osApi,'sint'], [25,PROCESS_STARTED,'sint'],
     [26,PROCESS_STARTED,'sint'], [27,PROCESS_STARTED,'sint'], [28,now,'sint'], [29,-1,'sint'],
     [30,who.device_type], [31,brand], [32,who.device_type], [33,who.device_type],
-    [34,brand], [35,brand], [36,brand], [38,31,'sint']]);
+    [34,manufacturer], [35,brand], [36,brand], [38,31,'sint']]);
   const env = proto([[1,envLaunch,'sint'], [2,247235599,'sint'], [3,247235596,'sint'], [5,7,'sint'],
     [6,'v04.10.03.04-bugfix'], [7,envPid,'sint'], [8,who.channel], [12,device],
     [13,proto([[1,ts,'sint'], [2,-2,'sint'], [4,200,'sint']])], [14,who.version_name]]);

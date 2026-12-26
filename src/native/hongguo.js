@@ -1137,8 +1137,8 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
   };
 
   // Per-provider timeout budgets prevent stalled early providers from exhausting the 30s outer deadline.
-  // SDK retains 20s to accommodate Windows PyInstaller/Unicorn cold-start on first episode.
-  const providerBudgets = { openhongguo: 9000, sdk: 20000, app: 12000, app_race: 11000, web: 8000 };
+  // Keep openhongguo + sdk bounded so the fast official app route still has a full window when earlier providers stall.
+  const providerBudgets = { openhongguo: 6000, sdk: 12000, app: 10000, app_race: 10000, web: 6000 };
   let bestLower = null;
   const deferLowerQuality = allowLowerQuality || (quality === 'auto' && !preferH264);
   const acceptOrDefer = result => {

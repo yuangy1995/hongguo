@@ -6,20 +6,22 @@ const vm = require('node:vm');
 const { gunzipSync } = require('node:zlib');
 const { deferred, turn } = require('./hongguo-cancellation-fixture.cjs');
 
-function fixture(reply, registrationError, sdkReply) {
+function fixture(reply, registrationError, sdkReply, extraDevice = null) {
     let now = 1800000000000;
     const calls = [], registrations = [], sdkCalls = [], timers = [], module = { exports: {} };
+    const { registerPlaybackDevice: customRegister, ...restDevice } = extraDevice || {};
     function later(fn, ms) { const timer = { fn, at: now + ms, cleared: false }; timers.push(timer); return timer; }
     const clear = timer => { if (timer) timer.cleared = true; };
     vm.runInNewContext(fs.readFileSync(require.resolve('./app-source'), 'utf8'), {
         module, Buffer, URL, AbortSignal, setTimeout: later, clearTimeout: clear,
         Date: class extends Date { static now() { return now; } },
         require(name) {
-            if (name === './playback-device') return { registerPlaybackDevice: async () => {
+            if (name === './playback-device') return { ...restDevice, registerPlaybackDevice: async () => {
                 registrations.push(now);
                 const error = typeof registrationError === 'function' ? registrationError(registrations.length)
                     : registrations.length === 1 ? registrationError : undefined;
                 if (error) throw error;
+                if (typeof customRegister === 'function') return customRegister(registrations.length);
                 return { device_id: '1000000000000001', iid: '1000000000000002', cdid: 'fixture' };
             } };
             if (name === 'node:timers/promises') return { setTimeout: (ms, value, { signal } = {}) => new Promise((resolve, reject) => {
@@ -40,7 +42,7 @@ function fixture(reply, registrationError, sdkReply) {
             return require(name.startsWith('.') ? path.join(__dirname, name) : name);
         },
     });
-    return { calls, registrations, sdkCalls, fetch: (vid = '11', options) => module.exports.fetchAppPlayUrl(vid, options),
+    return { calls, registrations, sdkCalls, exports: module.exports, fetch: (vid = '11', options) => module.exports.fetchAppPlayUrl(vid, options),
         async advance(ms) {
             now += ms;
             for (let idle = 0, rounds = 0; rounds < 50; rounds++) {
@@ -316,4 +318,76 @@ test('110001 rotates the identity once before retrying a single route', async ()
     assert.equal((await f.fetch()).url, 'https://qznovelvod.com/fixture.mp4');
     assert.equal(f.registrations.length, 2);
     assert.equal(f.calls.length, 2);
+});
+
+test('allowSdk=false rotates device profile on EMPTY_RESPONSE and propagates rotated fingerprint across routes', async () => {
+    const profiles = [
+        { id: 'redmi', device_model: '25053RT47C', device_brand: 'Redmi', device_manufacturer: 'Redmi', os_version: '16', os_api: 36, build_id: 'BP2A' },
+        { id: 'xiaomi', device_model: '24117RK2CC', device_brand: 'Xiaomi', device_manufacturer: 'Xiaomi', os_version: '15', os_api: 35, build_id: 'AQ3A' },
+    ];
+    let cursor = 0, resets = 0;
+    const identityMap = new WeakMap();
+    const f = fixture(
+        (config) => cursor === 0 ? { status: 200, headers: {}, data: '' } : success(config),
+        undefined,
+        undefined,
+        {
+            getCurrentDeviceProfile: () => profiles[cursor % profiles.length],
+            getDeviceProfileForIdentity: id => identityMap.get(id) || profiles[cursor % profiles.length],
+            isAutoRotateEnabled: () => true,
+            resetPlaybackDevice: ({ rotateProfile } = {}) => { resets += 1; if (rotateProfile) cursor += 1; },
+            registerPlaybackDevice: async (seq) => {
+                const id = { device_id: `100000000000000${seq}`, iid: `200000000000000${seq}`, cdid: '00000000-0000-4000-8000-000000000001' };
+                identityMap.set(id, profiles[cursor % profiles.length]);
+                return id;
+            },
+        },
+    );
+    const first = f.fetch('11', { allowSdk: false }).then(value => ({ value }), error => ({ error }));
+    await turn();
+    for (let i = 0; i < 40; i++) await f.advance(250);
+    const failed = await first;
+    assert.equal(failed.error?.code, 'EMPTY_RESPONSE');
+    assert.equal(resets, 1, 'allowSdk=false empty pass must rotate profile for the next lookup without doubling in-call probes');
+    assert.equal(f.registrations.length, 1);
+
+    const second = f.fetch('11', { allowSdk: false });
+    await turn();
+    await f.advance(1000);
+    const res = await second;
+    assert.equal(res.url, 'https://qznovelvod.com/fixture.mp4');
+    assert.equal(f.registrations.length, 2);
+    const winningUrl = new URL(f.calls.at(-1).url);
+    assert.equal(winningUrl.searchParams.get('device_type'), '24117RK2CC');
+    assert.equal(winningUrl.searchParams.get('device_brand'), 'Xiaomi');
+    assert.equal(winningUrl.searchParams.get('os_version'), '15');
+    assert.equal(winningUrl.searchParams.get('os_api'), '35');
+
+    const rotatedId = { device_id: '1000000000000009', iid: '2000000000000009', cdid: '00000000-0000-4000-8000-000000000009' };
+    identityMap.set(rotatedId, profiles[1]);
+    for (const kind of ['video_tab', 'player_b', 'model_0']) {
+        const req = f.exports.buildRaceRequest(kind, rotatedId, '11', '1004');
+        const q = new URL(req.url).searchParams;
+        assert.equal(q.get('device_type'), '24117RK2CC', `${kind} device_type`);
+        assert.equal(q.get('os_version'), '15', `${kind} os_version`);
+    }
+    const searchReq = f.exports.signedSearchRequest({ keyword: '逆袭', page: 1, identity: rotatedId });
+    assert.equal(new URL(searchReq.url).searchParams.get('device_type'), '24117RK2CC');
+    assert.equal(new URL(searchReq.url).searchParams.get('device_brand'), 'Xiaomi');
+});
+
+test('HTTP 429 rotates profile for subsequent calls without retrying inside the failing call', async () => {
+    let resets = 0;
+    const f = fixture(
+        (config, count) => count === 1 ? { status: 429, headers: {}, data: '' } : success(config),
+        undefined,
+        undefined,
+        {
+            isAutoRotateEnabled: () => true,
+            resetPlaybackDevice: ({ rotateProfile } = {}) => { if (rotateProfile) resets += 1; },
+        },
+    );
+    await assert.rejects(f.fetch('11'), { status: 429 });
+    assert.equal(f.calls.length, 1);
+    assert.equal(resets, 1);
 });

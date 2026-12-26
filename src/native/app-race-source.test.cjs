@@ -496,3 +496,42 @@ test('appRaceSource supports v2 custom routes with auth=none and extract without
     sourcePolicy.setPolicy(null);
   }
 });
+
+test('appRaceSource auto-rotates device fingerprint on access denial or all-empty waves with debounce', async () => {
+  let clock = 50_000, resets = 0, autoRotate = true, failWith = { code: 'EMPTY_RESPONSE', status: 200 };
+  const race = createAppRaceSource({
+    enqueuePlayback: (_signal, work) => work(),
+    edgeHosts: ['h1.fqnovel.com'],
+    preloadHosts: ['p1.snssdk.com'],
+    routeKinds: ['preload'],
+    hedgeDelaysMs: [0],
+    now: () => clock,
+    isAutoRotateEnabled: () => autoRotate,
+    resetDevice: ({ rotateProfile } = {}) => { if (rotateProfile) resets += 1; },
+    registerDevice: async () => ({ device_id: '7001', iid: '8001', cdid: '00000000-0000-4000-8000-000000000001' }),
+    buildRaceRequest: (kind, _id, vid, _ct, host) => ({ url: `https://${host}/${kind}?vid=${vid}`, method: 'POST', headers: {}, body: null }),
+    requestJson: async () => { throw Object.assign(new Error('fail'), failWith); },
+  });
+
+  await assert.rejects(race.fetchAppRacePlayUrl('901'), { code: 'EMPTY_RESPONSE' });
+  assert.equal(resets, 1);
+
+  clock += 5_000;
+  await assert.rejects(race.fetchAppRacePlayUrl('902'), { code: 'EMPTY_RESPONSE' });
+  assert.equal(resets, 1, 'EMPTY_RESPONSE rotation must debounce within 30 seconds');
+
+  failWith = { status: 403 };
+  await assert.rejects(race.fetchAppRacePlayUrl('903'), { status: 403 });
+  assert.equal(resets, 2, 'HTTP 403 hard restriction must rotate immediately');
+
+  clock += 30_000;
+  failWith = { code: 'EMPTY_RESPONSE', status: 200 };
+  autoRotate = false;
+  await assert.rejects(race.fetchAppRacePlayUrl('904'), { code: 'EMPTY_RESPONSE' });
+  assert.equal(resets, 2, 'rotation must respect disabled autoRotate setting');
+
+  clock += 30_000;
+  autoRotate = true;
+  await assert.rejects(race.fetchAppRacePlayUrl('905'), { code: 'EMPTY_RESPONSE' });
+  assert.equal(resets, 3);
+});

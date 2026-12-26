@@ -118,6 +118,32 @@ const tick = ui => video(ui).onTimeUpdate({ currentTarget: ui.media });
   assert.ok(joined.find(n => n.props?.className === 'group-cleanup-notice'));
   joined.unmount();
 
+  // Regression: continuous movie playback failure must honor the cooldown and fall back to single-episode playback
+  // without re-entering prepareGroupMovie in a loop.
+  let moviePrepareCalls = 0;
+  const sidFallback = '778';
+  const fallbackMovie = await start({ seriesId: sidFallback, storage: new Map([['hongguo:episode-group:' + sidFallback, '3']]),
+    props: { target: { seriesId: sidFallback, vidIndex: 1, ts: 1 } },
+    settings: { background_compat_transcode: true },
+    apiOverrides: {
+      getSeriesEpisodes: async () => ({ success: true, data: { series_id: sidFallback, total: 3, series_title: 'test',
+        episodes: Array.from({ length: 3 }, (_, i) => ({ vid_index: i + 1, vid: String(2001 + i), status: 'missing' })) } }),
+      checkCompatCache: async p => ({ success: true, ready: true, url: 'file:///part-' + p.vidIndex + '.mp4' }),
+      prepareGroupMovie: async ({ parts }) => {
+        moviePrepareCalls += 1;
+        return { success: true, url: 'file:///movie-' + parts[0].index + '.mp4',
+          clips: [{ start: 0, duration: 20 }, { start: 20, duration: 30 }, { start: 50, duration: 50 }] };
+      },
+      releaseGroupMovie: async () => ({ freed: 0 }),
+    } });
+  assert.equal(video(fallbackMovie).src, 'file:///movie-1.mp4');
+  assert.equal(moviePrepareCalls, 1);
+  video(fallbackMovie).onError({ currentTarget: fallbackMovie.media });
+  await fallbackMovie.flush();
+  assert.equal(moviePrepareCalls, 1, 'fallback during cooldown must not re-enter prepareGroupMovie');
+  assert.equal(video(fallbackMovie).src, 'file:///part-1.mp4');
+  fallbackMovie.unmount();
+
   // Switching to next season automatically or via prompt keeps active multi-episode grouping.
   const season9 = '100009', season10 = '100010';
   const makeSeasonEpisodes = (prefix, count) => Array.from({ length: count }, (_, i) => ({

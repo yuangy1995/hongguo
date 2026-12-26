@@ -437,3 +437,23 @@ test('openhongguo detail cooldown is shared with playback and expires without ex
   await assert.rejects(provider.list('4'), { code: 'ANONYMOUS_LIMITED' });
   assert.equal(calls, 2);
 });
+
+test('openhongguo resetAnonymousState clears ANONYMOUS_LIMITED cooldown and resets active client device', async () => {
+  let now = 1000, calls = 0, resets = 0;
+  const client = {
+    async resolvePlayback() {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error('limited'), { code: 'ANONYMOUS_LIMITED' });
+      return playback();
+    },
+    async resetDevice() { resets++; },
+  };
+  const provider = createOpenhongguoSource({ now: () => now, getClient: async () => client });
+  await assert.rejects(provider.resolve('11'), { code: 'ANONYMOUS_LIMITED' });
+  await assert.rejects(provider.resolve('12'), { code: 'ANONYMOUS_LIMITED', cooldown: true });
+  await provider.resetAnonymousState();
+  assert.equal(resets, 1);
+  const recovered = await provider.resolve('13');
+  assert.equal(recovered.sourceProvider, 'openhongguo');
+  assert.equal(calls, 2);
+});

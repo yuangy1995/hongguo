@@ -137,6 +137,8 @@ function createAppRaceSource({
   requestJson = appSource.requestJson,
   resolveAppPlayModel = appSource.resolveAppPlayModel,
   registerDevice = playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice,
+  resetDevice,
+  isAutoRotateEnabled,
   enqueuePlayback = appSource.enqueuePlayback,
   edgeHosts = DEFAULT_EDGE_HOSTS,
   preloadHosts = PRELOAD_EDGE_HOSTS,
@@ -148,6 +150,13 @@ function createAppRaceSource({
   modelCacheMax = DEFAULT_MODEL_CACHE_MAX,
   now = () => Date.now(),
 } = {}) {
+  const usesDefaultDevice = registerDevice === (playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice);
+  const resetPlaybackDeviceFn = typeof resetDevice === 'function'
+    ? resetDevice
+    : (usesDefaultDevice ? playbackDevice.resetPlaybackDevice : null);
+  const autoRotateEnabledFn = typeof isAutoRotateEnabled === 'function'
+    ? isAutoRotateEnabled
+    : (usesDefaultDevice ? playbackDevice.isAutoRotateEnabled : null);
   const useDynamicPolicy = routeKinds === DEFAULT_ROUTE_KINDS && buildRaceRequest === appSource.buildRaceRequest;
   const hostPicker = createHostPicker({ edgeHosts, preloadHosts, now });
   const routeCooldownUntil = new Map();
@@ -156,6 +165,7 @@ function createAppRaceSource({
   let winningRoute = '';
   let policyRevision = sourcePolicy.getPolicy().revision;
   let generation = 0;
+  let lastAutoRotateAt = 0;
 
   function syncPolicyRevision() {
     const revision = sourcePolicy.getPolicy().revision;
@@ -353,7 +363,21 @@ function createAppRaceSource({
         return await withAbort(Promise.any(requests), waves.signal);
       } catch (error) {
         throwIfAborted(signal);
-        throw terminalError || error.errors?.at(-1) || error;
+        const finalError = terminalError || error.errors?.at(-1) || error;
+        const hardRestriction = [401, 403, 429].includes(Number(finalError?.status))
+          || finalError?.code === 'BUSINESS_REJECTED'
+          || (finalError?.code === 'DEVICE_REGISTRATION_FAILED'
+            && !['TIMEOUT', 'NETWORK_ERROR'].includes(String(finalError?.registrationFailure || '')));
+        if (resetPlaybackDeviceFn && (hardRestriction || finalError?.code === 'EMPTY_RESPONSE')) {
+          const ts = now();
+          if (hardRestriction || ts - lastAutoRotateAt >= 30000) {
+            lastAutoRotateAt = ts;
+            resetPlaybackDeviceFn({ rotateProfile: autoRotateEnabledFn ? autoRotateEnabledFn() !== false : true });
+            routeCooldownUntil.clear();
+            modelCache.clear();
+          }
+        }
+        throw finalError;
       } finally {
         signal.removeEventListener('abort', cancel);
         cancel();
