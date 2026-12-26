@@ -48,6 +48,7 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
   assert.equal(result.release.url,`${releaseUrl}/tag/v1.2.1`);
   await ipc('open-app-update');assert.equal(opened[0],result.release.url);
   assert.equal(requestOptions.url,`https://api.github.com/repos/${repository}/releases/latest`);
+  assert.equal(requestOptions.proxy,false,'update check must ignore proxy');
   assert.equal(requestOptions.timeout,10000);assert.equal(requestOptions.maxRedirects,0);
   response={tag_name:'v2.0'};result=await ipc('check-app-update');assert.equal(result.release.version,'2.0.0');
   for (const reason of ['HTTP 403', 'HTTP 429', 'network timeout']) {
@@ -55,6 +56,7 @@ const ipc = (name, ...args) => handlers[name]({}, ...args);
     result = await ipc('check-app-update');
     assert.equal(result.release?.version, '2.0.0', `${reason} must use the quota-free official fallback`);
     assert.equal(requestOptions.url, `${releaseUrl}/latest`);
+    assert.equal(requestOptions.proxy, false, 'update fallback must ignore proxy');
     assert.equal(requestOptions.headers.Accept, 'application/json');
     assert.equal(requestOptions.maxRedirects, 0);
     assert.equal(requestOptions.timeout, 10000);

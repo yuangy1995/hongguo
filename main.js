@@ -385,7 +385,7 @@ let accountController = null;
 let siteAuthManager = null;
 const proxyManager = createProxyManager({
   config: proxyConfig,
-  getSessions: () => [session.defaultSession, appUpdater?.netSession, macUpdateSession, accountController?.peekWebSession()],
+  getSessions: () => [session.defaultSession, accountController?.peekWebSession()],
   log: message => console.log(message),
   schedule: (...args) => setTimeout(...args),
   cancel: timer => clearTimeout(timer),
@@ -7987,9 +7987,18 @@ function appUpdateState() {
 }
 function fetchAppUpdateRelease(signal) {
   return axios.get(APP_UPDATE_SOURCE.latestApiUrl, {
+    proxy: false,
     signal, timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Drama-Update-Check' },
   });
+}
+const directUpdateSessions = new WeakSet();
+async function ensureDirectUpdateSession(targetSession) {
+  if (!targetSession || directUpdateSessions.has(targetSession)) return;
+  await targetSession.setProxy({ mode: 'direct' });
+  await targetSession.clearAuthCache?.();
+  await targetSession.closeAllConnections?.();
+  directUpdateSessions.add(targetSession);
 }
 function appUpdateInstallBlocker() {
   if (updatePlaybackSender && updatePlaybackSender === mainWindow?.webContents) return '正在播放视频，暂停或结束播放后将继续更新。';
@@ -8019,9 +8028,9 @@ function getAppUpdateInstaller() {
   }
   if (!appUpdateInstaller) {
     appUpdater = require('electron-updater').autoUpdater;
-    appUpdater.on('login', (authInfo, callback) => {
-      if (matchesProxyAuth(authInfo)) callback(proxyManager.activeAuth.username, proxyManager.activeAuth.password);
-      else callback();
+    appUpdater.on('login', (_authInfo, callback) => {
+      // 应用内更新强制直连忽略代理，不向任何代理鉴权质询提供凭据
+      callback();
     });
     appUpdateInstaller = require('./src/native/app-update-installer').createUpdateInstaller({
       updater: appUpdater,
@@ -8048,7 +8057,7 @@ ipcMain.handle('download-app-update', async () => {
     const version = latestAppRelease.version;
     const installer = getAppUpdateInstaller();
     if (!['checking', 'downloading', 'downloaded', 'installing'].includes(installer.getState().status)) {
-      await applyProxyToSession(proxyManager.desired || resolveProxyConfig(getCurrentSettings()), [macUpdateSession || appUpdater.netSession]);
+      await ensureDirectUpdateSession(macUpdateSession || appUpdater?.netSession);
     }
     if (request !== updateDownloadGeneration) return { success: false, error: '更新已取消。', state: installer.getState() };
     return await installer.download(version);
@@ -8078,6 +8087,7 @@ ipcMain.handle('check-app-update', async event => {
     const releaseTagPrefix = `${APP_UPDATE_SOURCE.releasesUrl}/tag/`;
     updateRequest = fetchAppUpdateRelease().catch(() => axios.get(`${APP_UPDATE_SOURCE.releasesUrl}/latest`, {
       // GitHub's public release endpoint does not consume the anonymous API quota.
+      proxy: false,
       timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
       headers: { Accept: 'application/json', 'User-Agent': 'Hongguo-Drama-Update-Check' },
       validateStatus: status => status === 200 || status === 302,

@@ -3605,6 +3605,19 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   );
 
   const activeOnlineLoading = !playbackError && onlineProgress?.vid && (!current || current.vid === onlineProgress.vid);
+  const totalEpisodes = episodes.length || 0;
+  const activeEpisodeIndex = current?.vid_index || (totalEpisodes > 0 ? Math.min(Math.max(1, Number(currentIndex) || 1), totalEpisodes) : 0);
+  const episodeBadgeText = totalEpisodes > 0
+    ? t('第 {0} / {1} 集', [activeEpisodeIndex, totalEpisodes])
+    : t('暂无分集');
+  const episodeBadgeMatch = totalEpisodes > 0
+    ? episodeBadgeText.match(/^(.*?)(\d+)(\s*\/\s*)(\d+)(.*)$/)
+    : null;
+  const episodeBadgeTitle = totalEpisodes > 0
+    ? (playableCount > 0
+      ? t('正在播放第 {0} / {1} 集 · 已下载 {2} 集', [activeEpisodeIndex, totalEpisodes, playableCount])
+      : t('正在播放第 {0} / {1} 集', [activeEpisodeIndex, totalEpisodes]))
+    : t('暂无分集');
   return (
     <div className={`${containerClass} ${episodesOpen ? '' : 'episodes-collapsed'}`}>
       <div className="player-library-bar">
@@ -3613,7 +3626,20 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
             <span className="player-series-name" title={detail ? detail.series_title : ''}>
               {detail ? detail.series_title : '—'}
             </span>
-            <span className="player-stat">{t(`已下载 ${playableCount} / ${episodes.length || 0} 集`)}</span>
+            <span className="player-stat player-ep-badge" title={episodeBadgeTitle}>
+              {totalEpisodes > 0 && <span className="player-ep-dot" aria-hidden="true" />}
+              {episodeBadgeMatch ? (
+                <span className="player-ep-text">
+                  {episodeBadgeMatch[1]}
+                  <strong className="player-ep-current">{episodeBadgeMatch[2]}</strong>
+                  <span className="player-ep-sep">{episodeBadgeMatch[3]}</span>
+                  <span className="player-ep-total">{episodeBadgeMatch[4]}</span>
+                  {episodeBadgeMatch[5]}
+                </span>
+              ) : (
+                <span className="player-ep-text">{episodeBadgeText}</span>
+              )}
+            </span>
             <SeasonPicker seriesId={activeSeriesId} active={active && !actionsHidden} seriesList={seriesList} accountLibrary={accountLibrary}
               onSwitch={(id, newlyRegistered) => {
                 inheritSeasonGrouping(id);

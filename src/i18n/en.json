@@ -2713,5 +2713,6 @@
   "验证并分享中…": "Verifying & sharing…",
   "默认关闭。开启后仅允许本机连接，使用一次性访问密钥保护，闲置 30 分钟后自动关闭。": "Off by default. Localhost access only, protected by a one-time access key, and stops automatically after 30 minutes of inactivity.",
   "本地播放环境正常（若仍无法获取剧集或播放，可前往「设置 → 来源与网络」测试取源连通性）": "Local playback environment looks healthy (if dramas still fail to load or play, go to Settings -> Sources & Network to test source connectivity).",
-  "· 画面可正常加载": "· Stream verified"
+  "· 画面可正常加载": "· Stream verified",
+  "暂无分集": "No episodes"
 }

@@ -316,5 +316,8 @@
   "试播验证通过：已连上 {0}{1}": "Playback verified: connected via {0}{1}",
   "试播验证通过：已连上 {0}{1}{2}（{3}ms）": "Playback verified: connected via {0}{1}{2} ({3} ms)",
   "该方案与「{0}」内容完全一致。": "This plan matches \"{0}\" exactly.",
-  "连接成功（{0}，耗时 {1}ms），已加密保存并设为当前诊断助手。": "Connected ({0}, {1} ms), encrypted and set as the active diagnostic assistant."
+  "连接成功（{0}，耗时 {1}ms），已加密保存并设为当前诊断助手。": "Connected ({0}, {1} ms), encrypted and set as the active diagnostic assistant.",
+  "第 {0} / {1} 集": "Ep {0} / {1}",
+  "正在播放第 {0} / {1} 集": "Playing episode {0} of {1}",
+  "正在播放第 {0} / {1} 集 · 已下载 {2} 集": "Playing episode {0} of {1} · {2} downloaded"
 }

@@ -866,6 +866,15 @@
 }
 
 /* 原生开关行（设置页与来源页）：右上角竖向波动开关 + 顶部蓝灯 + 吸附回弹 */
+:root[data-skin="soft"] .desktop-mist .player-series-current .player-ep-badge {
+  border-color: transparent;
+  background: var(--soft-pressed-bg);
+  box-shadow: var(--soft-inset-sm);
+}
+:root[data-skin="soft"] .desktop-mist .player-ep-dot {
+  background: var(--soft-led);
+  box-shadow: var(--soft-led-glow);
+}
 :root[data-skin="soft"] .desktop-mist .player-library-options .episode-group-tools {
   border-color: transparent;
   border-radius: 16px;

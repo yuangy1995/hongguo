@@ -1512,6 +1512,16 @@
 .desktop-mist .player-library-bar:has(.player-library-options) .player-series-row { padding: 0; min-width: 0; }
 .desktop-mist .player-library-bar:has(.player-library-options) .player-series-name { font-size: 20px; }
 .desktop-mist .player-library-bar:has(.player-library-options) .player-stat { margin: 0; flex-basis: auto; text-align: start; }
+.desktop-mist .player-series-current .player-ep-badge {
+  background: color-mix(in srgb, var(--accent) 10%, rgba(255, 255, 255, 0.78));
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 1px 3px rgba(22, 46, 84, 0.06);
+}
+:root[data-theme="dark"] .desktop-mist .player-series-current .player-ep-badge {
+  background: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.05));
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
 .desktop-mist .player-library-bar:has(.player-library-options) .player-header { margin: 0; }
 .desktop-mist .player-library-bar:has(.player-library-options) .player-header-right {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px;

@@ -30,12 +30,20 @@ const tick = ui => video(ui).onTimeUpdate({ currentTarget: ui.media });
   const cleaned = [];
   const ui = await start({ local: true, settings: { auto_delete_watched: true },
     apiOverrides: { cleanupWatchedEpisode: async (sid, i) => { cleaned.push(i); return { success: true, count: 1, freed: 10 }; } } });
+  const headerBadgeText = target => {
+    const badge = target.find(n => typeof n.props?.className === 'string' && n.props.className.includes('player-ep-badge'));
+    const flatten = node => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node?.children) ? node.children.map(flatten).join('') : '';
+    return flatten(badge);
+  };
+  assert.equal(headerBadgeText(ui), '第 1 / 11 集');
   assert.equal(controls(ui).grouping.groups.at(-1).range, '10–11');
   await end(ui);
+  assert.equal(headerBadgeText(ui), '第 2 / 11 集');
   assert.equal(video(ui).src, 'file:///mock-2.mp4');
   assert.deepEqual(cleaned, []);
   controls(ui).onGroupSeek(controls(ui).grouping.active.members[2], 0.6);
   await ui.flush(); ui.metadata(); await ui.flush();
+  assert.equal(headerBadgeText(ui), '第 3 / 11 集');
   assert.equal(ui.media.currentTime, 60);
   await end(ui);
   assert.equal(video(ui).src, 'file:///mock-4.mp4');
