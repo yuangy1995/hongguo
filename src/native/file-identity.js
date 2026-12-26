@@ -77,11 +77,20 @@ async function readFileIdentityAsync(file, { content = true } = {}) {
   return identity;
 }
 
-function sameFileObject(a, b) {
+function sameFileObject(a, b, { platform = process.platform } = {}) {
   if (a === null) return b === null;
-  if (!b) return false;
-  if (a.dev !== b.dev || a.ino !== b.ino || a.size !== b.size) return false;
-  return !a.contentHash || !b.contentHash || a.contentHash === b.contentHash;
+  if (!a || !b) return false;
+  if (a.ino !== b.ino || a.size !== b.size) return false;
+  if (a.contentHash && b.contentHash && a.contentHash !== b.contentHash) return false;
+  if (a.dev === b.dev) return true;
+  if (platform !== 'darwin') return false;
+  if (!a.ino || !b.ino || a.ino === '0') return false;
+  const hashMatched = Boolean(a.contentHash && b.contentHash && a.contentHash === b.contentHash);
+  const timestampsMatched = Boolean(
+    a.birthtimeNs && b.birthtimeNs && a.birthtimeNs === b.birthtimeNs
+    && a.mtimeNs && b.mtimeNs && a.mtimeNs === b.mtimeNs
+  );
+  return hashMatched || timestampsMatched;
 }
 
 module.exports = { readFileIdentity, readFileIdentityAsync, sameFileObject };

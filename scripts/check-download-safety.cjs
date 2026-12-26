@@ -1575,16 +1575,86 @@ async function crashedTemporary(overrides = {}) {
     assert.equal(removed.success, true, removed.error);
     assert.equal(removed.count, 2);
     assert.equal(h.run('downloadTasks.length'), 0);
-    // Wrong device on parent must still reject (e.g. unmounted external drive).
+    // Wrong device on parent must still reject on non-macOS, and on macOS when parentIno mismatches.
     const h2 = load(); h2.set('seriesRegistry', series());
     const sub2 = path.join(h2.dir, 'unmounted-sub'); fs.mkdirSync(sub2);
     const orphan = task('orphan', sub2, 'completed', 'Short 001.mp4', 1);
-    orphan.directoryIdentity = { ...h2.context.readDirectoryIdentity(sub2), device: fs.statSync(h2.dir).dev + 1 };
+    const dirId2 = h2.context.readDirectoryIdentity(sub2);
+    orphan.directoryIdentity = {
+      ...dirId2,
+      device: fs.statSync(h2.dir).dev + 1,
+      ...(process.platform === 'darwin' ? { parentIno: (dirId2.parentIno || 0) + 1 } : {}),
+    };
     h2.set('downloadTasks', [orphan]);
     fs.rmSync(sub2, { recursive: true, force: true });
     const rejected = await h2.handlers['delete-tasks']({}, ['orphan'], { deleteFiles: true });
     assert.equal(rejected.success, false);
     assert.equal(h2.run('downloadTasks.length'), 1);
+
+    if (process.platform === 'darwin') {
+      // macOS APFS st_dev drift with matching parentIno on deleted subfolder allows cleanup.
+      const h3 = load(); h3.set('seriesRegistry', series());
+      const sub3 = path.join(h3.dir, 'drifted-deleted-sub'); fs.mkdirSync(sub3);
+      const drifted = task('drifted', sub3, 'completed', 'Short 001.mp4', 1);
+      const dirId3 = h3.context.readDirectoryIdentity(sub3);
+      assert.ok(Number.isSafeInteger(dirId3.parentIno) && dirId3.parentIno > 0, 'readDirectoryIdentity must record parentIno');
+      drifted.directoryIdentity = { ...dirId3, device: fs.statSync(h3.dir).dev + 1 };
+      h3.set('downloadTasks', [drifted]);
+      fs.rmSync(sub3, { recursive: true, force: true });
+      const cleaned = await h3.handlers['delete-tasks']({}, ['drifted'], { deleteFiles: true });
+      assert.equal(cleaned.success, true, cleaned.error);
+      assert.equal(h3.run('downloadTasks.length'), 0);
+
+      // macOS APFS st_dev drift on existing directory: matching ino passes complete-check and deletion, mismatched ino rejects.
+      const h4 = load(); h4.set('seriesRegistry', series());
+      const ep = task('ep', h4.dir, 'completed', 'Short 001.mp4', 1);
+      file(ep.savePath);
+      const dirId4 = h4.context.readDirectoryIdentity(h4.dir);
+      const fileId4 = h4.context.readFileIdentity(ep.savePath);
+      ep.directoryIdentity = { ...dirId4, device: dirId4.device + 1, ino: dirId4.ino + 1 };
+      ep.fileIdentity = { ...fileId4, dev: String(BigInt(fileId4.dev) + 1n) };
+      h4.set('downloadTasks', [ep]);
+      assert.equal(h4.run('hasCompleteTaskFile(downloadTasks[0])'), false, 'mismatched dir ino with drifted dev must reject');
+      assert.equal(await h4.context.directoryIdentityMismatch(ep.directoryIdentity, ep.savePath), 'inode');
+      assert.equal(await h4.context.directoryIdentityMismatch({ directory: dirId4.directory, device: dirId4.device + 1 }, ep.savePath), 'device');
+      assert.equal(h4.context.isMacVolumeMounted('/Volumes/nonexistent-hongguo-drive-xyz/sub'), false);
+      const badDel = await h4.handlers['delete-tasks']({}, ['ep'], { deleteFiles: true });
+      assert.equal(badDel.success, false);
+      assert.equal(fs.existsSync(ep.savePath), true);
+
+      ep.directoryIdentity = { ...dirId4, device: dirId4.device + 1 };
+      assert.equal(await h4.context.directoryIdentityMismatch(ep.directoryIdentity, ep.savePath), '');
+      assert.equal(h4.run('hasCompleteTaskFile(downloadTasks[0])'), true, 'matching dir ino with drifted dev must stay complete');
+      const okDel = await h4.handlers['delete-tasks']({}, ['ep'], { deleteFiles: true });
+      assert.equal(okDel.success, true, okDel.error);
+      assert.equal(fs.existsSync(ep.savePath), false);
+      assert.equal(h4.run('downloadTasks.length'), 0);
+
+      // macOS startup migration self-heals legacy tasks lacking directoryIdentity.ino when fileIdentity matches,
+      // and refuses to heal if fileIdentity contentHash mismatches.
+      const h5 = load(); h5.set('seriesRegistry', series());
+      const legacy = task('legacy', h5.dir, 'completed', 'Short 001.mp4', 1);
+      const tampered = task('tampered', h5.dir, 'completed', 'Short 002.mp4', 2);
+      file(legacy.savePath); file(tampered.savePath);
+      const realDir = fs.realpathSync(h5.dir);
+      const realDev = fs.statSync(h5.dir).dev;
+      const legacyFileId = h5.context.readFileIdentity(legacy.savePath);
+      const tamperedFileId = h5.context.readFileIdentity(tampered.savePath);
+      legacy.directoryIdentity = { directory: realDir, device: realDev + 1 };
+      legacy.fileIdentity = { ...legacyFileId, dev: String(BigInt(legacyFileId.dev) + 1n) };
+      tampered.directoryIdentity = { directory: realDir, device: realDev + 1 };
+      tampered.fileIdentity = { ...tamperedFileId, dev: String(BigInt(tamperedFileId.dev) + 1n), contentHash: '0'.repeat(64) };
+      h5.context.seedTasks = [legacy, tampered];
+      h5.run('store.getTasks = () => seedTasks; loadDownloadTasks();');
+      const healedLegacy = h5.run("downloadTasks.find(t => t.id === 'legacy')");
+      const unhealedTampered = h5.run("downloadTasks.find(t => t.id === 'tampered')");
+      assert.equal(healedLegacy.directoryIdentity.device, realDev);
+      assert.equal(healedLegacy.directoryIdentity.ino, fs.statSync(h5.dir).ino);
+      assert.ok(healedLegacy.directoryIdentity.parentIno > 0);
+      assert.equal(healedLegacy.fileIdentity.dev, legacyFileId.dev);
+      assert.equal(unhealedTampered.directoryIdentity.device, realDev + 1, 'tampered fileIdentity must never self-heal');
+      assert.equal(h5.saved().find(t => t.id === 'legacy').directoryIdentity.device, realDev);
+    }
   });
   await check('rescanned and relinked tasks record fileIdentity and can be deleted with local files', async () => {
     const h = load(); h.set('seriesRegistry', series());

@@ -544,6 +544,39 @@ function loadDownloadTasks() {
       }
     } catch (_) {}
   }
+  if (process.platform === 'darwin') {
+    // APFS 卷在 macOS 重启或重挂后可能漂移 st_dev，仅在目录真实已挂载且具备强身份证明时自愈刷新。
+    for (const task of downloadTasks) {
+      if (task.nasDestination || !task.directoryIdentity?.directory || !task.savePath) continue;
+      try {
+        const dirId = task.directoryIdentity;
+        const dirStat = fs.lstatSync(dirId.directory);
+        if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || dirStat.dev === dirId.device) continue;
+        const saveDir = path.dirname(task.savePath);
+        if (fs.realpathSync(dirId.directory) !== dirId.directory
+          || fs.realpathSync(saveDir) !== dirId.directory) continue;
+        if (!isMacVolumeMounted(dirId.directory)) continue;
+        const hasRecordedIno = Number.isSafeInteger(dirId.ino) && dirId.ino > 0;
+        const hasCurrentIno = Number.isSafeInteger(dirStat.ino) && dirStat.ino > 0;
+        if (hasRecordedIno && hasCurrentIno && dirStat.ino !== dirId.ino) continue;
+        const dirInoMatched = hasRecordedIno && hasCurrentIno && dirStat.ino === dirId.ino;
+        let fileMatched = false;
+        let currentFile = null;
+        if (task.fileIdentity) {
+          try {
+            currentFile = readFileIdentity(task.savePath);
+            fileMatched = sameFileObject(task.fileIdentity, currentFile);
+          } catch (_) {}
+        }
+        if (!dirInoMatched && !fileMatched) continue;
+        task.directoryIdentity = readDirectoryIdentity(saveDir);
+        if (task.fileIdentity && fileMatched && currentFile) {
+          task.fileIdentity = { ...task.fileIdentity, dev: currentFile.dev };
+        }
+        migrated = true;
+      } catch (_) {}
+    }
+  }
   if (migrated) {
     try { saveDownloadTasks({ notify: false }); } catch (_) { /* The next user-approved save will retry the migration. */ }
   }
@@ -3047,17 +3080,53 @@ function pathInside(root, target) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+function isMacVolumeMounted(targetPath) {
+  if (process.platform !== 'darwin' || !targetPath) return true;
+  try {
+    let probe = targetPath;
+    try {
+      fs.lstatSync(probe);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return false;
+      probe = path.dirname(probe);
+      if (!probe || probe === targetPath) return false;
+    }
+    const real = fs.realpathSync(probe);
+    const stat = fs.lstatSync(real);
+    const match = /^\/Volumes\/([^/]+)(?:\/|$)/.exec(real);
+    if (!match) return true;
+    const mountPath = `/Volumes/${match[1]}`;
+    const volumesRootStat = fs.lstatSync('/Volumes');
+    const mountStat = fs.lstatSync(mountPath);
+    if (!volumesRootStat.isDirectory() || volumesRootStat.isSymbolicLink()) return false;
+    if (!mountStat.isDirectory() || mountStat.isSymbolicLink()) return false;
+    if (mountStat.dev === volumesRootStat.dev) return false;
+    return stat.dev === mountStat.dev;
+  } catch (_) {
+    return false;
+  }
+}
+
 function readDirectoryIdentity(directory) {
   directory = fs.realpathSync(directory);
   const stat = fs.statSync(directory);
   if (!stat.isDirectory()) throw new Error('下载目录不可用');
-  return { directory, device: stat.dev, ino: stat.ino };
+  const identity = { directory, device: stat.dev, ino: stat.ino };
+  const parent = path.dirname(directory);
+  if (parent && parent !== directory) {
+    try {
+      const parentStat = fs.lstatSync(parent);
+      if (Number.isSafeInteger(parentStat.ino) && parentStat.ino > 0) identity.parentIno = parentStat.ino;
+    } catch (_) {}
+  }
+  return identity;
 }
 
 function fileIdentityMatches(identity, file) {
   try {
     const current = readFileIdentity(file);
-    return ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs', 'contentHash']
+    if (!sameFileObject(identity, current)) return false;
+    return ['ino', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs', 'contentHash']
       .every(key => identity?.[key] === current[key]);
   } catch (_) { return false; }
 }
@@ -3089,13 +3158,19 @@ function legacyFileMatches(task, file) {
 function validateDirectoryIdentity(identity, file) {
   try {
     const stat = fs.lstatSync(identity.directory);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== identity.device
+    if (!stat.isDirectory() || stat.isSymbolicLink()
       || fs.realpathSync(identity.directory) !== identity.directory
       || fs.realpathSync(path.dirname(file)) !== identity.directory) throw new Error();
+    const hasRecordedIno = Number.isSafeInteger(identity.ino) && identity.ino > 0;
+    const hasCurrentIno = Number.isSafeInteger(stat.ino) && stat.ino > 0;
     // shortcut: same path+device can be a fresh replacement; the inode disambiguates on stable-ID filesystems.
-    if (Number.isSafeInteger(identity.ino) && identity.ino > 0
-      && Number.isSafeInteger(stat.ino) && stat.ino > 0
-      && stat.ino !== identity.ino) throw new Error();
+    if (hasRecordedIno && hasCurrentIno && stat.ino !== identity.ino) throw new Error();
+    if (stat.dev !== identity.device) {
+      const macRebootDrift = process.platform === 'darwin'
+        && hasRecordedIno && hasCurrentIno && stat.ino === identity.ino
+        && isMacVolumeMounted(identity.directory);
+      if (!macRebootDrift) throw new Error();
+    }
   } catch (_) { throw new Error('下载目录不可用或挂载已变化，已保留文件和任务记录；请确认原目录后重试'); }
 }
 
@@ -3494,13 +3569,18 @@ async function directoryIdentityMismatch(identity, file) {
   try {
     const stat = await fsp.lstat(identity.directory);
     if (!stat.isDirectory() || stat.isSymbolicLink()) return 'type';
-    if (stat.dev !== identity.device) return 'device';
     const identityPath = await fsp.realpath(identity.directory);
     const parentPath = await fsp.realpath(path.dirname(file));
     if (path.relative(identityPath, parentPath) !== '') return 'path';
-    if (Number.isSafeInteger(identity.ino) && identity.ino > 0
-      && Number.isSafeInteger(stat.ino) && stat.ino > 0
-      && stat.ino !== identity.ino) return 'inode';
+    const hasRecordedIno = Number.isSafeInteger(identity.ino) && identity.ino > 0;
+    const hasCurrentIno = Number.isSafeInteger(stat.ino) && stat.ino > 0;
+    if (hasRecordedIno && hasCurrentIno && stat.ino !== identity.ino) return 'inode';
+    if (stat.dev !== identity.device) {
+      const macRebootDrift = process.platform === 'darwin'
+        && hasRecordedIno && hasCurrentIno && stat.ino === identity.ino
+        && isMacVolumeMounted(identity.directory);
+      if (!macRebootDrift) return 'device';
+    }
     return '';
   } catch (_) { return 'unavailable'; }
 }
@@ -7156,9 +7236,21 @@ function isDeletedLocalSubdirectory(identity, savePath) {
   }
   try {
     const parentStat = fs.lstatSync(parent);
-    if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || parentStat.dev !== identity.device) return false;
-    if (fs.realpathSync(saveParent) !== fs.realpathSync(parent)) return false;
+    if (!parentStat.isDirectory() || parentStat.isSymbolicLink()) return false;
+    const realParent = fs.realpathSync(parent);
+    if (fs.realpathSync(saveParent) !== realParent) return false;
     if (path.basename(saveDir) !== path.basename(identity.directory)) return false;
+    if (parentStat.dev !== identity.device) {
+      if (process.platform !== 'darwin') return false;
+      if (!isMacVolumeMounted(parent)) return false;
+      const hasParentIno = Number.isSafeInteger(identity.parentIno) && identity.parentIno > 0;
+      const hasCurrentParentIno = Number.isSafeInteger(parentStat.ino) && parentStat.ino > 0;
+      if (hasParentIno) {
+        if (!hasCurrentParentIno || parentStat.ino !== identity.parentIno) return false;
+      } else {
+        if (/^\/Volumes(?:\/|$)/.test(realParent) || !isInsideMediaRoot(realParent)) return false;
+      }
+    }
   } catch (_) {
     return false;
   }
