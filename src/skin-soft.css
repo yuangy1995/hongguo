@@ -495,6 +495,10 @@
   color: var(--accent-text);
   font-weight: 600;
 }
+:root[data-skin="soft"] .desktop-mist .release-play-btn {
+  color: var(--accent-text);
+  font-weight: 600;
+}
 
 :root[data-skin="soft"] .desktop-mist :is(.browse-cat, .history-filter button, .release-filter button) {
   position: relative;

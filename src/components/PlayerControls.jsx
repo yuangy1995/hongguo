@@ -640,7 +640,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           <button type="button" data-player-control aria-label={t(media.muted ? '取消静音' : '静音')} onClick={() => { const video = videoRef.current; if (video) video.muted = !video.muted; }}>
             <Icon><path d="M11 5 6 9H3v6h3l5 4Z" />{media.muted ? <path d="m16 9 5 6m0-6-5 6" /> : <path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />}</Icon>
           </button>
-          <input type="range" aria-label={t("音量")} aria-valuetext={`${Math.round((media.muted ? 0 : media.volume) * 100)}%`} min="0" max="1" step="0.05" value={media.muted ? 0 : media.volume} onChange={changeVolume} />
+          <input type="range" aria-label={t("音量")} title={shortcuts.volumeDown && shortcuts.volumeUp ? t('音量（减小 {0} / 增大 {1}）', [formatShortcut(shortcuts.volumeDown, t), formatShortcut(shortcuts.volumeUp, t)]) : undefined} aria-valuetext={`${Math.round((media.muted ? 0 : media.volume) * 100)}%`} min="0" max="1" step="0.05" value={media.muted ? 0 : media.volume} onChange={changeVolume} />
         </div>
         {sleepTimerText && onSleepTimerChange && <button type="button" data-player-menu className="player-control-active player-sleep-badge"
           aria-label={t("定时停止")} title={t("定时停止已开启，点击修改或取消")}

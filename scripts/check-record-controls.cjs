@@ -384,3 +384,87 @@ test('folder retry targets the selected id, keeps partial rows visible and disca
     assert.ok(!visible('剧乙'));
   } finally { ui.unmount(); hook.unmount(); }
 });
+
+test('calendar exposes official series seasons across favorites, likes, reservations and recent with playable current season and reservation support', async () => {
+  const h = fixture(), library = h.load('localLibrary.js');
+  const imports = { '../localLibrary': library, './useAccountLibrary': h.load('components/useAccountLibrary.js') };
+  const s1 = '7500000000000000101', s2 = '7500000000000000102', s3 = '7500000000000000103';
+  const played = [], reserveActions = [], lookups = [];
+  let failOnce = true;
+  library.saveLocalSeries({ id: s1, title: '测试系列第一季', favorite: false });
+  h.window.electronAPI = {
+    findSeriesSeasons: async id => {
+      lookups.push(id);
+      if (failOnce) { failOnce = false; return { official: true, partial: true, results: [] }; }
+      return {
+        official: true,
+        results: [
+          { series_id: s1, series_title: '测试系列第一季', playable: true },
+          { series_id: s2, series_title: '测试系列第二季', playable: true },
+          { series_id: s3, series_title: '测试系列第三季', playable: false, upcoming: true, reservationId: '7500000000000000903' },
+        ],
+      };
+    },
+  };
+  const accountLibrary = {
+    signedIn: true, ready: true, sessionId: 'sess-1',
+    lists: {
+      favorite: { loaded: true, items: [{ id: s1, title: '测试系列第一季' }] },
+      like: { loaded: true, items: [{ id: s1, episodeId: 'ep-1', episodeIndex: 3, title: '测试系列第一季' }] },
+      reservation: { loaded: true, items: [{ id: s1, reservationId: 'r-1', title: '测试系列第一季', online: true }] },
+      pendingReservations: { loaded: true, items: [] },
+    },
+    watch: () => () => {},
+    change: async action => { reserveActions.push(action); return { success: true }; },
+  };
+  const ui = h.mount('components/ReleaseCalendar.jsx', imports, {
+    accountLibrary,
+    onPlay: payload => played.push(payload),
+  });
+  const button = label => ui.find(node => node.type === 'button' && node.children.includes(label));
+  const textNode = label => ui.find(node => node.children.includes(label));
+  try {
+    // 已浏览 -> 失败后重试 -> 当前季可点击播放 & 待上线季支持预约
+    assert.ok(button('系列剧'));
+    await button('系列剧').props.onClick();
+    await ui.flush();
+    assert.ok(textNode('系列剧查询失败。'));
+    await button('重新查找').props.onClick();
+    await ui.flush();
+    const currentBtn = button('测试系列第一季');
+    assert.equal(currentBtn.props['aria-current'], 'true');
+    assert.equal(currentBtn.props.disabled, false, 'current playable season must remain clickable');
+    currentBtn.props.onClick({ currentTarget: { closest: () => null } });
+    assert.equal(played[0].seriesId, s1);
+    assert.equal(played[0].episodeId, undefined);
+    button('测试系列第二季').props.onClick({ currentTarget: { closest: () => null } });
+    assert.equal(played[1].seriesId, s2);
+    const reserveBtn = button('预约');
+    assert.ok(reserveBtn && reserveBtn.props.className.includes('player-season-reservation'));
+    await reserveBtn.props.onClick();
+    await ui.flush();
+    assert.equal(reserveActions.length, 1);
+    assert.equal(reserveActions[0].item.reservationId, '7500000000000000903');
+    assert.equal(reserveActions[0].value, true);
+
+    // 切换到收藏、点赞、预约标签页均显示系列剧按钮，且命中缓存不重复请求
+    for (const tab of ['收藏', '我的点赞', '我的预约']) {
+      button(tab).props.onClick();
+      ui.render();
+      assert.ok(button('系列剧'), `${tab} must show series seasons trigger`);
+      await button('系列剧').props.onClick();
+      await ui.flush();
+      assert.ok(button('测试系列第二季'), `${tab} popover must list official seasons`);
+    }
+    // 预约 -> 待上线：有红果 series_id 显示系列剧，且弹窗内展示已预约状态
+    accountLibrary.lists.reservation.items.push({ id: s3, reservationId: '7500000000000000903', title: '测试系列第三季', online: false, scheduled: '12月30日上线' });
+    accountLibrary.lists.pendingReservations.items = [{ id: s3, reservationId: '7500000000000000903', title: '测试系列第三季', online: false }];
+    button('待上线').props.onClick();
+    ui.render();
+    assert.ok(button('系列剧'), 'pending reservation with series id must show series seasons trigger');
+    await button('系列剧').props.onClick();
+    await ui.flush();
+    assert.ok(textNode('已预约'), 'upcoming season in popover must display reserved state');
+    assert.equal(lookups.length, 3, 'cached seasons must be reused across tabs');
+  } finally { ui.unmount(); }
+});

@@ -8,7 +8,7 @@
  *   4. 下载管理：进度推送、暂停/取消、重试、删除、打开所在文件夹
  *   5. 设置：下载目录、命名规则、并发数（JSON 文件持久化）
  */
-const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, powerSaveBlocker, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, nativeImage, Tray } = require('electron');
+const { app, BrowserWindow, BaseWindow, View, WebContentsView, globalShortcut, powerSaveBlocker, ipcMain: rawIpcMain, dialog, shell, session, protocol, Menu, Notification, screen, safeStorage, nativeImage, Tray, net } = require('electron');
 const path = require('path');
 const appPackage = require('./package.json');
 const IS_PREVIEW = appPackage.name === 'hongguo-experience-preview';
@@ -105,6 +105,7 @@ const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./s
 const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds, fitCreationWindowOptions, syncWindowMinimumSize } = require('./src/native/window-layout');
 const { createEpisodePanelController } = require('./src/native/episode-panel');
 const { appUpdateSource, availableRelease } = require('./src/native/app-update');
+const { normalizeUpdateConcurrency } = require('./src/native/update-parallel-download');
 const { MAC_UPDATE_MODE, createMacDownloadTransport, createMacUpdateDownloader } = require('./src/native/mac-update-download');
 const { createSourcePackService } = require('./src/native/source-pack');
 const { createStrategyHubController } = require('./src/native/strategy-hub-ipc');
@@ -360,6 +361,7 @@ function getDefaultSettings() {
     picture_in_picture_mode: 'custom',
     stealth_wake_region: { ...DEFAULT_STEALTH_WAKE_REGION },
     app_updates_enabled: !IS_PREVIEW,
+    app_update_concurrency: 4,
     watch_updates_enabled: true,
     watch_notifications_enabled: false,
     // ===== 网络代理 =====
@@ -468,10 +470,15 @@ function getCurrentSettings() {
     ? downloadCodec.normalizeMaxConcurrentTranscodes(merged.max_concurrent_transcode)
     : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
   if (typeof downloadCodec !== 'undefined') downloadCodec.setMaxConcurrentTranscodes?.(MAX_CONCURRENT_TRANSCODES);
+  const auc = parseInt(merged.app_update_concurrency, 10);
+  const appUpdateConcurrency = typeof normalizeUpdateConcurrency === 'function'
+    ? normalizeUpdateConcurrency(merged.app_update_concurrency)
+    : (Number.isInteger(auc) && auc >= 1 && auc <= 8 ? auc : 4);
   return normalizeProxySettings({
     ...merged,
     max_concurrent: MAX_CONCURRENT_DOWNLOADS,
     max_concurrent_transcode: MAX_CONCURRENT_TRANSCODES,
+    app_update_concurrency: appUpdateConcurrency,
   });
 }
 
@@ -6895,7 +6902,7 @@ ipcMain.handle('select-folder', async () => {
   return result.filePaths[0];
 });
 
-const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'max_concurrent_transcode', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'watch_updates_enabled', 'watch_notifications_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
+const SETTINGS_KEYS = ['root', 'name_format', 'max_concurrent', 'max_concurrent_transcode', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'export_text', 'auto_delete_watched', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'fast_conversion', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'playback_source_order', 'picture_in_picture_mode', 'stealth_wake_region', 'show_danmaku_controls', 'app_updates_enabled', 'app_update_concurrency', 'watch_updates_enabled', 'watch_notifications_enabled', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password'];
 
 function normalizeTextExportKinds(value) {
   return { danmaku: value?.danmaku === true, comments: value?.comments === true, reviews: value?.reviews === true };
@@ -6929,6 +6936,12 @@ function applyEditableSettings(current, incoming) {
     merged.max_concurrent_transcode = typeof downloadCodec !== 'undefined' && typeof downloadCodec.normalizeMaxConcurrentTranscodes === 'function'
       ? downloadCodec.normalizeMaxConcurrentTranscodes(source.max_concurrent_transcode)
       : (Number.isInteger(mct) && mct >= 1 && mct <= 8 ? mct : 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(source, 'app_update_concurrency')) {
+    const auc = parseInt(source.app_update_concurrency, 10);
+    merged.app_update_concurrency = typeof normalizeUpdateConcurrency === 'function'
+      ? normalizeUpdateConcurrency(source.app_update_concurrency)
+      : (Number.isInteger(auc) && auc >= 1 && auc <= 8 ? auc : 4);
   }
   if (Object.prototype.hasOwnProperty.call(source, 'download_encoder')) {
     const rawEncoder = source.download_encoder == null || source.download_encoder === ''
@@ -8021,7 +8034,10 @@ function getAppUpdateInstaller() {
       execPath: process.execPath,
       quitApp: () => app.quit(),
       fetchRelease: async signal => (await fetchAppUpdateRelease(signal)).data,
-      downloadImage: createMacDownloadTransport(macUpdateSession),
+      downloadImage: createMacDownloadTransport(macUpdateSession, {
+        net,
+        getConcurrency: () => getCurrentSettings().app_update_concurrency,
+      }),
       openPath: file => shell.openPath(file),
       emit: state => sendToRenderer('app-update-state', state),
     });
@@ -8039,6 +8055,7 @@ function getAppUpdateInstaller() {
       isEnabled: () => !IS_PREVIEW && getCurrentSettings().app_updates_enabled !== false,
       installBlocker: appUpdateInstallBlocker,
       emit: state => sendToRenderer('app-update-state', state),
+      getConcurrency: () => getCurrentSettings().app_update_concurrency,
     });
   }
   return appUpdateInstaller;

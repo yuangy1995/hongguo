@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as shortcuts from '../../shortcuts.js';
 import {
   filterHiddenItems,
   IMMERSIVE_TABS,
@@ -157,6 +158,7 @@ test('switching tabs while resolving aborts the in-flight play request without d
       };
       if (id === './feedCache.mjs') return { feedCacheKey: (...parts) => parts.join(':'), readFeedCache: () => null, writeFeedCache() {} };
       if (id === './tasteFilter.mjs') return { applyTasteFilter: (items, { dislikedIds = [] } = {}) => filterHiddenItems(items, dislikedIds) };
+      if (id === '../shortcuts') return shortcuts;
       if (id === './randomDramaModel.mjs') return {
         waitForRequest: promise => promise,
         playRecommendedDrama: (_api, item, { signal }) => new Promise((resolve, reject) => {
@@ -343,6 +345,7 @@ test('locking current series in ImmersiveFeed blocks onImmersiveEpisodeEnded fro
         filterHiddenItems, IMMERSIVE_TABS, normalizeImmersiveItems, officialShareUrl, randomFeedIndex, selectFeedBatch, stepFeedIndex, wheelFeedAction,
       };
       if (id === './tasteFilter.mjs') return { applyTasteFilter: items => items };
+      if (id === '../shortcuts') return shortcuts;
       if (id === './icons') return iconStub;
       if (id === './ImmersiveFeed.css') return {};
       return {};

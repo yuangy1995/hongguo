@@ -9,7 +9,7 @@ import { bindTouchHoldSpeed } from './touchHoldSpeed.mjs';
 import CommentDanmaku, { useCommentDanmaku } from './CommentDanmaku';
 import OfficialDanmaku, { useOfficialDanmaku } from './OfficialDanmaku';
 import { useDanmakuSource, writeDanmakuSource } from './danmakuSource.mjs';
-import { SHORTCUT_ACTIONS, adjustPlaybackRate, formatShortcut, ignoresPlaybackShortcut, readShortcuts, shortcutKey, subscribeShortcuts } from '../shortcuts';
+import { SHORTCUT_ACTIONS, adjustPlaybackRate, adjustVolume, formatShortcut, ignoresPlaybackShortcut, readShortcuts, shortcutKey, subscribeShortcuts } from '../shortcuts';
 import CommunityPanel from './CommunityPanel';
 import SeasonPicker from './SeasonPicker';
 import CastPanel from './CastPanel';
@@ -183,6 +183,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   }, [cleanupReport]);
   const [toast, setToast] = useState(null);
   const [rateNotice, setRateNotice] = useState(null);
+  const [volumeNotice, setVolumeNotice] = useState(null);
   const [holdSpeedActive, setHoldSpeedActive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [merging, setMerging] = useState(false);
@@ -253,6 +254,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const isHoldSpeedEngaged = () => Boolean(fastForwardRef.current?.active || touchHoldActiveRef.current);
   const toastTimer = useRef(null);
   const rateNoticeTimer = useRef(null);
+  const volumeNoticeTimer = useRef(null);
   const mergeRequestRef = useRef(false);
   const mergeDialogGenerationRef = useRef(0);
   const pendingSeekRef = useRef(0); // 切集后要跳转的秒数
@@ -546,6 +548,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     clearTimeout(decodeTimer.current);
     clearTimeout(toastTimer.current);
     clearTimeout(rateNoticeTimer.current);
+    clearTimeout(volumeNoticeTimer.current);
   }, [persistPosition, releaseOnline, cancelCompat, releasePrefetch, releaseCompatPrefetch]);
 
   const showToast = useCallback((text) => {
@@ -584,10 +587,31 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       v.playbackRate = next;
     }
     if (notify) {
+      setVolumeNotice(null);
+      clearTimeout(volumeNoticeTimer.current);
       setRateNotice(next);
       clearTimeout(rateNoticeTimer.current);
       rateNoticeTimer.current = setTimeout(() => setRateNotice(null), 1800);
     }
+  }, [savePlaybackPreferences]);
+
+  const changeVolume = useCallback((action) => {
+    const video = videoRef.current;
+    const baseVolume = video && Number.isFinite(video.volume) ? video.volume : volumeRef.current;
+    const baseMuted = video ? Boolean(video.muted) : mutedRef.current;
+    const next = adjustVolume(baseVolume, baseMuted, action);
+    volumeRef.current = next.volume;
+    mutedRef.current = next.muted;
+    if (video) {
+      video.volume = next.volume;
+      video.muted = next.muted;
+    }
+    savePlaybackPreferences();
+    setRateNotice(null);
+    clearTimeout(rateNoticeTimer.current);
+    setVolumeNotice(next.muted ? 0 : Math.round(next.volume * 100));
+    clearTimeout(volumeNoticeTimer.current);
+    volumeNoticeTimer.current = setTimeout(() => setVolumeNotice(null), 1800);
   }, [savePlaybackPreferences]);
 
   // 载入已登记的剧集列表
@@ -2619,6 +2643,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     findPrev: prevSelection,
     goToEpisode,
     changePlaybackRate,
+    changeVolume,
     showToast,
     shortcuts,
     toggleFullscreen,
@@ -2662,6 +2687,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         findPrev: prevFinder,
         goToEpisode: switchEpisode,
         changePlaybackRate: applyRate,
+        changeVolume: applyVolume,
         showToast: notifyToast,
         shortcuts: activeShortcuts,
         toggleFullscreen: toggleStageFullscreen,
@@ -2707,6 +2733,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         notifyToast(next ? '已开启自动连播' : '已关闭自动连播');
       }
       else if (action.id === 'fullscreen') toggleStageFullscreen();
+      else if (action.id === 'volumeUp' || action.id === 'volumeDown') applyVolume(action.id);
       else applyRate(adjustPlaybackRate(playbackRateRef.current, action.id, activeShortcuts.speedStep));
     };
     const onKeyUp = event => {
@@ -3881,6 +3908,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
             </div>
           )}
           {rateNotice !== null && !holdSpeedVisible && <div className="player-rate-notice" role="status" aria-live="polite">{t(rateNotice)}×</div>}
+          {volumeNotice !== null && <div className="player-rate-notice" role="status" aria-live="polite">{t('音量 {0}%', [volumeNotice])}</div>}
           <VideoElement
             {...(softwareStream ? { videoRef, onBeforeDestroy: () => persistPosition(true), extension: activeStreamExtension || 'mp4' } : { ref: videoRef })}
             crossOrigin="anonymous"

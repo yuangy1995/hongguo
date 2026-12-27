@@ -5,7 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { appUpdateSource } = require('./app-update');
-const { createMacUpdateDownloader, resolveMacAppPath } = require('./mac-update-download');
+const { createMacDownloadTransport, createMacUpdateDownloader, resolveMacAppPath } = require('./mac-update-download');
+const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
+const { readFile } = require('node:fs/promises');
 
 const source = appUpdateSource();
 const version = '1.0.1';
@@ -164,4 +167,78 @@ test('falls back to opening DMG on staging errors and rejects invalid bundles', 
   assert.equal(tamperedResult.success, false);
   assert.equal(tampered.opened.length, 0);
   assert.equal(tampered.updater.getState().status, 'idle');
+});
+
+test('mac download transport downloads in parallel through the direct session and rejects untrusted redirects', async t => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'test-hongguo-mac-parallel-'));
+  t.after(() => rm(tempDir, { recursive: true, force: true }));
+  const payload = Buffer.alloc(384 * 1024);
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 31) & 0xff;
+  const asset = {
+    name: 'hongguo-downloader-1.0.1-mac-arm64.dmg',
+    url: `${source.releasesUrl}/download/v1.0.1/hongguo-downloader-1.0.1-mac-arm64.dmg`,
+    size: payload.length,
+    sha256: createHash('sha256').update(payload).digest('hex'),
+  };
+  const mockSession = { webRequest: { onBeforeRequest() {} }, on() {}, downloadURL() { throw new Error('should use parallel path'); } };
+  const rangeRequests = [];
+  const makeNet = ({ redirectTarget = 'https://release-assets.githubusercontent.com/pkg.dmg' } = {}) => ({
+    request({ url, session }) {
+      assert.equal(session, mockSession, 'parallel requests must stay bound to the direct update session');
+      const req = new EventEmitter();
+      const headers = {};
+      req.setHeader = (k, v) => { headers[k.toLowerCase()] = v; };
+      req.abort = () => {};
+      req.end = () => {
+        setImmediate(() => {
+          if (url.startsWith('https://github.com/')) {
+            const res = new EventEmitter();
+            res.statusCode = 302;
+            res.headers = { location: redirectTarget };
+            res.destroy = () => {};
+            req.emit('response', res);
+            return;
+          }
+          const range = headers.range || '';
+          rangeRequests.push(range);
+          const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+          assert.ok(match, `expected Range header, got: ${range}`);
+          const start = Number(match[1]);
+          const end = Math.min(payload.length - 1, Number(match[2]));
+          const slice = payload.subarray(start, end + 1);
+          const res = Readable.from([slice]);
+          res.statusCode = 206;
+          res.headers = {
+            'content-range': `bytes ${start}-${end}/${payload.length}`,
+            'content-length': String(slice.length),
+            etag: '"mac-parallel-etag"',
+          };
+          req.emit('response', res);
+        });
+      };
+      return req;
+    },
+  });
+
+  const dest = path.join(tempDir, asset.name);
+  const progressValues = [];
+  const transport = createMacDownloadTransport(mockSession, {
+    net: makeNet(),
+    getConcurrency: () => 4,
+    parallelDownloadOptions: { chunkSize: 64 * 1024, minParallelBytes: 128 * 1024, probeSize: 64 * 1024 },
+  });
+  await transport(asset, dest, new AbortController().signal, p => progressValues.push(p));
+  assert.ok(rangeRequests.length > 2, 'mac transport should issue concurrent range requests');
+  assert.ok(progressValues.length > 0);
+  assert.deepEqual(await readFile(dest), payload);
+
+  const untrustedTransport = createMacDownloadTransport(mockSession, {
+    net: makeNet({ redirectTarget: 'https://evil.example.invalid/pkg.dmg' }),
+    getConcurrency: () => 4,
+    parallelDownloadOptions: { chunkSize: 64 * 1024, minParallelBytes: 128 * 1024, probeSize: 64 * 1024 },
+  });
+  await assert.rejects(
+    () => untrustedTransport(asset, path.join(tempDir, 'bad.dmg'), new AbortController().signal, () => {}),
+    err => err?.code === 'ERR_UNTRUSTED_REDIRECT'
+  );
 });

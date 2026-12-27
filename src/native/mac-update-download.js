@@ -5,6 +5,11 @@ const { access, lstat, mkdir, mkdtemp, readdir, rm } = require('node:fs/promises
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { availableRelease } = require('./app-update');
+const {
+  DEFAULT_UPDATE_CONCURRENCY,
+  normalizeUpdateConcurrency,
+  downloadUpdateParallel,
+} = require('./update-parallel-download');
 
 const execFileAsync = promisify(execFile);
 const MAC_UPDATE_MODE = 'mac-dmg';
@@ -133,7 +138,142 @@ function trustedDownloadUrl(url) {
   return !parsed.username && !parsed.password && DOWNLOAD_ORIGINS.has(parsed.origin);
 }
 
-function createMacDownloadTransport(session) {
+function createMacSessionRangeRequester(netModule, session) {
+  const MAX_REDIRECTS = 6;
+  return function requestRange(initialUrl, { rangeHeader, signal, timeoutMs = 20000 } = {}) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let activeRequest = null;
+      let timer = null;
+
+      const cancelErr = () => Object.assign(new Error('Update download cancelled'), { code: 'ERR_UPDATE_CANCELLED', cancelled: true });
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const fail = error => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const current = activeRequest;
+        activeRequest = null;
+        try { current?.abort?.(); } catch {}
+        reject(error);
+      };
+      const onAbort = () => fail(cancelErr());
+
+      if (signal?.aborted) {
+        reject(cancelErr());
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      const sendHop = (currentUrl, redirectCount) => {
+        if (settled) return;
+        if (!trustedDownloadUrl(currentUrl)) {
+          fail(Object.assign(new Error('Unexpected download origin'), { code: 'ERR_UNTRUSTED_REDIRECT' }));
+          return;
+        }
+        clearTimeout(timer);
+        if (timeoutMs > 0) {
+          timer = setTimeout(() => fail(Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' })), timeoutMs);
+          timer.unref?.();
+        }
+        let req;
+        try {
+          req = netModule.request({ method: 'GET', url: currentUrl, session, redirect: 'manual' });
+          req.setHeader?.('User-Agent', 'Hongguo-Drama-Updater');
+          if (rangeHeader) req.setHeader?.('Range', rangeHeader);
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        activeRequest = req;
+        req.on('login', (_authInfo, callback) => {
+          // 强制直连忽略代理，不向任何代理鉴权质询提供凭据
+          callback();
+        });
+        req.on('response', response => {
+          if (settled || req !== activeRequest) {
+            try { response.destroy?.(); } catch {}
+            return;
+          }
+          const status = Number(response.statusCode) || 0;
+          const rawLocation = response.headers?.location || response.headers?.Location;
+          const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+          if ([301, 302, 303, 307, 308].includes(status) && location) {
+            activeRequest = null;
+            try { response.destroy?.(); } catch {}
+            if (redirectCount >= MAX_REDIRECTS) {
+              fail(new Error(`Too many redirects (> ${MAX_REDIRECTS})`));
+              return;
+            }
+            let nextUrl;
+            try {
+              const parsed = new URL(String(location), currentUrl);
+              if (!trustedDownloadUrl(parsed.href)) {
+                throw Object.assign(new Error('Unexpected download origin'), { code: 'ERR_UNTRUSTED_REDIRECT' });
+              }
+              nextUrl = parsed.href;
+            } catch (error) {
+              fail(error);
+              return;
+            }
+            sendHop(nextUrl, redirectCount + 1);
+            return;
+          }
+          settled = true;
+          cleanup();
+          response.pause?.();
+          resolve({
+            status,
+            headers: response.headers || {},
+            finalUrl: currentUrl,
+            body: response,
+            cancel: () => {
+              try { req.abort?.(); } catch {}
+              try { response.destroy?.(); } catch {}
+            },
+          });
+        });
+        req.on('redirect', (_statusCode, _method, redirectUrl) => {
+          if (settled || req !== activeRequest) return;
+          activeRequest = null;
+          try { req.abort?.(); } catch {}
+          if (redirectCount >= MAX_REDIRECTS) {
+            fail(new Error(`Too many redirects (> ${MAX_REDIRECTS})`));
+            return;
+          }
+          let nextUrl;
+          try {
+            const parsed = new URL(String(redirectUrl), currentUrl);
+            if (!trustedDownloadUrl(parsed.href)) {
+              throw Object.assign(new Error('Unexpected download origin'), { code: 'ERR_UNTRUSTED_REDIRECT' });
+            }
+            nextUrl = parsed.href;
+          } catch (error) {
+            fail(error);
+            return;
+          }
+          sendHop(nextUrl, redirectCount + 1);
+        });
+        req.on('error', error => {
+          if (req !== activeRequest) return;
+          fail(signal?.aborted ? cancelErr() : error);
+        });
+        req.end();
+      };
+
+      sendHop(String(initialUrl), 0);
+    });
+  };
+}
+
+function createMacDownloadTransport(session, {
+  net: netModule = null,
+  getConcurrency = () => DEFAULT_UPDATE_CONCURRENCY,
+  parallelDownloadOptions = {},
+} = {}) {
   let acceptDownload = null;
   // This session is dedicated to downloads from the configured GitHub release.
   session.webRequest.onBeforeRequest((request, callback) => callback({ cancel: !trustedDownloadUrl(request.url) }));
@@ -141,7 +281,7 @@ function createMacDownloadTransport(session) {
     if (!acceptDownload?.(item)) event.preventDefault();
   });
 
-  return (asset, destination, signal, progress) => new Promise((resolve, reject) => {
+  const singleStreamDownload = (asset, destination, signal, progress) => new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const url = new URL(asset.url);
     // A late event from a cancelled request must never attach to a retry.
@@ -184,6 +324,36 @@ function createMacDownloadTransport(session) {
     try { session.downloadURL(url.href); }
     catch (error) { finish(error); }
   });
+
+  return (asset, destination, signal, progress) => {
+    const concurrency = normalizeUpdateConcurrency(typeof getConcurrency === 'function' ? getConcurrency() : DEFAULT_UPDATE_CONCURRENCY);
+    if (concurrency <= 1 || typeof netModule?.request !== 'function') {
+      return singleStreamDownload(asset, destination, signal, progress);
+    }
+    const requestRange = createMacSessionRangeRequester(netModule, session);
+    return downloadUpdateParallel({
+      ...parallelDownloadOptions,
+      url: asset.url,
+      destination,
+      requestRange,
+      concurrency,
+      signal,
+      expectedSize: asset.size,
+      hashAlgorithm: 'sha256',
+      hashEncoding: 'hex',
+      expectedHash: asset.sha256,
+      assertFinalUrl: finalUrl => {
+        if (!trustedDownloadUrl(finalUrl)) {
+          throw Object.assign(new Error('Unexpected download origin'), { code: 'ERR_UNTRUSTED_REDIRECT' });
+        }
+      },
+      onProgress: info => {
+        if (!signal.aborted && Number.isFinite(info?.percent)) {
+          progress(Math.min(99, Math.floor(info.percent)));
+        }
+      },
+    }).then(() => undefined);
+  };
 }
 
 async function verifyImage(file, asset, signal) {

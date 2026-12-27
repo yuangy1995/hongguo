@@ -138,6 +138,7 @@ function SettingsPage({
     download_allow_lower_quality: true,
     fast_conversion: false,
     max_concurrent_transcode: 1,
+    app_update_concurrency: 4,
     picture_in_picture_mode: 'custom',
     lights_off_mode: false,
     background_compat_transcode: false,
@@ -326,7 +327,7 @@ function SettingsPage({
     }
   };
 
-  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'fast_conversion', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'max_concurrent_transcode', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled'];
+  const EDITABLE_KEYS = ['root', 'name_format', 'download_quality', 'download_codec', 'download_encoder', 'download_allow_lower_quality', 'download_metadata', 'fast_conversion', 'cache_next_episode', 'auto_next_season', 'minimize_to_tray', 'tray_pause_on_hide', 'compat_mode', 'background_compat_transcode', 'lights_off_mode', 'auto_delete_watched', 'show_danmaku_controls', 'max_concurrent', 'max_concurrent_transcode', 'proxy_enabled', 'proxy_mode', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'watch_updates_enabled', 'watch_notifications_enabled', 'app_updates_enabled', 'app_update_concurrency'];
 
   const flushPendingSave = async () => {
     clearTimeout(debounceTimer.current);
@@ -890,6 +891,25 @@ function SettingsPage({
         <div className="settings-group" hidden={section !== 'updates'}>
           <span className="settings-label">{t("检测更新")}</span>
           <label className="proxy-switch-row"><input type="checkbox" aria-label={t("自动检测更新")} checked={settings.app_updates_enabled !== false} onChange={event => update('app_updates_enabled', event.target.checked)} /><span className="proxy-switch-text">{t("自动检测更新")}<em>{t("启动时及运行期间每 6 小时检查新版。支持应用内更新的版本会自动下载，并在播放和任务空闲时安装、重启。")}</em></span></label>
+          <div className="update-concurrency-field">
+            <div className="update-concurrency-row">
+              <div className="update-concurrency-info">
+                <label className="update-concurrency-label" htmlFor="app-update-concurrency">{t("更新下载并发线程")}</label>
+                <span className="settings-hint">{t("应用内更新多线程并发数（切换立即生效，默认 4 线程；不支持时自动切换单连接）。")}</span>
+              </div>
+              <select
+                id="app-update-concurrency"
+                className="input-field select-field update-concurrency-select"
+                aria-label={t("更新下载并发线程")}
+                value={Number(settings.app_update_concurrency) || 4}
+                onChange={(e) => update('app_update_concurrency', parseInt(e.target.value, 10))}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={n}>{n === 1 ? t("1 线程（单连接）") : `${n} ${t("线程并发")}`}</option>
+                ))}
+              </select>
+            </div>
+          </div>
           <button type="button" className="btn btn-outline" disabled={settings.app_updates_enabled === false} onClick={() => window.dispatchEvent(new CustomEvent('hongguo-check-app-update'))}><RefreshCw size={15} />{t("检查更新")}</button>
           <p className="settings-hint">{t("可重新打开更新窗口、查看下载进度或立即重启更新。关闭后不再自动检测与下载更新。")}</p>
         </div>

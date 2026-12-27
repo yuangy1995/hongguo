@@ -16,6 +16,7 @@
 
 - 用户明确要求本项目以后发布四平台附件：macOS Apple Silicon arm64、macOS Intel x64、Windows x64、Linux x64 AppImage。Docker、TV APK 和手机 APK 不再列入后续 Release 附件或发布门槛。
 - 四平台共用公开版本、GitHub 标签与一次 Release；先在 Draft 汇总应用包、必要更新清单、精确源码、对应媒体源码与 SHA256，完成必要验收后一次公开并更新 Latest。
+- **macOS 打包云端优先、本地兜底策略（2026-12-27 起）**：发布新版本时仍优先通过 GitHub Actions 云端工作流（`.github/workflows/publish-desktop.yml`）构建并汇总四平台成品；当 GitHub 没有足够的 macOS 构建机导致 Mac 任务长时间排队或无法分配时，保留同一冻结提交下云端已通过验收的 Windows x64 与 Linux x64 成品，改由本机补建并核验 macOS Apple Silicon（arm64）与 macOS Intel（x64）DMG 及对应媒体源码，按同一标签汇总全部 20 份附件并核对 SHA256、更新清单及匿名下载入口后正式公开并更新 Latest。
 - 每次 GitHub Release 正文的附件推荐区必须放置以下内容，放在附件列表前的醒目位置：
   > **Android手机APK／Android TV版：** 请前往 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 下载。该项目独立维护。
 - 历史 Docker、TV 和手机发行包及记录保留，不补发、不改写；平台门槛与 1.0.x 发行记录见 `docs/RELEASING.md`。

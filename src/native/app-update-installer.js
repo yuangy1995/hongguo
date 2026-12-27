@@ -1,6 +1,19 @@
 const { availableRelease } = require('./app-update');
+const {
+  DEFAULT_UPDATE_CONCURRENCY,
+  attachParallelUpdateDownload,
+} = require('./update-parallel-download');
 
-function createUpdateInstaller({ updater, currentVersion, isEnabled, installBlocker, emit, source }) {
+function createUpdateInstaller({
+  updater,
+  currentVersion,
+  isEnabled,
+  installBlocker,
+  emit,
+  source,
+  getConcurrency = () => DEFAULT_UPDATE_CONCURRENCY,
+  parallelDownloadOptions = {},
+}) {
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   updater.allowDowngrade = false;
@@ -10,6 +23,10 @@ function createUpdateInstaller({ updater, currentVersion, isEnabled, installBloc
   updater.disableDifferentialDownload = true;
   updater.logger = null;
   updater.setFeedURL(source.feed);
+  attachParallelUpdateDownload(updater, {
+    ...parallelDownloadOptions,
+    getConcurrency,
+  });
   let state = { supported: true, reason: '', status: 'idle', version: null, percent: 0, error: '', downloaded: false };
   let operation = null, cancellationToken = null, generation = 0, operationGeneration = 0;
   let nativeInstallListener = null, nativeReadyVersion = null;

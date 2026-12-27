@@ -46,6 +46,27 @@
 .release-library-heading { margin-top: 28px; font-size: 16px; font-weight: 600; }
 .release-row-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .release-row-actions button[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); }
+.release-row-primary { display: contents; }
+.release-play-btn {
+  gap: 5px;
+  color: var(--accent-text, var(--accent));
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+.release-play-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.desktop-mist .release-seasons-menu[popover] { width: min(380px, calc(100vw - 24px)); }
+.release-seasons-menu p { margin: 0 0 8px; color: var(--text-secondary); }
+.release-seasons-menu p:last-child { margin-bottom: 0; }
+.release-seasons-menu .history-seasons-list { display: grid; gap: 5px; }
+.release-seasons-menu .history-seasons-list > .btn { display: grid; justify-items: start; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.release-seasons-menu .history-seasons-list [aria-current="true"] { opacity: 1; color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
+.desktop-mist .release-seasons-menu .player-season-copy,
+.release-seasons-menu .player-season-copy { display: block; min-width: 0; font-size: 12px; }
+.release-seasons-menu .history-season-error { margin: 8px 0 0; color: var(--danger); font-size: 12px; }
 .release-undated { margin-top: 32px; }
 .release-undated h3 { font-size: 16px; font-weight: 600; }
 .release-undated h3 span { margin-left: 8px; font-size: 12px; color: var(--text-secondary); font-weight: 400; }
@@ -116,11 +137,24 @@
   width: 100%;
   margin: auto 0 0;
 }
-.release-calendar[data-view="cards"] .release-row-actions > button {
+.release-calendar[data-view="cards"] .release-row-actions > button,
+.release-calendar[data-view="cards"] .release-row-primary.has-pair > button {
   flex: 1 1 auto;
+  min-height: 30px;
+  padding: 4px 10px;
   justify-content: center;
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.release-calendar[data-view="cards"] .release-row-primary.has-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 100%;
+  min-width: 0;
 }
 .release-calendar[data-view="cards"] .release-row-actions > .release-folder-select {
   flex: 1 1 100%;

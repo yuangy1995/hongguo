@@ -236,6 +236,20 @@
   background: var(--bg-hover);
   border-color: transparent;
 }
+:root[data-skin="frosted"] .desktop-mist .release-play-btn {
+  background: var(--bubble);
+  color: var(--accent-text);
+  border-color: transparent;
+  box-shadow: var(--bubble-shadow);
+}
+:root[data-skin="frosted"] .desktop-mist .release-play-btn:hover:not(:disabled) {
+  background: var(--mist-glass-strong);
+  color: var(--accent-hover);
+  border-color: transparent;
+}
+:root[data-skin="frosted"] .desktop-mist .release-folder-select {
+  border-radius: 999px;
+}
 :root[data-skin="frosted"] .desktop-mist .btn:active:not(:disabled) { transform: scale(0.96); }
 :root[data-skin="frosted"] .desktop-mist .input-field {
   background: var(--bg-input);
