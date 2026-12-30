@@ -750,7 +750,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
 
   const selectedTags = [
     totalEpisodes > 0 ? t('{0} 集', [totalEpisodes]) : '',
-    ...(selected?.tags || []),
+    ...(selected?.tags || []).map(tag => t(tag)),
   ].filter(Boolean).join(' · ');
   const playbackMeta = playing && totalEpisodes > 0
     ? t('第 {0} 集 / 共 {1} 集', [episodeIndex, totalEpisodes])

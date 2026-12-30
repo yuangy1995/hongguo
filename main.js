@@ -19,6 +19,13 @@ if (IS_PREVIEW) {
   }
 }
 let pendingProtocolUrl = '';
+// Native dialogs are drawn by the system, so they cannot use the renderer dictionaries.
+let nativeLanguage = '';
+function nativeText(zhCN, vi, en) {
+  const language = nativeLanguage || app.getLocale?.() || '';
+  if (/^vi\b/i.test(language)) return vi ?? zhCN;
+  return language && !/^zh\b/i.test(language) ? (en ?? zhCN) : zhCN;
+}
 let strategyHub = null;
 function extractProtocolUrl(argv) {
   if (!Array.isArray(argv)) return '';
@@ -2278,11 +2285,11 @@ ipcMain.handle('pick-custom-sources-import-file', async () => {
   try {
     const { MAX_IMPORT_FILE_BYTES, planCustomSourceImport } = require('./src/native/custom-source-import');
     const selection = await dialog.showOpenDialog(mainWindow, {
-      title: '选择自定义播放源列表文件',
-      buttonLabel: '读取列表',
+      title: nativeText('选择自定义播放源列表文件', 'Chọn tệp danh sách nguồn phát tùy chỉnh', 'Select a custom playback source list file'),
+      buttonLabel: nativeText('读取列表', 'Đọc danh sách', 'Read list'),
       filters: [
-        { name: '播放源列表 (JSON / TXT / CSV)', extensions: ['json', 'txt', 'csv'] },
-        { name: '所有文件', extensions: ['*'] },
+        { name: nativeText('播放源列表 (JSON / TXT / CSV)', 'Danh sách nguồn phát (JSON / TXT / CSV)', 'Playback source list (JSON / TXT / CSV)'), extensions: ['json', 'txt', 'csv'] },
+        { name: nativeText('所有文件', 'Tất cả tệp', 'All files'), extensions: ['*'] },
       ],
       properties: ['openFile'],
     });
@@ -2366,10 +2373,10 @@ ipcMain.handle('export-custom-sources', async () => {
     if (!sources.length) return { success: false, error: '当前没有可导出的自定义播放源' };
     const { serializeCustomSourcesForExport } = require('./src/native/custom-source-import');
     const selection = await dialog.showSaveDialog(mainWindow, {
-      title: '导出自定义播放源列表',
+      title: nativeText('导出自定义播放源列表', 'Xuất danh sách nguồn phát tùy chỉnh', 'Export custom playback source list'),
       defaultPath: 'hongguo-custom-sources.json',
-      buttonLabel: '导出',
-      filters: [{ name: 'JSON 文件', extensions: ['json'] }],
+      buttonLabel: nativeText('导出', 'Xuất', 'Export'),
+      filters: [{ name: nativeText('JSON 文件', 'Tệp JSON', 'JSON file'), extensions: ['json'] }],
     });
     if (selection.canceled || !selection.filePath) return { success: false, canceled: true };
     await fs.promises.writeFile(selection.filePath, serializeCustomSourcesForExport(sources), 'utf8');
@@ -7024,6 +7031,7 @@ const historyService = createHistoryService({
   store,
   hongguo,
   Notification,
+  nativeText,
   getSettings: getCurrentSettings,
   getSeriesRegistry: () => seriesRegistry,
   upsertSeriesRegistry,
@@ -8303,6 +8311,7 @@ strategyHub = createStrategyHubController({
   store,
   hongguo,
   appVersion: APP_VERSION,
+  nativeText,
   getMainWindow: () => mainWindow,
   isTrustedSender: (event, win) => rendererSecurity.isTrustedSender(event, win),
   sendToRenderer,
@@ -8515,6 +8524,7 @@ let trayController = null;
 
 function applyInterfaceLanguage(language) {
   currentInterfaceLanguage = language;
+  nativeLanguage = language;
   const label = (zhCN, en, zhTW = zhCN, vi = en) => language === 'en' ? en : language === 'zh-TW' ? zhTW : language === 'vi' ? vi : zhCN;
   const appName = label(APP_TITLE, IS_PREVIEW ? 'Hongguo Drama Preview' : 'Hongguo Drama', IS_PREVIEW ? '紅果短劇預覽版' : '紅果短劇', IS_PREVIEW ? 'Hồng Quả (dùng thử)' : 'Hồng Quả');
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle?.(appName);
@@ -9159,10 +9169,14 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
         try {
           dialog.showMessageBox(mainWindow, {
             type: 'warning',
-            title: `${APP_TITLE} 网络代理`,
-            message: '上次保存的代理配置无法生效，已临时使用直连启动。',
-            detail: `自动续下载、追剧刷新和浏览页自动请求已暂停，避免绕过你设置的代理。${proxyStartup.fallbackError ? `\n临时直连也失败：${proxyStartup.fallbackError}` : ''}\n请在设置中修复代理，或明确关闭代理后保存。`,
-            buttons: ['知道了'],
+            title: nativeText(`${APP_TITLE} 网络代理`, 'Hồng Quả - Proxy mạng', 'Hongguo Drama - Network proxy'),
+            message: nativeText('上次保存的代理配置无法生效，已临时使用直连启动。', 'Cấu hình proxy đã lưu không dùng được, tạm thời khởi động bằng kết nối trực tiếp.', 'The saved proxy configuration could not be applied. Started with a temporary direct connection.'),
+            detail: nativeText(
+              `自动续下载、追剧刷新和浏览页自动请求已暂停，避免绕过你设置的代理。${proxyStartup.fallbackError ? `\n临时直连也失败：${proxyStartup.fallbackError}` : ''}\n请在设置中修复代理，或明确关闭代理后保存。`,
+              `Đã tạm dừng tự tải tiếp, làm mới phim theo dõi và các yêu cầu tự động ở trang duyệt phim để không bỏ qua proxy bạn đã đặt.${proxyStartup.fallbackError ? `\nKết nối trực tiếp tạm thời cũng thất bại: ${proxyStartup.fallbackError}` : ''}\nHãy sửa proxy trong Cài đặt, hoặc tắt hẳn proxy rồi lưu.`,
+              `Automatic download resume, drama update checks and browse requests are paused so that your proxy is not bypassed.${proxyStartup.fallbackError ? `\nThe temporary direct connection also failed: ${proxyStartup.fallbackError}` : ''}\nFix the proxy in Settings, or explicitly turn the proxy off and save.`,
+            ),
+            buttons: [nativeText('知道了', 'Đã hiểu', 'OK')],
             noLink: true,
           }).catch(() => {});
         } catch (_) { /* 无窗口环境忽略 */ }
@@ -9171,7 +9185,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   } catch (error) {
     console.error(`[Startup] ${startupStage}失败:`, safeErrorText(error?.message || String(error || '')));
     try {
-      dialog.showErrorBox(`${APP_TITLE}启动失败`, `未能完成${startupStage}。请退出后重试；若仍失败，请将此提示反馈给开发者。已有资料不会被清空。`);
+      dialog.showErrorBox(
+        nativeText(`${APP_TITLE}启动失败`, 'Hồng Quả không khởi động được', 'Hongguo Drama failed to start'),
+        nativeText(`未能完成${startupStage}。请退出后重试；若仍失败，请将此提示反馈给开发者。已有资料不会被清空。`, 'Chưa khởi động xong. Hãy thoát rồi thử lại; nếu vẫn lỗi, hãy gửi thông báo này cho nhà phát triển. Dữ liệu hiện có không bị xóa.', 'Startup did not finish. Quit and retry. If it still fails, send this message to the developer. Existing data will not be cleared.'),
+      );
     } finally { app.quit(); }
   }
 });
@@ -9207,7 +9224,10 @@ app.on('before-quit', event => {
     try { pauseAllTasks(); }
     catch (_) {
       quitAccountReady = false;
-      dialog.showErrorBox('退出未完成', '无法保存下载暂停状态，已取消本次退出。请检查本地存储后重试。');
+      dialog.showErrorBox(
+        nativeText('退出未完成', 'Chưa thoát được', 'Quit not completed'),
+        nativeText('无法保存下载暂停状态，已取消本次退出。请检查本地存储后重试。', 'Không lưu được trạng thái tạm dừng tải, đã hủy lần thoát này. Hãy kiểm tra bộ nhớ trên máy rồi thử lại.', 'Cannot save the paused download state, so quitting was canceled. Check local storage and retry.'),
+      );
       return;
     }
   }
@@ -9237,10 +9257,16 @@ app.on('before-quit', event => {
     if (outcome === 'completed') app.quit();
     else if (outcome === 'store_failed') {
       quitAccountReady = false;
-      dialog.showErrorBox('退出未完成', '本地数据暂未保存成功，目标文件可能正被其他程序占用，已取消本次退出。请关闭占用程序后点击“重试保存”，再退出应用。');
+      dialog.showErrorBox(
+        nativeText('退出未完成', 'Chưa thoát được', 'Quit not completed'),
+        nativeText('本地数据暂未保存成功，目标文件可能正被其他程序占用，已取消本次退出。请关闭占用程序后点击“重试保存”，再退出应用。', 'Dữ liệu trên máy chưa lưu được, tệp đích có thể đang bị chương trình khác sử dụng nên đã hủy lần thoát này. Hãy đóng chương trình đang chiếm tệp rồi bấm "Thử lưu lại" trước khi thoát.', 'Local data was not saved; the target file may be in use by another program, so quitting was canceled. Close that program, click "Retry save", then quit again.'),
+      );
     } else {
       quitAccountReady = false;
-      dialog.showErrorBox('退出未完成', '任务清理超过 10 秒，已取消本次退出。应用未强制关闭，原始分集保留；任务仍在收尾，请稍后再次退出。');
+      dialog.showErrorBox(
+        nativeText('退出未完成', 'Chưa thoát được', 'Quit not completed'),
+        nativeText('任务清理超过 10 秒，已取消本次退出。应用未强制关闭，原始分集保留；任务仍在收尾，请稍后再次退出。', 'Dọn dẹp tác vụ quá 10 giây, đã hủy lần thoát này. Ứng dụng không bị buộc đóng, các tập gốc được giữ lại; tác vụ vẫn đang kết thúc, hãy thoát lại sau.', 'Task cleanup took more than 10 seconds, so quitting was canceled. The app was not force-closed and original episodes were kept. Tasks are still finishing; quit again later.'),
+      );
     }
   });
 });

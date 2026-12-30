@@ -43,9 +43,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const ready = accountLibrary?.ready !== false;
   const sessionId = accountLibrary?.sessionId;
   const watch = accountLibrary?.watch;
-  const effectiveChosenView = viewOverride
-    ? (viewOverride === 'reservation' && reservationTab === 'upcoming' ? 'upcoming' : viewOverride)
-    : chosenView;
+  const effectiveChosenView = viewOverride || chosenView;
   const view = signedIn || effectiveChosenView === 'favorites' ? effectiveChosenView : 'recent';
   const reservationOnline = reservationTab !== 'pending';
   const favoritesOnly = view === 'favorites';
@@ -556,11 +554,11 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       })
       : cloud.items;
   const manageableSelectedFolder = selectedFolder && !String(selectedFolder.id).startsWith('name:') ? selectedFolder : null;
-  const showReservationTabs = view === 'reservation' || (viewOverride === 'reservation' && view === 'upcoming');
+  const showReservationTabs = view === 'reservation';
   const reservationTabsEl = showReservationTabs && (
     <div className="account-history-views release-reservation-views" role="group" aria-label={t('预约状态')}>
-      {[['online', '已上线', releasedReservations.length], ['pending', '待上线', pendingReservations.length], ...(viewOverride === 'reservation' ? [['upcoming', '预约新剧', null]] : [])].map(([tabId, label, count]) =>
-        <button type="button" key={label} aria-pressed={(view === 'upcoming' ? 'upcoming' : reservationOnline ? 'online' : 'pending') === tabId} onClick={() => setReservationTab(tabId)}>
+      {[['online', '已上线', releasedReservations.length], ['pending', '待上线', pendingReservations.length]].map(([tabId, label, count]) =>
+        <button type="button" key={label} aria-pressed={(reservationOnline ? 'online' : 'pending') === tabId} onClick={() => setReservationTab(tabId)}>
           {t(label)}{count !== null && reservations.loaded && <span className="release-reservation-count"> · {t(count)}</span>}
         </button>)}
     </div>

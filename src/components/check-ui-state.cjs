@@ -492,6 +492,114 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
       assert.ok(ui.text().includes('real-drama测试剧'));
     } finally { ui.unmount(); }
   });
+  await test('browse integrates NewDramas mode tab and NewDramas reservation rows support series season lookup', async () => {
+    const browseUi = await mount('Browse', {
+      getSeriesList: async () => [],
+      browseCategories: async () => [{ slug: 'real-drama', label: '真人剧' }],
+      browseList: async () => ({
+        success: true,
+        results: [{ series_id: '7000001', series_title: '测试片单剧' }],
+        total: 1, totalPages: 1,
+      }),
+    });
+    try {
+      await browseUi.flush();
+      assert.ok(browseUi.button('新剧查询'), 'Browse must expose 新剧查询 mode tab');
+      browseUi.button('新剧查询').props.onClick(); await browseUi.flush();
+      const ndNode = browseUi.find(n => n.type?.name === 'NewDramas');
+      assert.ok(ndNode && ndNode.props.embedded === true && ndNode.props.topTabs, 'clicking 新剧查询 must mount embedded NewDramas with unified topTabs');
+      const catalogTab = ndNode.props.topTabs.children.find(n => n?.type === 'button' && n.children?.some(c => c?.children?.includes('片单')));
+      assert.ok(catalogTab, 'topTabs passed to NewDramas must preserve 片单 tab');
+      catalogTab.props.onClick(); await browseUi.flush();
+      assert.equal(browseUi.find(n => n.type?.name === 'NewDramas'), undefined, 'clicking 片单 returns to catalog');
+    } finally { browseUi.unmount(); }
+
+    const s1 = '7500000000000000201', s2 = '7500000000000000202', s3 = '7500000000000000203';
+    const lookups = [], played = [], reserveCalls = [];
+    const ndUi = await mount('NewDramas', {
+      getNewDramaRecommendations: async () => ({ success: true, items: [], hasMore: false }),
+      getNewDramaReservations: async () => ({
+        success: true,
+        items: [{ series_id: s2, series_title: '测试系列第二季', upcoming: true, rank: 1, publish_time_text: '1月20日上线' }],
+        hasMore: false,
+      }),
+      findSeriesSeasons: async (id, options) => {
+        lookups.push([id, options]);
+        return {
+          official: true,
+          results: [
+            { series_id: s1, series_title: '测试系列第一季', playable: true },
+            { series_id: s2, series_title: '测试系列第二季', playable: false, upcoming: true, reservationId: s2 },
+            { series_id: s3, series_title: '测试系列第三季', playable: false, upcoming: true, reservationId: s3 },
+          ],
+        };
+      },
+      playSeries: async payload => { played.push(payload); return { success: true }; },
+    }, {
+      embedded: true,
+      accountLibrary: {
+        signedIn: true,
+        lists: { reservation: { loaded: true, items: [] }, pendingReservations: { loaded: true, items: [] } },
+        watch: () => () => {},
+        change: async action => { reserveCalls.push(action); return { success: true }; },
+      },
+    });
+    try {
+      await ndUi.flush();
+      ndUi.button('新剧预约').props.onClick(); await ndUi.flush();
+      const seriesBtn = ndUi.button('系列剧');
+      assert.ok(seriesBtn, 'NewDramas reservation row must expose 系列剧 trigger');
+      await seriesBtn.props.onClick(); await ndUi.flush();
+      assert.equal(lookups.length, 1);
+      assert.equal(lookups[0][0], s2);
+      assert.equal(lookups[0][1]?.upcoming, true);
+      const firstSeasonBtn = ndUi.button('测试系列第一季');
+      assert.ok(firstSeasonBtn, 'seasons popover must list playable earlier season');
+      await firstSeasonBtn.props.onClick({ currentTarget: { closest: () => null } }); await ndUi.flush();
+      assert.equal(played[0]?.seriesId, s1);
+      const popoverReserveBtns = ndUi.nodes().filter(n => n.type === 'button' && String(n.props?.className || '').includes('player-season-reservation'));
+      assert.equal(popoverReserveBtns.length, 2);
+      await popoverReserveBtns[1].props.onClick(); await ndUi.flush();
+      assert.equal(reserveCalls[0]?.item?.reservationId, s3);
+      assert.equal(reserveCalls[0]?.value, true);
+    } finally { ndUi.unmount(); }
+
+    const readTabLabels = (node) => (node?.props?.topTabs?.children || [])
+      .filter(child => child?.type === 'button')
+      .map(child => child.children?.map(c => typeof c === 'string' ? c : (c?.children?.join?.('') || '')).join(''));
+
+    const libSignedIn = await mount('LibraryPage', {}, {
+      accountLibrary: { signedIn: true, lists: { reservation: { loaded: true, items: [] } }, watch: () => () => {} },
+    });
+    try {
+      await libSignedIn.flush();
+      const whNode = libSignedIn.find(n => n.type?.name === 'WatchHistory');
+      assert.deepEqual(readTabLabels(whNode), ['观看记录', '收藏', '点赞', '预约'], 'LibraryPage signed-in tabs must omit 已浏览');
+      const resTabBtn = whNode.props.topTabs.children.find(n => n?.type === 'button' && n.children?.some(c => c?.children?.includes('预约')));
+      resTabBtn.props.onClick(); await libSignedIn.flush();
+      const rcNode = libSignedIn.find(n => n.type?.name === 'ReleaseCalendar');
+      assert.ok(rcNode && rcNode.props.viewOverride === 'reservation');
+    } finally { libSignedIn.unmount(); }
+
+    const libSignedOut = await mount('LibraryPage', {}, { accountLibrary: { signedIn: false } });
+    try {
+      await libSignedOut.flush();
+      const whNode = libSignedOut.find(n => n.type?.name === 'WatchHistory');
+      assert.deepEqual(readTabLabels(whNode), ['观看记录', '本机收藏'], 'LibraryPage signed-out tabs must omit 已浏览');
+    } finally { libSignedOut.unmount(); }
+
+    const embeddedRes = await mount('ReleaseCalendar', {}, {
+      embedded: true,
+      viewOverride: 'reservation',
+      accountLibrary: { signedIn: true, lists: { reservation: { loaded: true, items: [] } }, watch: () => () => {} },
+    });
+    try {
+      await embeddedRes.flush();
+      assert.ok(embeddedRes.button('已上线'));
+      assert.ok(embeddedRes.button('待上线'));
+      assert.equal(embeddedRes.button('预约新剧'), undefined, 'embedded reservation view must omit duplicate 预约新剧 tab');
+    } finally { embeddedRes.unmount(); }
+  });
   await test('browse categories: empty refresh preserves cached cards and pagination', async () => {
     let empty = false, realCalls = 0;
     const ui = await mount('Browse', {

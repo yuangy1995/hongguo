@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { t, useLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import './SeasonSwitcher.css';
+
+const { t, useLanguage } = i18n;
+const translateSeasonLabel = text => (typeof i18n.translateSeasonLabel === 'function' ? i18n.translateSeasonLabel(text) : String(text ?? ''));
 
 const SUPPORTS_SEASON_RE = /^(?:\d{6,30}|xifan:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+|hema:\d+)$/;
 
@@ -63,7 +66,7 @@ export default function SeasonSwitcher({ seriesId, active = true, switchingId = 
               title={item.series_title}
               onClick={() => onSelectSeason(item)}
             >
-              <span>{item.season_label || (item.season ? t("第 {0} 季", [item.season]) : item.series_title)}</span>
+              <span>{(item.season_label ? translateSeasonLabel(item.season_label) : '') || (item.season ? t("第 {0} 季", [item.season]) : item.series_title)}</span>
               {unavailable && <span className="season-pill-state">{t(item.upcoming ? "待上线" : "暂不可播放")}</span>}
               {switchingId === itemId && <span className="season-pill-state" role="status">{t("切换中…")}</span>}
             </button>

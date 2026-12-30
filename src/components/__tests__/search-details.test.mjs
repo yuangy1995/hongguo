@@ -60,7 +60,7 @@ function mount(file, props, api) {
     '../i18n': i18n,
     react, './HongguoDownload.css': {}, './SearchPanel': 'SearchPanel', './SeasonSwitcher': 'SeasonSwitcher',
     './Browse.css': {}, './useDialogKeyboard': () => {},
-    './icons': Object.fromEntries(['Film', 'Download', 'CheckSquare', 'Square', 'RefreshCw', 'Folder', 'Link2', 'Search', 'Play', 'ExternalLink', 'Check', 'X'].map(name => [name, name])),
+    './icons': Object.fromEntries(['Calendar', 'Film', 'Download', 'CheckSquare', 'Square', 'RefreshCw', 'Folder', 'Link2', 'Search', 'Play', 'ExternalLink', 'Check', 'X'].map(name => [name, name])),
     './useMediaSources': () => sources,
     './mediaSourcesModel.mjs': { mediaSourceLabel: () => '红果' },
     './searchRanking.mjs': { rankSearchResults, formatSearchRating, formatSearchHeat },
@@ -73,6 +73,7 @@ function mount(file, props, api) {
     './SoftControls': { RollingNumber: 'RollingNumber', SoftCardStack: 'SoftCardStack', useSkin: () => 'default' },
     './RandomDrama': 'RandomDrama',
     './HongguoDownload': 'HongguoDownload',
+    './NewDramas': 'NewDramas',
   };
   const module = { exports: {} };
   const code = transformSync(fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;

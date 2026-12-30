@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { t, useLanguage } from '../i18n';
-import { Clock, Bookmark, Heart, Bell, Eye } from './icons';
+import { Clock, Bookmark, Heart, Bell } from './icons';
 import WatchHistory from './WatchHistory';
 import ReleaseCalendar from './ReleaseCalendar';
 import SeriesDetailModal from './SeriesDetailModal';
@@ -11,13 +11,11 @@ const SIGNED_IN_TABS = [
   ['favorites', '收藏', Bookmark],
   ['like', '点赞', Heart],
   ['reservation', '预约', Bell],
-  ['recent', '已浏览', Eye],
 ];
 
 const SIGNED_OUT_TABS = [
   ['history', '观看记录', Clock],
   ['favorites', '本机收藏', Bookmark],
-  ['recent', '已浏览', Eye],
 ];
 
 export default function LibraryPage({

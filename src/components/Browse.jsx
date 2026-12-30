@@ -4,7 +4,7 @@ import useDialogKeyboard from './useDialogKeyboard';
 import './Browse.css';
 import useMediaSources from './useMediaSources';
 import { mediaSourceLabel } from './mediaSourcesModel.mjs';
-import { Film, RefreshCw, Download, Play, Check, X, Search, Link2 } from './icons';
+import { Calendar, Film, RefreshCw, Download, Play, Check, X, Search, Link2 } from './icons';
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { RollingNumber, SoftCardStack, useSkin } from './SoftControls';
@@ -22,6 +22,7 @@ import {
 } from './seriesMetrics.mjs';
 import RandomDrama from './RandomDrama';
 import HongguoDownload from './HongguoDownload';
+import NewDramas from './NewDramas';
 
 const { t, useLanguage } = i18n;
 const translateMetric = text => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(text) : t(text));
@@ -134,7 +135,7 @@ function writePersistedPage(key, page) {
 function Browse({ onNavigate, active = true, searchRequest = null, accountLibrary = null }) {
   useLanguage();
   const skin = useSkin();
-  const [browseMode, setBrowseMode] = useState('catalog'); // 'catalog' | 'search' | 'input'
+  const [browseMode, setBrowseMode] = useState('catalog'); // 'catalog' | 'new-dramas' | 'search' | 'input'
   const [searchTabRequest, setSearchTabRequest] = useState(null);
   const openSearch = (tab = 'search') => {
     const targetTab = tab === 'input' ? 'input' : 'search';
@@ -143,6 +144,10 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
   };
   useEffect(() => {
     if (!searchRequest?.ts) return;
+    if (searchRequest.tab === 'new-dramas') {
+      setBrowseMode('new-dramas');
+      return;
+    }
     openSearch(searchRequest.tab === 'input' ? 'input' : 'search');
   }, [searchRequest?.ts, searchRequest?.tab]);
   const [stackIndex, setStackIndex] = useState(0);
@@ -741,36 +746,54 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
     </select>
   </div>;
 
+  const modeTabs = (
+    <div className="browse-mode-tabs" role="group" aria-label={t("发现与搜索")}>
+      <button type="button" className={`browse-mode-tab ${browseMode === 'catalog' ? 'active' : ''}`}
+        aria-pressed={browseMode === 'catalog'} onClick={() => setBrowseMode('catalog')}>
+        <Film size={14} /><span>{t("片单")}</span>
+      </button>
+      <button type="button" className={`browse-mode-tab ${browseMode === 'new-dramas' ? 'active' : ''}`}
+        aria-pressed={browseMode === 'new-dramas'} onClick={() => setBrowseMode('new-dramas')}>
+        <Calendar size={14} /><span>{t("新剧查询")}</span>
+      </button>
+      <button type="button" className={`browse-mode-tab ${browseMode === 'search' ? 'active' : ''}`}
+        aria-pressed={browseMode === 'search'} onClick={() => openSearch('search')}>
+        <Search size={14} /><span>{t("搜索剧集")}</span>
+      </button>
+      <button type="button" className={`browse-mode-tab ${browseMode === 'input' ? 'active' : ''}`}
+        aria-pressed={browseMode === 'input'} onClick={() => openSearch('input')}>
+        <Link2 size={14} /><span>{t("粘贴链接 / ID")}</span>
+      </button>
+    </div>
+  );
+
   return (
     <div className="browse-container">
-      <div className="browse-top-deck">
-        <div className="browse-header">
-          <div className="browse-mode-tabs" role="group" aria-label={t("发现与搜索")}>
-            <button type="button" className={`browse-mode-tab ${browseMode === 'catalog' ? 'active' : ''}`}
-              aria-pressed={browseMode === 'catalog'} onClick={() => setBrowseMode('catalog')}>
-              <Film size={14} /><span>{t("片单")}</span>
-            </button>
-            <button type="button" className={`browse-mode-tab ${browseMode === 'search' ? 'active' : ''}`}
-              aria-pressed={browseMode === 'search'} onClick={() => openSearch('search')}>
-              <Search size={14} /><span>{t("搜索剧集")}</span>
-            </button>
-            <button type="button" className={`browse-mode-tab ${browseMode === 'input' ? 'active' : ''}`}
-              aria-pressed={browseMode === 'input'} onClick={() => openSearch('input')}>
-              <Link2 size={14} /><span>{t("粘贴链接 / ID")}</span>
-            </button>
+      {browseMode !== 'new-dramas' && (
+        <div className="browse-top-deck">
+          <div className="browse-header">
+            {modeTabs}
+            {browseMode === 'catalog' && <div className="browse-header-right">
+              {!randomMode && mediaSources.length > 1 && <label className="source-control">{t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>}
+              {!randomMode && source === 'hongguo' && <label className="source-control">{t('目录线路')}<select className="input-field" aria-label={t("红果目录线路")} value={catalogChannel} onChange={(e) => switchCatalogChannel(e.target.value)}><option value="app">{t('App（快速 · 部分片单）')}</option><option value="web">{t('官网（完整目录）')}</option></select></label>}
+              {!randomMode && <button className="btn btn-outline" disabled={loading || sourcesLoading || meta.cursorExpired || page !== displayedPage || !hasNextBatch} onClick={() => gotoPage(displayedPage + 1)}><RefreshCw size={15} />{t("换一批")}</button>}
+              <button className="btn btn-outline" aria-label={t("刷新片单")} disabled={!randomMode && (loading || sourcesLoading)} onClick={() => randomMode ? setRandomRefresh(value => value + 1) : refreshList()}><RefreshCw size={15} />{t('刷新片单')}</button>
+              {!randomMode && meta.total > 0 && <span className="browse-stat">{t("共 ")}{t(meta.total)}{t(" 部")}</span>}
+            </div>}
           </div>
-          {browseMode === 'catalog' && <div className="browse-header-right">
-            {!randomMode && mediaSources.length > 1 && <label className="source-control">{t("来源")}<select className="input-field" aria-label={t("短剧来源")} value={source} onChange={(e) => switchSource(e.target.value)}>{mediaSources.map(({ id, label }) => <option key={id} value={id}>{id.startsWith('custom:') ? label : t(label)}</option>)}</select></label>}
-            {!randomMode && source === 'hongguo' && <label className="source-control">{t('目录线路')}<select className="input-field" aria-label={t("红果目录线路")} value={catalogChannel} onChange={(e) => switchCatalogChannel(e.target.value)}><option value="app">{t('App（快速 · 部分片单）')}</option><option value="web">{t('官网（完整目录）')}</option></select></label>}
-            {!randomMode && <button className="btn btn-outline" disabled={loading || sourcesLoading || meta.cursorExpired || page !== displayedPage || !hasNextBatch} onClick={() => gotoPage(displayedPage + 1)}><RefreshCw size={15} />{t("换一批")}</button>}
-            <button className="btn btn-outline" aria-label={t("刷新片单")} disabled={!randomMode && (loading || sourcesLoading)} onClick={() => randomMode ? setRandomRefresh(value => value + 1) : refreshList()}><RefreshCw size={15} />{t('刷新片单')}</button>
-            {!randomMode && meta.total > 0 && <span className="browse-stat">{t("共 ")}{t(meta.total)}{t(" 部")}</span>}
-          </div>}
-        </div>
 
-        {browseMode === 'catalog' && <ContinueWatching active={active} />}
-      </div>
-      {browseMode !== 'catalog' ? (
+          {browseMode === 'catalog' && <ContinueWatching active={active} />}
+        </div>
+      )}
+      {browseMode === 'new-dramas' ? (
+        <NewDramas
+          active={active && browseMode === 'new-dramas'}
+          embedded
+          topTabs={modeTabs}
+          onNavigate={onNavigate}
+          accountLibrary={accountLibrary}
+        />
+      ) : browseMode !== 'catalog' ? (
         <div className="browse-list-area">
           <HongguoDownload
             active={active && browseMode !== 'catalog'}

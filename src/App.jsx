@@ -1,13 +1,12 @@
 import { t, useLanguage } from './i18n';
 // 红果短剧：版本及发行状态见 package.json 和 docs/release-6.4.md。
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Download, Settings, Play, Home, Clock, Moon, Sun, Sparkles, Activity, Calendar } from './components/icons';
+import { Download, Settings, Play, Home, Clock, Moon, Sun, Sparkles, Activity } from './components/icons';
 import DownloadManager from './components/DownloadManager';
 import SettingsPage from './components/Settings';
 import DiagnosticsSettings from './components/DiagnosticsSettings';
 import Player from './components/Player';
 import Browse from './components/Browse';
-import NewDramas from './components/NewDramas';
 import PageMenu from './components/PageMenu';
 import LibraryPage from './components/LibraryPage';
 import { initializeTheme } from './theme';
@@ -22,7 +21,6 @@ import useAccountLibrary from './components/useAccountLibrary';
 
 const MENU = [
   { id: 'browse', label: '发现短剧', icon: Home },
-  { id: 'new-dramas', label: '新剧查询', icon: Calendar },
   { id: 'immersive', label: '沉浸刷剧', icon: Sparkles },
   { id: 'player', label: '播放器', icon: Play },
   { id: 'history', label: '追剧与记录', icon: Clock },
@@ -198,9 +196,14 @@ export default function App({ platformPages = {} }) {
   };
 
   const navigate = useCallback((nextPage) => {
-    const mappedPage = nextPage === 'calendar' ? 'history' : nextPage === 'download' ? 'browse' : nextPage;
+    const mappedPage = nextPage === 'calendar'
+      ? 'history'
+      : (nextPage === 'download' || nextPage === 'new-dramas')
+        ? 'browse'
+        : nextPage;
     if (nextPage === 'calendar') setLibraryTabRequest({ id: 'favorites', ts: Date.now() });
     if (nextPage === 'download') setBrowseSearchRequest({ tab: 'search', ts: Date.now() });
+    if (nextPage === 'new-dramas') setBrowseSearchRequest({ tab: 'new-dramas', ts: Date.now() });
     if (mappedPage !== pageRef.current) {
       calendarRequest.current++;
       calendarOpeningRef.current = false;
@@ -255,10 +258,9 @@ export default function App({ platformPages = {} }) {
   const renderPage = (id) => {
     switch (id) {
       case 'download':
+      case 'new-dramas':
       case 'browse':
         return <Browse active={page === 'browse'} onNavigate={navigate} searchRequest={browseSearchRequest} accountLibrary={accountLibrary} />;
-      case 'new-dramas':
-        return <NewDramas active={page === id} onNavigate={navigate} accountLibrary={accountLibrary} />;
       case 'player':
         return playerMounted ? <Player portrait={layout === 'portrait'} episodesOpen={episodesOpen} setEpisodesOpen={setEpisodesOpen} actionsHidden={actionsHidden || (borderless && layout === 'portrait')} active={page === id} target={playerTarget} onSeriesSelected={rememberPlayerSeries} onFloatingChange={setFloatingPlayer} onNavigate={navigate} accountCheckpointRef={accountCheckpoint} accountLibrary={accountLibrary} lightsOffEnabled={lightsOffEnabled} lightsDimmed={lightsDimmed} onToggleLightsOff={toggleLightsDimmed} /> : null;
       case 'immersive':

@@ -38,6 +38,7 @@ function createHistoryService({
   store,
   hongguo,
   Notification,
+  nativeText = zhCN => zhCN,
   getSettings,
   getSeriesRegistry,
   upsertSeriesRegistry,
@@ -175,10 +176,10 @@ function createHistoryService({
         const settings = getSettings();
         if (newEpisodes && settings.watch_notifications_enabled === true && Notification?.isSupported()) {
           try {
-            const title = currentSeries.series_title || fresh.series_title || '短剧';
+            const title = currentSeries.series_title || fresh.series_title || nativeText('短剧', 'Phim', 'Drama');
             const notification = new Notification({
-              title: `${title} 有更新`,
-              body: `已更新至 ${next.knownTotal} 集，打开观看记录继续看。`,
+              title: nativeText(`${title} 有更新`, `${title} có tập mới`, `${title} has updates`),
+              body: nativeText(`已更新至 ${next.knownTotal} 集，打开观看记录继续看。`, `Đã cập nhật đến tập ${next.knownTotal}, mở lịch sử xem để xem tiếp.`, `Now updated to episode ${next.knownTotal}. Open watch history to keep watching.`),
             });
             notification.on('click', onNotificationClick);
             notification.show();

@@ -42,11 +42,12 @@ test('sidebar module visibility persists toggled items and ignores invalid or se
 
 test('resolveInitialPage falls back to the first visible main page or settings', () => {
   assert.equal(resolveInitialPage([]), 'browse');
-  assert.equal(resolveInitialPage(['browse']), 'new-dramas');
+  assert.equal(resolveInitialPage(['browse']), 'immersive');
   assert.equal(resolveInitialPage(['browse', 'new-dramas']), 'immersive');
+  assert.equal(resolveInitialPage(['browse', 'immersive']), 'player');
   const allMain = SIDEBAR_MODULE_ITEMS.filter((item) => item.group === 'main').map((item) => item.id);
   assert.equal(resolveInitialPage(allMain), 'settings');
-  assert.deepEqual([...writeHiddenSidebarItems(['browse', 'theme'], memoryStorage())], ['browse']);
+  assert.deepEqual([...writeHiddenSidebarItems(['browse', 'new-dramas', 'theme'], memoryStorage())], ['browse']);
 });
 
 test('sidebar keeps desktop pages, omits removed modules and recovers from malformed storage', () => {

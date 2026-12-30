@@ -22,6 +22,47 @@
   margin-bottom: 0;
 }
 
+.desktop-mist .new-dramas-header.new-dramas-embedded-deck,
+.new-dramas-header.new-dramas-embedded-deck {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.new-dramas-seasons-menu[popover] {
+  width: min(380px, calc(100vw - 24px));
+}
+.new-dramas-seasons-menu p {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+}
+.new-dramas-seasons-menu p:last-child {
+  margin-bottom: 0;
+}
+.new-dramas-seasons-menu .history-seasons-list {
+  display: grid;
+  gap: 5px;
+}
+.new-dramas-seasons-menu .history-seasons-list > .btn {
+  display: grid;
+  justify-items: start;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.new-dramas-seasons-menu .history-seasons-list [aria-current="true"] {
+  opacity: 1;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+.new-dramas-seasons-menu .history-season-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 .new-dramas-title-row {
   display: flex;
   flex-wrap: wrap;

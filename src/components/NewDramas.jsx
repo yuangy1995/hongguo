@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as i18n from '../i18n';
-import { Calendar, Film, Play, RefreshCw } from './icons';
+import { AlertCircle, Calendar, Film, Play, RefreshCw } from './icons';
 import SeriesDetailDrawer from './SeriesDetailDrawer';
 import { chooseBalancedBrowseColumns, computeNaturalBrowseColumns, posterScaleForSize } from './browseGridColumns.mjs';
 import {
@@ -16,6 +16,8 @@ import './NewDramas.css';
 
 const { t, useLanguage } = i18n;
 const translateMetric = text => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(text) : t(text));
+const formatMonthDay = text => (typeof i18n.formatMonthDay === 'function' ? i18n.formatMonthDay(text) : String(text ?? ''));
+const translateSeasonLabel = text => (typeof i18n.translateSeasonLabel === 'function' ? i18n.translateSeasonLabel(text) : String(text ?? ''));
 
 const TABS = [
   { id: 'recommend', label: '新剧推荐' },
@@ -43,7 +45,10 @@ const RES_CATEGORIES = [
   { id: 'ai', label: 'AI剧' },
 ];
 
-export default function NewDramas({ active = true, onNavigate, accountLibrary = null }) {
+const OFFICIAL_SEASONS_TTL = 10 * 60 * 1000;
+const OFFICIAL_SERIES_ID_RE = /^[1-9]\d{5,29}$/;
+
+export default function NewDramas({ active = true, embedded = false, topTabs = null, onNavigate, accountLibrary = null }) {
   useLanguage();
   const [tab, setTab] = useState('recommend');
   const [detailSeries, setDetailSeries] = useState(null);
@@ -52,6 +57,11 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
   const [reserveBusyId, setReserveBusyId] = useState('');
   const recGridRef = useRef(null);
   const [recNaturalCols, setRecNaturalCols] = useState(0);
+  const seasonRequest = useRef(null);
+  const seasonsCache = useRef(new Map());
+  const [seasonPanel, setSeasonPanel] = useState(null);
+  const [reservingSeasonId, setReservingSeasonId] = useState('');
+  const [seasonReserveError, setSeasonReserveError] = useState('');
 
   const signedIn = accountLibrary?.signedIn === true;
   const pendingReservations = accountLibrary?.lists?.pendingReservations;
@@ -144,11 +154,39 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
     });
   }, []);
 
+  const hasUpcomingSeason = seasonPanel?.results?.some(season => season.upcoming && season.reservationId) === true;
+
+  const hideOpenSeasonPopover = () => {
+    if (typeof document !== 'undefined') {
+      document.querySelector?.('.new-dramas-seasons-menu:popover-open')?.hidePopover?.();
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!active) {
+      hideOpenSeasonPopover();
+      setSeasonPanel(null);
+      seasonRequest.current = null;
+    }
+    return () => { seasonRequest.current = null; };
+  }, [active]);
+
+  useEffect(() => {
+    hideOpenSeasonPopover();
+    setSeasonPanel(null);
+    seasonRequest.current = null;
+  }, [tab]);
+
   // 账号登录时保持云端预约列表最新
   useEffect(() => {
     if (!active || !signedIn || typeof accountLibrary?.watch !== 'function') return undefined;
     return accountLibrary.watch('reservation');
   }, [active, signedIn, accountLibrary?.watch]);
+
+  useEffect(() => {
+    if (!active || !signedIn || !hasUpcomingSeason || typeof accountLibrary?.watch !== 'function') return undefined;
+    return accountLibrary.watch('pendingReservations');
+  }, [active, signedIn, hasUpcomingSeason, accountLibrary?.watch]);
 
   const loadRecommendations = useCallback(async ({ page = 1, append = false, forceRefresh = false, nextGender = gender, nextGenre = recGenre } = {}) => {
     if (!window.electronAPI?.getNewDramaRecommendations) return;
@@ -376,6 +414,65 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
     }
   };
 
+  const loadSeasons = async (menuId, seriesId, force = false, meta = null) => {
+    if (!active || !seriesId || typeof window.electronAPI?.findSeriesSeasons !== 'function') return;
+    setSeasonReserveError('');
+    const cached = !force ? seasonsCache.current.get(seriesId) : null;
+    if (cached && cached.expiresAt > Date.now()) {
+      seasonRequest.current = { menuId, seriesId, pending: false };
+      setSeasonPanel({ menuId, seriesId, results: cached.results, currentStatus: cached.currentStatus || '' });
+      return;
+    }
+    const previous = seasonRequest.current;
+    if (!force && previous?.menuId === menuId && previous?.seriesId === seriesId && previous.pending) return;
+    const pendingReq = { menuId, seriesId, pending: true };
+    seasonRequest.current = pendingReq;
+    setSeasonPanel({ menuId, seriesId, loading: true });
+    try {
+      const lookupOptions = meta ? {
+        title: meta.title || '',
+        upcoming: meta.upcoming === true,
+        reservationId: meta.reservationId || '',
+      } : undefined;
+      const result = lookupOptions
+        ? await window.electronAPI.findSeriesSeasons(seriesId, lookupOptions)
+        : await window.electronAPI.findSeriesSeasons(seriesId);
+      if (seasonRequest.current !== pendingReq) return;
+      if (result?.official !== true || result.partial || !Array.isArray(result.results)) throw new Error();
+      const currentStatus = typeof result.currentStatus === 'string' ? result.currentStatus : '';
+      seasonsCache.current.set(seriesId, { results: result.results, currentStatus, expiresAt: Date.now() + OFFICIAL_SEASONS_TTL });
+      setSeasonPanel({ menuId, seriesId, results: result.results, currentStatus });
+    } catch {
+      if (seasonRequest.current === pendingReq) setSeasonPanel({ menuId, seriesId, error: true });
+    } finally {
+      pendingReq.pending = false;
+    }
+  };
+
+  const changeSeasonReservation = async (season, value) => {
+    if (!signedIn || reservingSeasonId || typeof accountLibrary?.change !== 'function') return;
+    setReservingSeasonId(season.series_id);
+    setSeasonReserveError('');
+    try {
+      const result = await accountLibrary.change({
+        kind: 'reservation',
+        value,
+        item: {
+          id: season.series_id,
+          title: season.series_title,
+          reservationId: season.reservationId,
+          reservationSeries: true,
+          online: false,
+        },
+      });
+      if (!result?.success && !result?.cancelled) {
+        setSeasonReserveError(result?.error || '红果账号操作失败，请稍后重试');
+      }
+    } finally {
+      setReservingSeasonId('');
+    }
+  };
+
   const playNow = async (item) => {
     if (!item?.series_id || openingId) return;
     const id = String(item.series_id);
@@ -383,7 +480,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
     showNotice('');
     try {
       let res = await window.electronAPI.playSeries?.({ seriesId: id, resume: true });
-      if (!res?.success && res?.code === 'SERIES_NOT_FOUND') {
+      if (!res?.success && ['SERIES_NOT_FOUND', 'EPISODE_NOT_FOUND'].includes(res?.code)) {
         const resolved = await window.electronAPI.searchResolve?.(id, { contentType: item.content_type });
         if (!resolved?.success) throw new Error(resolved?.error || '拉取分集失败，请重试');
         res = await window.electronAPI.playSeries?.({ seriesId: id, resume: true });
@@ -430,10 +527,21 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
 
   const activeDay = calDays.find(d => d.dateKey === selectedDateKey) || calDays[0] || null;
 
-  const renderHorizontalRow = (item, { showRank = false } = {}) => {
+  const renderHorizontalRow = (item, { showRank = false, scopeKey = 'row' } = {}) => {
     const id = String(item.series_id);
     const isReserved = reservedIds.has(id);
     const isUpcoming = item.upcoming === true || !(Number(item.episode_count) > 0);
+    const officialSeasons = typeof window.electronAPI?.findSeriesSeasons === 'function'
+      && OFFICIAL_SERIES_ID_RE.test(id);
+    const seasonMenuId = `new-dramas-seasons-${scopeKey}-${id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const seasons = seasonPanel?.menuId === seasonMenuId ? seasonPanel : null;
+    const hasOtherSeasons = Boolean(seasons?.results?.some(season => season.series_id !== id));
+    const showDelistedAlert = seasons?.currentStatus === 'suspected_delisted';
+    const seasonLookupMeta = {
+      title: item.series_title || '',
+      upcoming: isUpcoming,
+      reservationId: item.reservationId || id,
+    };
     const ratingText = formatRatingText(item.rating);
     const heatText = formatHeatText(item);
     const favText = formatFavoriteText(item.favorite_count);
@@ -442,11 +550,11 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
     const scheduleLabel = isUpcoming
       ? [
           t('待上线'),
-          item.publish_time_text ? t('预计 {0} 上线', [item.publish_time_text]) : (item.schedule_text ? t(item.schedule_text) : ''),
+          item.publish_time_text ? t('预计 {0} 上线', [formatMonthDay(item.publish_time_text)]) : (item.schedule_text ? t(item.schedule_text) : ''),
         ].filter(Boolean).join(' · ')
       : [
           t('已上线'),
-          item.publish_time_text ? `${item.publish_time_text}` : '',
+          formatMonthDay(item.publish_time_text),
         ].filter(Boolean).join(' · ');
 
     return (
@@ -484,31 +592,99 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
         </div>
         <div className="new-drama-row-actions">
           {isUpcoming ? (
-            <>
-              <button
-                type="button"
-                className={`btn btn-sm new-drama-reserve-btn ${isReserved ? 'btn-outline is-reserved' : 'btn-primary'}`}
-                disabled={reserveBusyId === id}
-                aria-pressed={isReserved}
-                onClick={() => toggleReserve(item)}
-              >
-                {reserveBusyId === id ? t('处理中…') : t(isReserved ? '× 取消预约' : '预约')}
-              </button>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailSeries(item)}>{t('详情')}</button>
-            </>
+            <button
+              type="button"
+              className={`btn btn-sm new-drama-reserve-btn ${isReserved ? 'btn-outline is-reserved' : 'btn-primary'}`}
+              disabled={reserveBusyId === id}
+              aria-pressed={isReserved}
+              onClick={() => toggleReserve(item)}
+            >
+              {reserveBusyId === id ? t('处理中…') : t(isReserved ? '× 取消预约' : '预约')}
+            </button>
           ) : (
-            <>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={openingId === id}
-                onClick={() => playNow(item)}
-              >
-                <Play size={13} />
-                {t(openingId === id ? '打开中…' : '立即播放')}
-              </button>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailSeries(item)}>{t('详情')}</button>
-            </>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={openingId === id}
+              onClick={() => playNow(item)}
+            >
+              <Play size={13} />
+              {t(openingId === id ? '打开中…' : '立即播放')}
+            </button>
+          )}
+          {officialSeasons && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              popovertarget={seasonMenuId}
+              disabled={!active || !!openingId}
+              onClick={() => void loadSeasons(seasonMenuId, id, false, seasonLookupMeta)}
+            >
+              {t('系列剧')}
+            </button>
+          )}
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailSeries(item)}>{t('详情')}</button>
+          {officialSeasons && (
+            <section className="desktop-popover history-seasons-menu release-seasons-menu new-dramas-seasons-menu" id={seasonMenuId} popover="auto" role="dialog" aria-label={t('系列剧')}>
+              {seasons?.loading && <p role="status">{t('正在读取官方系列剧…')}</p>}
+              {seasons?.error && <>
+                <p role="status">{t('系列剧查询失败。')}</p>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => void loadSeasons(seasonMenuId, id, true, seasonLookupMeta)}>{t('重新查找')}</button>
+              </>}
+              {showDelistedAlert && (
+                <div className="release-season-delisted-alert" role="status">
+                  <div className="release-season-delisted-title">
+                    <AlertCircle size={14} />
+                    <span>{t('当前预约季疑似官方已下架')}</span>
+                  </div>
+                  <p className="release-season-delisted-desc">
+                    {t(hasOtherSeasons
+                      ? '官方系列中已未收录该季，后续上线可能性较低；以下为同系列可播剧集：'
+                      : '官方系列中已未收录该季，后续上线可能性较低，且暂未找到其他可播季。')}
+                  </p>
+                </div>
+              )}
+              {seasons?.results && (hasOtherSeasons
+                ? <div className="history-seasons-list">{seasons.results.map(season => {
+                  const selected = season.series_id === id;
+                  if (season.playable === false) {
+                    const canReserve = season.upcoming && !!season.reservationId;
+                    const reserved = canReserve && signedIn && (
+                      reservedIds.has(String(season.series_id)) || reservedIds.has(String(season.reservationId))
+                    );
+                    const action = !signedIn ? '登录后可预约' : reservingSeasonId === season.series_id ? '处理中…' : reserved ? '取消预约' : '预约';
+                    return <div key={season.series_id} className="player-season-unavailable" aria-current={selected ? 'true' : undefined}>
+                      <div className="player-season-copy">
+                        <span className="player-season-name">
+                          {season.series_title}
+                          <small>{t(season.upcoming ? '待上线' : '暂不可播放')}{reserved && <> · <span className="player-season-reserved">{t('已预约')}</span></>}</small>
+                        </span>
+                      </div>
+                      {canReserve && <button type="button" className={`btn btn-sm player-season-reservation ${reserved ? 'btn-outline' : 'btn-primary'}`}
+                        disabled={!signedIn || !!reservingSeasonId} onClick={() => void changeSeasonReservation(season, !reserved)}>{t(action)}</button>}
+                    </div>;
+                  }
+                  return <button
+                    type="button"
+                    key={season.series_id}
+                    className="btn btn-outline"
+                    aria-current={selected ? 'true' : undefined}
+                    disabled={!!openingId || !active}
+                    onClick={event => {
+                      event.currentTarget.closest('.new-dramas-seasons-menu')?.hidePopover?.();
+                      void playNow({ series_id: season.series_id, content_type: item.content_type });
+                    }}
+                  >
+                    {season.series_title}
+                  </button>;
+                })}</div>
+                : !showDelistedAlert && <p role="status">{t('暂未找到其他季。')}</p>)}
+              {hasUpcomingSeason && signedIn && pendingReservations?.error && !pendingReservations?.loaded && (
+                <p role="status">{t('预约状态暂时无法读取。')} <button type="button" className="btn btn-outline btn-sm"
+                  onClick={() => accountLibrary?.refresh?.('pendingReservations')}>{t('重新读取')}</button></p>
+              )}
+              {seasonReserveError && <p className="history-season-error" role="alert">{t(seasonReserveError)}</p>}
+            </section>
           )}
         </div>
       </li>
@@ -518,30 +694,62 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
   const isBusy = tab === 'recommend' ? recLoading : tab === 'calendar' ? (calLoading || calLoadingMore) : resLoading;
 
   return (
-    <section className="new-dramas-page" aria-label={t('新剧查询')}>
-      <header className="new-dramas-header browse-header">
-        <div className="new-dramas-title-row">
-          <h2 className="duplicate-page-title">{t('新剧查询')}</h2>
-          <div className="browse-mode-tabs new-dramas-tabs" role="tablist" aria-label={t('新剧分区')}>
-            {TABS.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                className={`browse-mode-tab ${tab === item.id ? 'active' : ''}`}
-                onClick={() => setTab(item.id)}
-              >
-                {t(item.label)}
+    <section className={`new-dramas-page${embedded ? ' new-dramas-embedded' : ''}`} aria-label={t('新剧查询')}>
+      {embedded && topTabs ? (
+        <header className="new-dramas-header browse-header new-dramas-embedded-deck library-unified-deck">
+          <div className="library-deck-head">
+            {topTabs}
+            <div className="library-deck-head-right">
+              <button type="button" className="btn btn-outline btn-sm" disabled={isBusy} onClick={handleRefresh}>
+                <RefreshCw size={15} className={isBusy ? 'spin' : ''} />
+                {t('刷新')}
               </button>
-            ))}
+            </div>
           </div>
-        </div>
-        <button type="button" className="btn btn-outline btn-sm" disabled={isBusy} onClick={handleRefresh}>
-          <RefreshCw size={15} className={isBusy ? 'spin' : ''} />
-          {t('刷新')}
-        </button>
-      </header>
+          <div className="library-deck-sub">
+            <div className="library-deck-sub-left">
+              <div className="account-history-views new-dramas-subtabs" role="tablist" aria-label={t('新剧分区')}>
+                {TABS.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === item.id}
+                    aria-pressed={tab === item.id}
+                    onClick={() => setTab(item.id)}
+                  >
+                    {t(item.label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header className="new-dramas-header browse-header">
+          <div className="new-dramas-title-row">
+            <h2 className="duplicate-page-title">{t('新剧查询')}</h2>
+            <div className="browse-mode-tabs new-dramas-tabs" role="tablist" aria-label={t('新剧分区')}>
+              {TABS.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  className={`browse-mode-tab ${tab === item.id ? 'active' : ''}`}
+                  onClick={() => setTab(item.id)}
+                >
+                  {t(item.label)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button type="button" className="btn btn-outline btn-sm" disabled={isBusy} onClick={handleRefresh}>
+            <RefreshCw size={15} className={isBusy ? 'spin' : ''} />
+            {t('刷新')}
+          </button>
+        </header>
+      )}
 
       {notice && (
         <div className={`new-dramas-notice ${notice.type === 'error' ? 'is-error' : ''}`} role={notice.type === 'error' ? 'alert' : 'status'}>
@@ -637,7 +845,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
                   const favText = formatFavoriteText(item.favorite_count);
                   const epText = formatEpisodeText(item);
                   const coverMetric = heatText || playText;
-                  const topBadge = item.season_badge || (item.released_today ? t('今日上新') : '');
+                  const topBadge = (item.season_badge ? translateSeasonLabel(item.season_badge) : '') || (item.released_today ? t('今日上新') : '');
                   return (
                     <div className="new-drama-card-item" key={item.series_id}>
                       <button type="button" className="browse-card new-drama-card" onClick={() => setDetailSeries(item)} title={item.series_title}>
@@ -790,7 +998,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
                           }}
                         >
                           <span className="day-week">{label}</span>
-                          <span className="day-md">{day.md}</span>
+                          <span className="day-md">{formatMonthDay(day.md)}</span>
                           <span className="day-count">{t('{0} 部', [day.count])}</span>
                         </button>
                       );
@@ -798,7 +1006,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
                   </div>
                   {activeDay && (
                     <ul className="new-dramas-list">
-                      {activeDay.items.map(item => renderHorizontalRow(item))}
+                      {activeDay.items.map(item => renderHorizontalRow(item, { scopeKey: 'cal-day' }))}
                     </ul>
                   )}
                 </>
@@ -827,7 +1035,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
                 <section className="new-dramas-unscheduled">
                   <h3>{t('待定档预约新剧（{0} 部）', [calUnscheduled.length])}</h3>
                   <ul className="new-dramas-list">
-                    {(showAllUnscheduled ? calUnscheduled : calUnscheduled.slice(0, 12)).map(item => renderHorizontalRow(item))}
+                    {(showAllUnscheduled ? calUnscheduled : calUnscheduled.slice(0, 12)).map(item => renderHorizontalRow(item, { scopeKey: 'cal-unscheduled' }))}
                   </ul>
                   {calUnscheduled.length > 12 && (
                     <div className="new-dramas-more">
@@ -847,7 +1055,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
                 <section className="new-dramas-unscheduled">
                   <h3>{t('近期已上线（暂无精确日期，{0} 部）', [calUndatedReleased.length])}</h3>
                   <ul className="new-dramas-list">
-                    {(showAllUndated ? calUndatedReleased : calUndatedReleased.slice(0, 12)).map(item => renderHorizontalRow(item))}
+                    {(showAllUndated ? calUndatedReleased : calUndatedReleased.slice(0, 12)).map(item => renderHorizontalRow(item, { scopeKey: 'cal-undated' }))}
                   </ul>
                   {calUndatedReleased.length > 12 && (
                     <div className="new-dramas-more">
@@ -862,7 +1070,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
                   )}
                 </section>
               )}
-              <p className="browse-source-note">{t('按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。')}{calTodayKey ? `（${t('今日')} ${calTodayKey}）` : ''}</p>
+              <p className="browse-source-note">{t('按北京时间整理近期上新与待上线排期；部分剧集暂未公布具体上线时间。')}{calTodayKey ? t('（今日 {0}）', [calTodayKey]) : ''}</p>
             </>
           )}
         </>
@@ -891,7 +1099,7 @@ export default function NewDramas({ active = true, onNavigate, accountLibrary = 
           {resItems.length > 0 && (
             <>
               <ul className="new-dramas-list">
-                {resItems.map(item => renderHorizontalRow(item, { showRank: true }))}
+                {resItems.map(item => renderHorizontalRow(item, { showRank: true, scopeKey: 'res' }))}
               </ul>
               {resHasMore && (
                 <div className="new-dramas-more">
