@@ -2095,6 +2095,14 @@
   border: 1px solid var(--mist-border-outer);
   border-bottom: 1px solid var(--mist-border-outer);
 }
+.desktop-mist .release-row.is-suspected-delisted {
+  border-color: rgba(220, 38, 38, 0.50);
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.16), 0 8px 20px -12px rgba(185, 28, 28, 0.28);
+}
+:root[data-theme="dark"] .desktop-mist .release-row.is-suspected-delisted {
+  border-color: rgba(248, 113, 113, 0.54);
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.18), 0 8px 20px -12px rgba(239, 68, 68, 0.34);
+}
 
 /* ===== 7. 下载管理 (DownloadManager)：仪表盘指标头 + 单行操作坞 + 玻璃任务卡片 ===== */
 .desktop-mist .dm-header {

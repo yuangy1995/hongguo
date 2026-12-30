@@ -985,3 +985,68 @@ test('enrichProfileFromApp reads /reading/user/info/v1/ and falls back to ugc_us
     assert.equal(refreshed.account.avatar, 'https://p26.douyinpic.com/aweme/avatar.jpeg');
   } finally { fs.rmSync(root2, { recursive: true, force: true }); }
 });
+
+test('pending reservations separate expired active reschedules from suspected delisted items', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-res-delisted-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const identity = { device_id: '123456789', iid: '987654321', cdid: '12345678-1234-1234-1234-123456789012' };
+  const service = createAccountService({
+    filePath: path.join(root, 'account.json'), local: true,
+    now: () => Date.UTC(2026, 11, 30, 8, 0), // 2026-12-30 16:00 Asia/Shanghai
+    webRequest: async () => webPayload({ user_id_str: '42', name: '账号测试' }),
+    identityRequest: async () => identity,
+    accountRequest: async url => {
+      if (url.includes('/reading/user/subscribe/list/v1/')) {
+        return {
+          code: 0,
+          data: {
+            has_more: false,
+            subscribe_items: [
+              {
+                item_id: '7697148187127073816',
+                name: '我的末日列车第二季',
+                is_online: false,
+                expected_publish_time: Date.UTC(2026, 10, 29, 16, 0) / 1000, // 11月30日 00:00
+                sub_title_list: [{ content: '即将上线' }],
+                expected_rec_text: '预定精彩，先睹为快',
+              },
+              {
+                item_id: '7702263398058167321',
+                name: '夕阳红顶流，大爷大妈助我乐坛封神第三季',
+                is_online: false,
+                expected_publish_time: Date.UTC(2026, 11, 29, 14, 11) / 1000, // 12月29日 22:11
+                sub_title_list: [{ content: '3天内上架' }],
+                expected_rec_text: '即将上线，火速预约',
+                show_play_icon: true,
+                tag_info: { text: '预告' },
+                rec_text_item: { RecommendText: '831万期待' },
+              },
+              {
+                item_id: '7722055967004691518',
+                name: '冰下第三季',
+                is_online: false,
+                expected_publish_time: Date.UTC(2026, 11, 31, 16, 0) / 1000, // 1月1日 00:00
+                sub_title_list: [{ content: '1月1日上线' }],
+                rec_text_item: { RecommendText: '500万期待' },
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    },
+  });
+  await service.completeWebLogin('sessionid=fixture-res');
+  const sid = service.librarySessionId();
+  const pending = await service.readLibrary(sid, 'pendingReservations');
+  assert.equal(pending.length, 3);
+  assert.equal(pending[0].scheduled, '原预计11月30日上线');
+  assert.equal(pending[0].scheduleNote, undefined);
+  assert.equal(pending[0].suspectedDelisted, true);
+  assert.equal(pending[1].scheduled, '原预计12月29日 22:11上线');
+  assert.equal(pending[1].scheduleNote, '3天内上架');
+  assert.equal(pending[1].suspectedDelisted, undefined);
+  assert.equal(pending[2].scheduled, '预计1月1日上线');
+  assert.equal(pending[2].scheduleNote, undefined);
+  assert.equal(pending[2].suspectedDelisted, undefined);
+});

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { fetchHongguoSeriesSeasons, parseSeriesSeasons } = require('./hongguo-series-seasons');
+const { fetchHongguoSeriesSeasons, parseSeriesSeasons, resolveMissingSeriesSeasons } = require('./hongguo-series-seasons');
 const { preserveLargeJsonIntegers } = require('./app-source');
 
 test('the official selector looks up the exact ID and preserves provider order and upcoming status', async () => {
@@ -45,4 +45,97 @@ test('101116 without data means no series, other service errors stay retryable',
   assert.throws(() => parseSeriesSeasons({ code: 0, data: {} }), /格式/);
   assert.throws(() => parseSeriesSeasons({ code: 101116, message: 'SERVICE_ERROR', data: [] }), /未确认/);
   assert.throws(() => parseSeriesSeasons({ code: 101117, message: 'SERVICE_ERROR', data: null }), /未确认/);
+});
+
+test('parseSeriesSeasons recovers unique official series block when a delisted season was removed from it', () => {
+  const delistedId = '7697148187127073816';
+  const seasonOneId = '7690931766034451480';
+  const recovered = parseSeriesSeasons({
+    code: 0,
+    data: [{
+      cell_name: '系列剧',
+      show_type: 547,
+      video_data: [
+        { series_id_str: seasonOneId, title: '我的末日列车', first_vid_str: '9001', episode_cnt: 70, season_index: 1 },
+      ],
+    }],
+  }, delistedId);
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].series_id, seasonOneId);
+  assert.equal(recovered[0].playable, true);
+  assert.equal(recovered.currentMissing, true);
+
+  assert.throws(() => parseSeriesSeasons({
+    code: 0,
+    data: [{
+      cell_name: '猜你喜欢',
+      show_type: 999,
+      video_data: [
+        { series_id_str: seasonOneId, title: '无关剧', first_vid_str: '9001', episode_cnt: 70, season_index: 1 },
+      ],
+    }],
+  }, delistedId), /未包含当前剧集/);
+});
+
+test('resolveMissingSeriesSeasons handles delisted seasons and 3B strict title fallback without cross-version pollution', async () => {
+  const delistedId = '7697148187127073816';
+  const seasonOneId = '7690931766034451480';
+  const recovered = [{ series_id: seasonOneId, series_title: '我的末日列车', season: 1, playable: true, upcoming: false }];
+  Object.defineProperty(recovered, 'currentMissing', { value: true });
+  let searchCalls = 0;
+  const delistedOut = await resolveMissingSeriesSeasons({
+    seriesId: delistedId,
+    officialResults: recovered,
+    title: '我的末日列车第二季',
+    upcoming: true,
+    searchApp: async () => { searchCalls++; return { results: [] }; },
+  });
+  assert.equal(searchCalls, 0, 'recovered official series block needs no extra search');
+  assert.equal(delistedOut.currentStatus, 'suspected_delisted');
+  assert.deepEqual(delistedOut.results.map(item => item.series_id), [seasonOneId]);
+
+  const xy1 = '7688208873676622872', xy2 = '7701272618531310617', xy3 = '7702263398058167321', altId = '7710165326532447294';
+  const fallbackQueries = [];
+  const unlinkedOut = await resolveMissingSeriesSeasons({
+    seriesId: xy3,
+    officialResults: [],
+    title: '夕阳红顶流，大爷大妈助我乐坛封神第三季',
+    upcoming: true,
+    reservationId: xy3,
+    searchApp: async keyword => {
+      fallbackQueries.push(keyword);
+      return {
+        results: [
+          { series_id: altId, series_title: '娱乐：我是华流救世主', upcoming: false },
+          { series_id: xy1, series_title: '夕阳红顶流，大爷大妈助我乐坛封神', upcoming: false },
+          { series_id: xy2, series_title: '夕阳红顶流，大爷大妈助我乐坛封神第二季', upcoming: false },
+          { series_id: xy3, series_title: '夕阳红顶流，大爷大妈助我乐坛封神第三季', upcoming: true },
+        ],
+      };
+    },
+    fetchSeasons: async seedId => {
+      assert.equal(seedId, xy1);
+      return [
+        { series_id: xy1, series_title: '夕阳红顶流，大爷大妈助我乐坛封神', season: 1, playable: true, upcoming: false },
+        { series_id: xy2, series_title: '夕阳红顶流，大爷大妈助我乐坛封神第二季', season: 2, playable: true, upcoming: false },
+      ];
+    },
+  });
+  assert.deepEqual(fallbackQueries, ['夕阳红顶流，大爷大妈助我乐坛封神']);
+  assert.equal(unlinkedOut.currentStatus, undefined, 'active upcoming season found in search is not delisted');
+  assert.equal(unlinkedOut.fallbackMatched, true);
+  assert.deepEqual(unlinkedOut.results.map(item => [item.series_id, item.season, item.playable, item.upcoming]), [
+    [xy1, 1, true, false],
+    [xy2, 2, true, false],
+    [xy3, 3, false, true],
+  ]);
+  assert.equal(unlinkedOut.results[2].reservationId, xy3);
+
+  const singleSeasonOut = await resolveMissingSeriesSeasons({
+    seriesId: '7700000000000000099',
+    officialResults: [],
+    title: '普通独立短剧',
+    searchApp: async () => { throw new Error('single-season title must not trigger fallback search'); },
+  });
+  assert.deepEqual(singleSeasonOut, { results: [] });
 });

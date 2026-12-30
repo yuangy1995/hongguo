@@ -2,7 +2,7 @@ import { t, useLanguage } from '../i18n';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import { EMPTY_ACCOUNT_LIST } from './useAccountLibrary';
-import { Cloud, HardDrive, Play } from './icons';
+import { AlertCircle, Cloud, HardDrive, Play } from './icons';
 import './ReleaseCalendar.css';
 
 const VIEWS = [
@@ -36,6 +36,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
   const seasonRequest = useRef(null);
   const seasonsCache = useRef(new Map());
   const [seasonPanel, setSeasonPanel] = useState(null);
+  const [confirmedDelisted, setConfirmedDelisted] = useState(() => new Set());
   const [reservingSeasonId, setReservingSeasonId] = useState('');
   const [seasonReserveError, setSeasonReserveError] = useState('');
   const signedIn = accountLibrary?.signedIn === true;
@@ -205,13 +206,13 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     }
   };
 
-  const loadSeasons = async (menuId, seriesId, force = false) => {
+  const loadSeasons = async (menuId, seriesId, force = false, meta = null) => {
     if (!active || !seriesId || typeof window.electronAPI?.findSeriesSeasons !== 'function') return;
     setSeasonReserveError('');
     const cached = !force ? seasonsCache.current.get(seriesId) : null;
     if (cached && cached.expiresAt > Date.now()) {
       seasonRequest.current = { menuId, seriesId, pending: false };
-      setSeasonPanel({ menuId, seriesId, results: cached.results });
+      setSeasonPanel({ menuId, seriesId, results: cached.results, currentStatus: cached.currentStatus || '' });
       return;
     }
     const previous = seasonRequest.current;
@@ -220,11 +221,28 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     seasonRequest.current = pendingReq;
     setSeasonPanel({ menuId, seriesId, loading: true });
     try {
-      const result = await window.electronAPI.findSeriesSeasons(seriesId);
+      const lookupOptions = meta ? {
+        title: meta.title || '',
+        upcoming: meta.upcoming === true,
+        reservationId: meta.reservationId || '',
+        suspectedDelisted: meta.suspectedDelisted === true,
+      } : undefined;
+      const result = lookupOptions
+        ? await window.electronAPI.findSeriesSeasons(seriesId, lookupOptions)
+        : await window.electronAPI.findSeriesSeasons(seriesId);
       if (seasonRequest.current !== pendingReq) return;
       if (result?.official !== true || result.partial || !Array.isArray(result.results)) throw new Error();
-      seasonsCache.current.set(seriesId, { results: result.results, expiresAt: Date.now() + OFFICIAL_SEASONS_TTL });
-      setSeasonPanel({ menuId, seriesId, results: result.results });
+      const currentStatus = typeof result.currentStatus === 'string' ? result.currentStatus : '';
+      seasonsCache.current.set(seriesId, { results: result.results, currentStatus, expiresAt: Date.now() + OFFICIAL_SEASONS_TTL });
+      if (currentStatus === 'suspected_delisted') {
+        setConfirmedDelisted(prev => {
+          if (prev.has(seriesId)) return prev;
+          const next = new Set(prev);
+          next.add(seriesId);
+          return next;
+        });
+      }
+      setSeasonPanel({ menuId, seriesId, results: result.results, currentStatus });
     } catch {
       if (seasonRequest.current === pendingReq) setSeasonPanel({ menuId, seriesId, error: true });
     } finally {
@@ -250,7 +268,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     }
   };
 
-  const renderRow = (item, { key = item.id, scopeKey = 'row', label, info, canPlay = true, actions }) => {
+  const renderRow = (item, { key = item.id, scopeKey = 'row', label, info, infoNote = '', suspectedDelisted = false, upcoming = false, canPlay = true, actions }) => {
     const title = item.title || t('剧集信息暂未加载');
     const seriesId = String(item.id || '');
     const hasPlay = canPlay && !!seriesId;
@@ -258,6 +276,16 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       && OFFICIAL_SERIES_ID_RE.test(seriesId);
     const seasonMenuId = `release-seasons-${scopeKey}-${String(key).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     const seasons = seasonPanel?.menuId === seasonMenuId ? seasonPanel : null;
+    const cachedSeasonStatus = seriesId ? seasonsCache.current.get(seriesId)?.currentStatus : '';
+    const isDelisted = suspectedDelisted === true || confirmedDelisted.has(seriesId) || cachedSeasonStatus === 'suspected_delisted';
+    const delistedTooltip = t('已超原定上线时间且官方暂无新排期，疑似官方下架，后续上线可能性较低');
+    const fullInfoText = typeof info === 'string' && infoNote ? `${info}（${infoNote}）` : (typeof info === 'string' ? info : '');
+    const seasonLookupMeta = {
+      title: item.title || '',
+      upcoming: upcoming === true,
+      reservationId: item.reservationId || '',
+      suspectedDelisted: isDelisted,
+    };
     const progress = localView && item.id ? progressById.get(String(item.id)) : null;
     const progressBadge = progress?.completed
       ? <small className="release-badge release-badge-done">{t('已看完')}</small>
@@ -281,24 +309,49 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       cover: item.cover || '',
       vidIndex: progress?.vid_index || 0,
       completed: progress?.completed === true,
-      info: typeof info === 'string' ? info : '',
+      info: fullInfoText,
       canPlay: hasPlay,
       onPlay: canPlay && onPlay ? () => onPlay({ seriesId: item.id, episodeId: item.episodeId }) : undefined,
     });
     const itemMain = <>
-      <div className="release-poster" aria-hidden="true"><span>{t("暂无海报")}</span>{item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} />}</div>
+      <div className="release-poster" aria-hidden="true">
+        <span>{t("暂无海报")}</span>
+        {item.cover && <img key={item.cover} src={item.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} />}
+        {isDelisted && (
+          <span className="release-delisted-ribbon" title={delistedTooltip}>
+            <AlertCircle size={11} />
+            <span>{t('疑似已下架')}</span>
+          </span>
+        )}
+      </div>
       <div className="release-title">
         <strong title={title}>{title}</strong>
         {(sourceBadge || progressBadge || info) && (
           <span className={`release-meta${progressBadge ? '' : ' release-meta-nowrap'}`}>
             {sourceBadge}
             {progressBadge}
-            {info && <span className="release-info" title={typeof info === 'string' ? info : undefined}>{info}</span>}
+            {info && (
+              <span className="release-info" title={fullInfoText || undefined}>
+                {info}
+                {display === 'list' && infoNote && <span className="release-schedule-note">（{infoNote}）</span>}
+              </span>
+            )}
           </span>
+        )}
+        {display === 'cards' && infoNote && (
+          <div className="release-schedule-note-line" title={fullInfoText || undefined}>（{infoNote}）</div>
+        )}
+        {isDelisted && (
+          <div className="release-delisted-hint" title={delistedTooltip}>
+            <AlertCircle size={12} />
+            <span>{t(display === 'cards' ? '后续上线可能较低' : '疑似官方下架 · 后续上线可能较低')}</span>
+          </div>
         )}
       </div>
     </>;
-    return <li key={key} className="release-row">
+    const hasOtherSeasons = Boolean(seasons?.results?.some(season => season.series_id !== seriesId));
+    const showDelistedAlert = seasons?.currentStatus === 'suspected_delisted';
+    return <li key={key} className={`release-row${isDelisted ? ' is-suspected-delisted' : ''}`}>
       {onOpenDetail && item.id
         ? <button type="button" className="release-detail-trigger" aria-label={t('查看《{0}》详情', [title])} onClick={openItemDetail}>{itemMain}</button>
         : itemMain}
@@ -312,7 +365,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
                 className="btn btn-sm btn-outline release-series-btn"
                 popovertarget={seasonMenuId}
                 disabled={!active || !!opening}
-                onClick={() => void loadSeasons(seasonMenuId, seriesId)}
+                onClick={() => void loadSeasons(seasonMenuId, seriesId, false, seasonLookupMeta)}
               >
                 {t('系列剧')}
               </button>
@@ -336,9 +389,22 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
             {seasons?.loading && <p role="status">{t('正在读取官方系列剧…')}</p>}
             {seasons?.error && <>
               <p role="status">{t('系列剧查询失败。')}</p>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => void loadSeasons(seasonMenuId, seriesId, true)}>{t('重新查找')}</button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => void loadSeasons(seasonMenuId, seriesId, true, seasonLookupMeta)}>{t('重新查找')}</button>
             </>}
-            {seasons?.results && (seasons.results.some(season => season.series_id !== seriesId)
+            {showDelistedAlert && (
+              <div className="release-season-delisted-alert" role="status">
+                <div className="release-season-delisted-title">
+                  <AlertCircle size={14} />
+                  <span>{t('当前预约季疑似官方已下架')}</span>
+                </div>
+                <p className="release-season-delisted-desc">
+                  {t(hasOtherSeasons
+                    ? '官方系列中已未收录该季，后续上线可能性较低；以下为同系列可播剧集：'
+                    : '官方系列中已未收录该季，后续上线可能性较低，且暂未找到其他可播季。')}
+                </p>
+              </div>
+            )}
+            {seasons?.results && (hasOtherSeasons
               ? <div className="history-seasons-list">{seasons.results.map(season => {
                 const selected = season.series_id === seriesId;
                 if (season.playable === false) {
@@ -372,7 +438,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
                   {season.series_title}
                 </button>;
               })}</div>
-              : <p role="status">{t('暂未找到其他季。')}</p>)}
+              : !showDelistedAlert && <p role="status">{t('暂未找到其他季。')}</p>)}
             {hasUpcomingSeason && signedIn && pendingReservationsList?.error && !seasonReservations?.loaded && (
               <p role="status">{t('预约状态暂时无法读取。')} <button type="button" className="btn btn-outline btn-sm"
                 onClick={() => accountLibrary?.refresh?.('pendingReservations')}>{t('重新读取')}</button></p>
@@ -429,6 +495,9 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
         : kind === 'like' && item.episodeIndex > 0 ? t(`第 ${item.episodeIndex} 集`)
           : kind === 'favorite' && (item.folderNames?.length || item.folderName)
             ? `${t('收藏夹')} · ${(item.folderNames?.length ? item.folderNames : [item.folderName]).join(' / ')}` : null,
+      infoNote: isReservation && !completedReservation && item.scheduleNote ? t(item.scheduleNote) : '',
+      suspectedDelisted: isReservation && !completedReservation && item.suspectedDelisted === true,
+      upcoming: isReservation && !completedReservation,
       canPlay: !isReservation || completedReservation,
       actions: <>
         {kind === 'favorite' && folderCatalog.length > 0 && (

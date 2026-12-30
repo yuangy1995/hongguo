@@ -301,6 +301,14 @@
   border-radius: 20px;
   box-shadow: var(--soft-card-shadow);
 }
+:root[data-skin="soft"] .desktop-mist .release-row.is-suspected-delisted {
+  border-color: rgba(220, 38, 38, 0.52);
+  box-shadow: 0 0 0 1.5px rgba(220, 38, 38, 0.20), var(--soft-card-shadow);
+}
+:root[data-skin="soft"][data-theme="dark"] .desktop-mist .release-row.is-suspected-delisted {
+  border-color: rgba(248, 113, 113, 0.56);
+  box-shadow: 0 0 0 1.5px rgba(248, 113, 113, 0.22), var(--soft-card-shadow);
+}
 :root[data-skin="soft"] .desktop-mist .new-calendar-date-btn,
 :root[data-skin="soft"] .desktop-mist .new-dramas-pill {
   background: var(--soft-raised-bg);

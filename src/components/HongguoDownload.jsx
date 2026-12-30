@@ -207,7 +207,9 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     cancelResolve();
     setTab('input');
     selectSeries(data);
-    document.querySelector('.main-content:not([hidden])')?.scrollTo({ top: 0, behavior: 'smooth' });
+    const main = document.querySelector('.main-content:not([hidden])');
+    main?.querySelector?.('.browse-list-area')?.scrollTo?.({ top: 0, behavior: 'smooth' });
+    main?.scrollTo?.({ top: 0, behavior: 'smooth' });
   };
 
   // 解析红果短剧

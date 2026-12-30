@@ -257,7 +257,7 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
     if (active && sessionId && hasUpcomingSeason) return watchReservations?.('pendingReservations');
   }, [active, sessionId, hasUpcomingSeason, watchReservations]);
 
-  const loadSeasons = async seriesId => {
+  const loadSeasons = async (seriesId, title = '') => {
     if (!active) return;
     setSeasonReserveError('');
     const previous = seasonRequest.current;
@@ -266,11 +266,13 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
     seasonRequest.current = pending;
     setSeasonPanel({ id: seriesId, loading: true });
     try {
-      const result = await window.electronAPI.findSeriesSeasons(seriesId);
+      const result = title
+        ? await window.electronAPI.findSeriesSeasons(seriesId, { title })
+        : await window.electronAPI.findSeriesSeasons(seriesId);
       if (seasonRequest.current !== pending) return;
       if (result?.official !== true || result.partial || !Array.isArray(result.results)) throw new Error();
       pending.expiresAt = Date.now() + OFFICIAL_SEASONS_TTL;
-      setSeasonPanel({ id: seriesId, results: result.results });
+      setSeasonPanel({ id: seriesId, results: result.results, currentStatus: result.currentStatus || '' });
     } catch {
       if (seasonRequest.current === pending) setSeasonPanel({ id: seriesId, error: true });
     } finally {
@@ -535,13 +537,26 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
       </div>
       {officialSeasons && <div className="history-related history-series">
         <button type="button" className="btn btn-outline btn-sm" popovertarget={seasonMenuId}
-          disabled={!active || !!opening || !!removing} onClick={() => loadSeasons(row.series_id)}>{t('系列剧')}</button>
+          disabled={!active || !!opening || !!removing} onClick={() => loadSeasons(row.series_id, row.series_title)}>{t('系列剧')}</button>
         <section className="desktop-popover history-seasons-menu" id={seasonMenuId} popover="auto" role="dialog" aria-label={t('系列剧')}>
           {seasons?.loading && <p role="status">{t('正在读取官方系列剧…')}</p>}
           {seasons?.error && <>
             <p role="status">{t('系列剧查询失败。')}</p>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => loadSeasons(row.series_id)}>{t('重新查找')}</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => loadSeasons(row.series_id, row.series_title)}>{t('重新查找')}</button>
           </>}
+          {seasons?.currentStatus === 'suspected_delisted' && (
+            <div className="release-season-delisted-alert" role="status">
+              <div className="release-season-delisted-title">
+                <AlertCircle size={14} />
+                <span>{t('当前预约季疑似官方已下架')}</span>
+              </div>
+              <p className="release-season-delisted-desc">
+                {t(seasons?.results?.some(season => season.series_id !== row.series_id)
+                  ? '官方系列中已未收录该季，后续上线可能性较低；以下为同系列可播剧集：'
+                  : '官方系列中已未收录该季，后续上线可能性较低，且暂未找到其他可播季。')}
+              </p>
+            </div>
+          )}
           {seasons?.results && (seasons.results.some(season => season.series_id !== row.series_id)
             ? <div className="history-seasons-list">{seasons.results.map(season => {
               const selected = season.series_id === row.series_id;
@@ -572,7 +587,7 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
                 {season.series_title}
               </button>;
             })}</div>
-            : <p role="status">{t('暂未找到其他季。')}</p>)}
+            : seasons.currentStatus !== 'suspected_delisted' && <p role="status">{t('暂未找到其他季。')}</p>)}
           {hasUpcomingSeason && accountLibrary?.signedIn && pendingReservations?.error && !reservations?.loaded && (
             <p role="status">{t('预约状态暂时无法读取。')} <button type="button" className="btn btn-outline btn-sm"
               onClick={() => accountLibrary.refresh('pendingReservations')}>{t('重新读取')}</button></p>

@@ -19,10 +19,24 @@ assert os.environ['GITHUB_REF'] == 'refs/heads/main'
 assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == sha
 version = json.loads(Path('package.json').read_text())['version']
 skip_live_media = os.environ.get('HONGGUO_SKIP_LIVE_MEDIA') == 'true'
+draft_mac_archs = {a.strip() for a in os.environ.get('HONGGUO_DRAFT_MAC_ARCHS', '').split(',') if a.strip()}
+assert draft_mac_archs <= {'arm64', 'x64'}, draft_mac_archs
 tag = f'v{version}'
 inputs = Path(sys.argv[1])
 output = Path('release-assets')
 output.mkdir(exist_ok=False)
+
+MAC_MEDIA_BASE_URL = 'https://github.com/yuangy1995/hongguo/releases/download/v1.0.11/'
+MAC_MEDIA_SOURCES = {
+    'arm64': {
+        'ffmpeg-9.0.2-x264-b35605a-corresponding-source.tar.gz': 'bfcac890fe098e27bd1cdc4209837377ecaae3bea4fc5b1ea197ec4ab1c2b2e9',
+        'librempeg-cb1f8f3-x264-b35605a-arm64-corresponding-source.tar.gz': 'f137ddc4f13213e25f8a2fa17e5c27857e6dd7decc903049e07f62cc52fc0d3c',
+    },
+    'x64': {
+        'ffmpeg-9.0.2-x264-b35605a-x64-corresponding-source.tar.gz': 'ad68bf181e6bcc8609bcfad68a4a1c071b046af7743fd21b4e645132080eba60',
+        'librempeg-cb1f8f3-x264-b35605a-x64-corresponding-source.tar.gz': 'f137ddc4f13213e25f8a2fa17e5c27857e6dd7decc903049e07f62cc52fc0d3c',
+    },
+}
 
 
 def digest(path, algorithm='sha256'):
@@ -55,7 +69,37 @@ def check_playback(states):
     for s in states:
         assert s['muted'] and s['volume'] == 0 and s['time'] >= 10
 
+def release():
+    result = subprocess.check_output(['gh', 'api', f'repos/{repo}/releases?per_page=100',
+        '--jq', f'.[]|select(.tag_name=="{tag}")'], text=True).strip()
+    return json.loads(result) if result else None
+
+
+def collect_draft_mac(arch):
+    draft = release()
+    assert draft and draft['draft'] is True, f'缺少 {tag} Draft Release，无法核验本机补建的 macOS {arch} 产物'
+    assert draft['target_commitish'] == sha, (draft['target_commitish'], sha)
+    dmg_name = name(f'mac-{arch}.dmg')
+    remote_assets = {a['name']: a for a in draft['assets']}
+    asset = remote_assets.get(dmg_name)
+    assert asset and asset['state'] == 'uploaded' and asset['size'] > 0, f'Draft Release 缺少已上传的 {dmg_name}'
+    dmg_path = output / dmg_name
+    subprocess.run(['gh', 'release', 'download', tag, '-R', repo, '--pattern', dmg_name, '--dir', str(output)], check=True)
+    assert dmg_path.stat().st_size == asset['size'], dmg_name
+    if asset.get('digest'):
+        assert f'sha256:{digest(dmg_path).hex()}' == asset['digest'], dmg_name
+    for media_name, expected_sha in MAC_MEDIA_SOURCES[arch].items():
+        target = output / media_name
+        subprocess.run(['curl', '--fail', '--silent', '--show-error', '--location', '--retry', '3',
+                        '--retry-all-errors', '--connect-timeout', '15', '--max-time', '120',
+                        '--output', str(target), MAC_MEDIA_BASE_URL + media_name], check=True)
+        assert digest(target).hex() == expected_sha, media_name
+
+
 for arch, ffmpeg_suffix in (('arm64', ''), ('x64', '-x64')):
+    if arch in draft_mac_archs:
+        collect_draft_mac(arch)
+        continue
     group = f'mac-release-{arch}'
     proof = json.loads((inputs / group / 'mac-result.json').read_text())
     assert proof['version'] == version and proof['arch'] == arch and proof['sourceCommit'] == sha and proof['launch']
@@ -105,11 +149,6 @@ sums = output / 'SHA256SUMS.txt'
 sums.write_text(''.join(f'{checksums[f.name]}  {f.name}\n' for f in files))
 checksums[sums.name] = digest(sums).hex()
 files.append(sums)
-
-def release():
-    result = subprocess.check_output(['gh', 'api', f'repos/{repo}/releases?per_page=100',
-        '--jq', f'.[]|select(.tag_name=="{tag}")'], text=True).strip()
-    return json.loads(result) if result else None
 
 def wait_for_release(draft, *, complete=False):
     for _ in range(8):

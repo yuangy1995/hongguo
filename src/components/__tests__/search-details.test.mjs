@@ -276,3 +276,25 @@ test('matching Hongguo titles display source metrics and fill gaps with bounded 
   assert.ok(badge('9.0分'));
   assert.ok(badge('5.3万赞'));
 });
+
+test('Browse wraps embedded search and link-input views inside the scrollable browse-list-area', async () => {
+  const api = {
+    browseCategories: async () => [{ slug: 'real-drama', label: '真人剧' }],
+    browseList: async () => ({ success: true, results: [], meta: { page: 1, total: 0, totalPages: 1, genres: [] }, sourceUrl: '' }),
+    getSeriesList: async () => [],
+  };
+  const page = mount('Browse.jsx', { onNavigate: () => {}, active: true }, api);
+  await tick();
+  page.render();
+  const modeTab = label => page.find(node => node.type === 'button'
+    && String(node.props?.className || '').includes('browse-mode-tab')
+    && node.children?.some(child => child?.type === 'span' && child.children?.includes(label)));
+  for (const label of ['搜索剧集', '粘贴链接 / ID']) {
+    modeTab(label).props.onClick();
+    page.render();
+    const scrollArea = page.find(node => node.type === 'div'
+      && String(node.props?.className || '').split(/\s+/).includes('browse-list-area')
+      && node.children?.some(child => child?.type === 'HongguoDownload'));
+    assert.ok(scrollArea, `${label} mode must render HongguoDownload inside .browse-list-area`);
+  }
+});

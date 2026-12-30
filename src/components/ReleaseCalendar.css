@@ -35,9 +35,53 @@
 .release-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .release-title { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .release-title strong { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
-.release-title > span, .release-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; color: var(--text-secondary); font-size: 12px; }
-.release-meta-nowrap { flex-wrap: nowrap; }
+.release-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; color: var(--text-secondary); font-size: 12px; }
+.release-meta.release-meta-nowrap { flex-wrap: nowrap; }
 .release-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.release-schedule-note { color: var(--accent-text, var(--accent)); font-weight: 600; }
+.release-schedule-note-line {
+  min-width: 0;
+  color: var(--accent-text, var(--accent));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.release-delisted-ribbon { display: none; }
+.release-delisted-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(220, 38, 38, 0.36);
+  background: rgba(220, 38, 38, 0.11);
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.release-delisted-hint svg { flex-shrink: 0; }
+.release-delisted-hint span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-theme="dark"] .release-delisted-hint {
+  border-color: rgba(248, 113, 113, 0.42);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+.release-row.is-suspected-delisted {
+  border-color: rgba(220, 38, 38, 0.48);
+}
+[data-theme="dark"] .release-row.is-suspected-delisted {
+  border-color: rgba(248, 113, 113, 0.52);
+}
 .release-source { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 20px; height: 20px; padding: 0; border: 1px solid var(--border); border-radius: 6px; color: var(--text-secondary); background: var(--bg-inset); }
 .release-source-cloud { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
 .release-badge { display: inline-flex; align-items: center; flex-shrink: 0; padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; font-size: 11px; color: var(--text-secondary); }
@@ -67,6 +111,42 @@
 .desktop-mist .release-seasons-menu .player-season-copy,
 .release-seasons-menu .player-season-copy { display: block; min-width: 0; font-size: 12px; }
 .release-seasons-menu .history-season-error { margin: 8px 0 0; color: var(--danger); font-size: 12px; }
+.release-season-delisted-alert {
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(220, 38, 38, 0.36);
+  border-left: 3px solid #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.release-season-delisted-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.release-season-delisted-title svg { flex-shrink: 0; }
+.release-seasons-menu .release-season-delisted-desc,
+.history-seasons-menu .release-season-delisted-desc {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+[data-theme="dark"] .release-season-delisted-alert {
+  border-color: rgba(248, 113, 113, 0.42);
+  border-left-color: #f87171;
+  background: rgba(239, 68, 68, 0.15);
+}
+[data-theme="dark"] .release-season-delisted-title {
+  color: #fca5a5;
+}
 .release-undated { margin-top: 32px; }
 .release-undated h3 { font-size: 16px; font-weight: 600; }
 .release-undated h3 span { margin-left: 8px; font-size: 12px; color: var(--text-secondary); font-weight: 400; }
@@ -82,7 +162,7 @@
 
 .release-calendar[data-view="cards"] .release-items {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 178px), 1fr));
   gap: 14px;
 }
 .release-calendar[data-view="cards"] .release-undated > h3 { margin-bottom: 10px; }
@@ -103,7 +183,7 @@
   gap: 10px;
   min-width: 0;
   margin: 0;
-  padding: 10px;
+  padding: 9px;
   border: 1px solid var(--mist-border-outer, var(--border));
   border-radius: 16px;
   background: var(--mist-glass, var(--bg-card));
@@ -118,7 +198,34 @@
   aspect-ratio: 2 / 3;
   border-radius: 10px;
 }
-.release-calendar[data-view="cards"] .release-title { flex: 0 1 auto; padding-inline: 2px; }
+.release-calendar[data-view="cards"] .release-row.is-suspected-delisted .release-poster img {
+  filter: saturate(0.74) contrast(0.96);
+}
+.release-calendar[data-view="cards"] .release-delisted-ribbon {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #dc2626, #ea580c);
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow: 0 4px 12px rgba(185, 28, 28, 0.44);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.release-calendar[data-view="cards"] .release-delisted-ribbon svg { flex-shrink: 0; }
+.release-calendar[data-view="cards"] .release-delisted-ribbon span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.release-calendar[data-view="cards"] .release-title { flex: 0 1 auto; padding-inline: 0; }
 .release-calendar[data-view="cards"] .release-title strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -126,8 +233,8 @@
   overflow: hidden;
   line-height: 1.45;
 }
-.release-calendar[data-view="cards"] .release-meta { font-size: 11px; line-height: 1.4; }
-.release-calendar[data-view="cards"] .release-source { width: 19px; height: 19px; }
+.release-calendar[data-view="cards"] .release-meta { gap: 4px; font-size: 10.5px; line-height: 1.4; letter-spacing: -0.02em; }
+.release-calendar[data-view="cards"] .release-source { width: 17px; height: 17px; border-radius: 5px; }
 .release-calendar[data-view="cards"] .release-row-actions {
   display: flex;
   flex-wrap: wrap;

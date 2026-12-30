@@ -23,7 +23,7 @@ const reservationTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
 });
 const shanghaiDayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const exactReleaseDate = /\d+\s*[日号]|\d{1,2}[-/.]\d{1,2}/;
-const approximateReleaseDate = /\d+\s*[年月]|\d{1,2}:\d{2}|今天|明天|后天|[今明本下]周|周末|[上中下]旬|月初|月底|今年|明年/;
+const approximateReleaseDate = /\d+\s*[年月]|\d+\s*天内|\d{1,2}:\d{2}|今天|明天|后天|[今明本下]周|周末|[上中下]旬|月初|月底|今年|明年/;
 const genericReleaseStatus = /^(即将上线|待上线|上线时间暂未公布|敬请期待)(?:[\s，,。！!、]|$)/;
 const isId = value => typeof value === 'string' && /^[1-9]\d{0,29}$/.test(value);
 const idOf = value => typeof value === 'number' && !Number.isSafeInteger(value) ? '' : String(value ?? '');
@@ -85,9 +85,12 @@ function reservationTimestamp(value) {
   return timestamp >= 1e12 && timestamp < 1e13 ? timestamp : 0;
 }
 
-function reservationSchedule(row, cleanText, now) {
+function reservationScheduleInfo(row, cleanText, now) {
   const subtitles = Array.isArray(row.sub_title_list) ? row.sub_title_list.map(entry => entry?.content) : [];
-  const hints = [...subtitles, row.expected_rec_text, row.publish_time_text, row.sub_info].map(cleanText);
+  const hints = [...subtitles, row.expected_rec_text, row.publish_time_text, row.sub_info].map(cleanText).filter(Boolean);
+  const concreteHint = hints.find(text => exactReleaseDate.test(text))
+    || hints.find(text => approximateReleaseDate.test(text))
+    || '';
   const today = shanghaiDayFormatter.format(now);
   const timestamps = [row.schedule_publish_time, row.expected_publish_time].map(reservationTimestamp).filter(Boolean);
   const upcoming = timestamps.find(time => time >= now || shanghaiDayFormatter.format(time) === today);
@@ -95,11 +98,20 @@ function reservationSchedule(row, cleanText, now) {
   if (timestamp) {
     const date = reservationDateFormatter.format(timestamp);
     const clock = reservationTimeFormatter.format(timestamp);
-    return `${upcoming ? '预计' : '原预计'}${date}${clock === '00:00' ? '' : ` ${clock}`}上线`;
+    const scheduled = `${upcoming ? '预计' : '原预计'}${date}${clock === '00:00' ? '' : ` ${clock}`}上线`;
+    const expired = !upcoming;
+    const scheduleNote = expired && concreteHint && !concreteHint.includes(date) ? concreteHint : '';
+    return { scheduled, scheduleNote, expired };
   }
-  return hints.find(text => exactReleaseDate.test(text))
-    || hints.find(text => approximateReleaseDate.test(text))
+  const scheduled = concreteHint
     || hints.map(text => text.match(genericReleaseStatus)?.[1]).find(Boolean) || '';
+  return { scheduled, scheduleNote: '', expired: false };
+}
+
+function hasActiveReservationPromo(row) {
+  return isTrue(row.show_play_icon)
+    || (asObject(row.tag_info) && Object.keys(row.tag_info).length > 0)
+    || (asObject(row.rec_text_item) && Object.keys(row.rec_text_item).length > 0);
 }
 
 function mergeFavoriteRows(shelfRows, folderRows) {
@@ -364,11 +376,15 @@ function createAccountLibrary({ request, cleanText, cleanCover, now, signal, use
     const id = idOf(detail.series_id_str || detail.series_id || detail.video_data?.series_id || row.series_id_str || row.series_id
       || summary.series_id_str || summary.series_id || row.book_id || reservationSeriesId(row.detail_schema));
     if (!reservationId && (!online || !isId(id))) return null;
+    const schedule = online ? { scheduled: '', scheduleNote: '', expired: false } : reservationScheduleInfo(row, cleanText, now());
+    const suspectedDelisted = !online && !calendar && schedule.expired && !schedule.scheduleNote && !hasActiveReservationPromo(row);
     return {
       ...seriesCard(isId(id) ? id : '', { ...row, ...summary, ...detail }, cleanText, cleanCover),
       reservationId,
       online,
-      scheduled: online ? '' : reservationSchedule(row, cleanText, now()),
+      scheduled: schedule.scheduled,
+      ...(schedule.scheduleNote ? { scheduleNote: schedule.scheduleNote } : {}),
+      ...(suspectedDelisted ? { suspectedDelisted: true } : {}),
       reserved: !calendar || isTrue(row.has_subscribed),
     };
   }

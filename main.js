@@ -154,6 +154,7 @@ const watchHistory = lazyModule('./src/native/watch-history');
 const { normalizeCoverUrl } = require('./src/native/cover-url');
 const { createAccountService, safeMessage: accountSafeMessage } = require('./src/native/account-session');
 const seriesSearch = lazyModule('./src/native/series-search');
+const hongguoSeriesSeasons = lazyModule('./src/native/hongguo-series-seasons');
 const fetchHongguoSeriesSeasons = lazyFn('./src/native/hongguo-series-seasons', 'fetchHongguoSeriesSeasons');
 const { searchHongguo, HongguoSearchError, classifyRequestError } = require('./src/native/hongguo-search');
 const { fitWindowBounds, fitImmersiveBounds, getWindowScale, saveWindowZoom, restoreMainWindowBounds, rememberMainWindowBounds, fitCreationWindowOptions, syncWindowMinimumSize } = require('./src/native/window-layout');
@@ -2769,22 +2770,50 @@ ipcMain.handle('search-series-more', async (event, keyword, options = {}) => {
 
 const officialSeasonRequests = new Map();
 
-async function loadOfficialSeasons(seriesId, { notify = true } = {}) {
+async function loadOfficialSeasons(seriesId, {
+  notify = true,
+  allowFallback = false,
+  title = '',
+  upcoming = false,
+  reservationId = '',
+  suspectedDelisted = false,
+} = {}) {
   const sid = String(seriesId || '');
-  if (officialSeasonRequests.has(sid)) return officialSeasonRequests.get(sid);
-  const request = fetchHongguoSeriesSeasons(sid).then(results => {
-    if (results.length) officialSeasonsNoSeries.delete(sid);
-    else officialSeasonsNoSeries.set(sid, Date.now());
-    const registryChanged = watchHistory.setOfficialSeasons(seriesRegistry, sid, results);
-    if (registryChanged) saveSeriesRegistry();
-    const cacheChanged = saveOfficialSeasonsCache(sid, results);
-    if (notify && (registryChanged || cacheChanged)) {
-      sendToRenderer('watch-history-updated', {});
-    }
-    return results;
-  }).finally(() => officialSeasonRequests.delete(sid));
-  officialSeasonRequests.set(sid, request);
-  return request;
+  let request = officialSeasonRequests.get(sid);
+  if (!request) {
+    request = fetchHongguoSeriesSeasons(sid).then(results => {
+      if (results.length && !results.currentMissing) officialSeasonsNoSeries.delete(sid);
+      else if (!results.length) officialSeasonsNoSeries.set(sid, Date.now());
+      const registryChanged = watchHistory.setOfficialSeasons(seriesRegistry, sid, results);
+      if (registryChanged) saveSeriesRegistry();
+      const cacheChanged = saveOfficialSeasonsCache(sid, results);
+      if (notify && (registryChanged || cacheChanged)) {
+        sendToRenderer('watch-history-updated', {});
+      }
+      return results;
+    }).finally(() => officialSeasonRequests.delete(sid));
+    officialSeasonRequests.set(sid, request);
+  }
+  const results = await request;
+  if (!allowFallback) return results;
+  if (typeof hongguoSeriesSeasons.resolveMissingSeriesSeasons !== 'function') {
+    return {
+      results,
+      ...(results?.currentMissing ? { currentStatus: 'suspected_delisted' } : {}),
+    };
+  }
+  const fallbackTitle = title || seriesRegistry.find(item => String(item.series_id) === sid)?.series_title || '';
+  const appSearch = require('./src/native/hongguo-app-search');
+  return hongguoSeriesSeasons.resolveMissingSeriesSeasons({
+    seriesId: sid,
+    officialResults: results,
+    title: fallbackTitle,
+    upcoming,
+    reservationId,
+    suspectedDelisted,
+    fetchSeasons: fetchHongguoSeriesSeasons,
+    searchApp: typeof appSearch?.searchApp === 'function' ? appSearch.searchApp : null,
+  });
 }
 
 ipcMain.handle('find-series-seasons', async (_event, seriesId, options = {}) => {
@@ -2800,8 +2829,23 @@ ipcMain.handle('find-series-seasons', async (_event, seriesId, options = {}) => 
       };
     }
     try {
-      const results = await loadOfficialSeasons(sid);
-      return { official: true, results };
+      const loaded = await loadOfficialSeasons(sid, {
+        allowFallback: true,
+        title: typeof options?.title === 'string' ? options.title : '',
+        upcoming: options?.upcoming === true,
+        reservationId: typeof options?.reservationId === 'string' ? options.reservationId : '',
+        suspectedDelisted: options?.suspectedDelisted === true,
+      });
+      const results = Array.isArray(loaded) ? loaded : (Array.isArray(loaded?.results) ? loaded.results : []);
+      const currentStatus = loaded && !Array.isArray(loaded) && typeof loaded.currentStatus === 'string'
+        ? loaded.currentStatus : '';
+      const fallbackMatched = Boolean(loaded && !Array.isArray(loaded) && loaded.fallbackMatched === true);
+      return {
+        official: true,
+        results,
+        ...(currentStatus ? { currentStatus } : {}),
+        ...(fallbackMatched ? { fallbackMatched: true } : {}),
+      };
     } catch (error) {
       console.warn('[Series] 官方系列剧读取失败:', error.code || error.message);
       return { official: true, results: [], partial: true };

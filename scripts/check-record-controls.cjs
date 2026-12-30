@@ -468,3 +468,72 @@ test('calendar exposes official series seasons across favorites, likes, reservat
     assert.equal(lookups.length, 3, 'cached seasons must be reused across tabs');
   } finally { ui.unmount(); }
 });
+
+test('pending reservations surface suspected-delisted badges, playable earlier seasons, and expired schedule notes cleanly', async () => {
+  const h = fixture(), library = h.load('localLibrary.js');
+  const imports = { '../localLibrary': library, './useAccountLibrary': h.load('components/useAccountLibrary.js') };
+  const s1 = '7690931766034451480', s2 = '7697148187127073816', xy3 = '7702263398058167321';
+  const lookupCalls = [];
+  h.window.electronAPI = {
+    findSeriesSeasons: async (id, options) => {
+      lookupCalls.push([id, options]);
+      if (id === s2) {
+        return {
+          official: true,
+          currentStatus: 'suspected_delisted',
+          results: [{ series_id: s1, series_title: '我的末日列车', season: 1, playable: true, upcoming: false }],
+        };
+      }
+      return { official: true, results: [] };
+    },
+  };
+  const accountLibrary = {
+    signedIn: true, ready: true, sessionId: 'sess-delisted',
+    lists: {
+      favorite: { loaded: true, items: [] },
+      like: { loaded: true, items: [] },
+      reservation: {
+        loaded: true,
+        items: [
+          {
+            id: s2, reservationId: s2, title: '我的末日列车第二季', online: false,
+            scheduled: '原预计11月30日上线', suspectedDelisted: true,
+          },
+          {
+            id: xy3, reservationId: xy3, title: '夕阳红顶流，大爷大妈助我乐坛封神第三季', online: false,
+            scheduled: '原预计12月29日 22:11上线', scheduleNote: '3天内上架',
+          },
+        ],
+      },
+      pendingReservations: { loaded: true, items: [] },
+    },
+    watch: () => () => {},
+    change: async () => ({ success: true }),
+  };
+  const ui = h.mount('components/ReleaseCalendar.jsx', imports, { accountLibrary, onPlay: () => {} });
+  const button = label => ui.find(node => node.type === 'button' && node.children.includes(label));
+  const textNode = label => ui.find(node => node.children.includes(label));
+  try {
+    button('我的预约').props.onClick();
+    ui.render();
+    button('待上线').props.onClick();
+    ui.render();
+    const delistedCard = ui.find(node => node.type === 'li' && String(node.props?.className || '').includes('is-suspected-delisted'));
+    assert.ok(delistedCard, 'suspected delisted pending card must carry warning class');
+    assert.ok(textNode('疑似已下架'), 'outer card must display prominent suspected-delisted badge');
+    assert.ok(textNode('后续上线可能较低'), 'outer card must display concise low-probability hint');
+    const noteLine = ui.find(node => String(node.props?.className || '') === 'release-schedule-note-line');
+    assert.ok(noteLine && noteLine.children.join('') === '（3天内上架）', 'card view must place updated schedule note on dedicated line');
+
+    const seriesButtons = ui.nodes().filter(node => node.type === 'button' && node.children.includes('系列剧'));
+    assert.equal(seriesButtons.length, 2);
+    await seriesButtons[0].props.onClick();
+    await ui.flush();
+    assert.equal(lookupCalls[0][0], s2);
+    assert.equal(lookupCalls[0][1]?.title, '我的末日列车第二季');
+    assert.equal(lookupCalls[0][1]?.suspectedDelisted, true);
+    assert.ok(textNode('当前预约季疑似官方已下架'), 'popover must explain delisted status');
+    assert.ok(button('我的末日列车'), 'popover must still list playable earlier season');
+    assert.equal(textNode('系列剧查询失败。'), undefined, 'delisted season must not report lookup failure');
+  } finally { ui.unmount(); }
+});

@@ -14,6 +14,14 @@ on:
         description: GitHub Release 正文（留空则优先使用已存在的 Draft Release 正文）
         type: string
         default: ''
+      reuse_run_id:
+        description: 可选：复用同一冻结提交已有云端工作流 Run ID 的产物（仅在 macOS 本地兜底时使用，避免经本机重传云端成品）
+        type: string
+        default: ''
+      draft_mac_archs:
+        description: 可选：已由本机补建核验并上传至 Draft Release 的 macOS 架构（逗号分隔，如 arm64 或 arm64,x64）
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -47,6 +55,7 @@ jobs:
 
   mac:
     needs: source
+    if: ${{ inputs.reuse_run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -132,6 +141,7 @@ jobs:
 
   windows:
     needs: source
+    if: ${{ inputs.reuse_run_id == '' }}
     uses: ./.github/workflows/windows.yml
     with:
       source_sha: ${{ github.sha }}
@@ -139,34 +149,69 @@ jobs:
 
   linux:
     needs: source
+    if: ${{ inputs.reuse_run_id == '' }}
     uses: ./.github/workflows/linux.yml
     with:
       source_sha: ${{ github.sha }}
       skip_playback: ${{ inputs.skip_live_media }}
 
   publish:
-    needs: [mac, windows, linux]
+    needs: [source, mac, windows, linux]
+    if: ${{ always() && needs.source.result == 'success' && (inputs.reuse_run_id != '' || (needs.mac.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id == '' }}
         with:
           pattern: 'mac-release-*'
           path: release-inputs
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id == '' }}
         with:
           name: windows-release-candidate
           path: release-inputs/windows-release-candidate
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id == '' }}
         with:
           name: linux-appimage-candidate
           path: release-inputs/linux-appimage-candidate
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id != '' && !contains(inputs.draft_mac_archs, 'arm64') }}
+        with:
+          name: mac-release-arm64
+          path: release-inputs/mac-release-arm64
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id != '' && !contains(inputs.draft_mac_archs, 'x64') }}
+        with:
+          name: mac-release-x64
+          path: release-inputs/mac-release-x64
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id != '' }}
+        with:
+          name: windows-release-candidate
+          path: release-inputs/windows-release-candidate
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.reuse_run_id != '' }}
+        with:
+          name: linux-appimage-candidate
+          path: release-inputs/linux-appimage-candidate
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
       - name: 汇总、核对并发布
         env:
           GH_TOKEN: ${{ github.token }}
           HONGGUO_SKIP_LIVE_MEDIA: ${{ inputs.skip_live_media }}
           HONGGUO_RELEASE_NOTES: ${{ inputs.release_notes }}
+          HONGGUO_DRAFT_MAC_ARCHS: ${{ inputs.draft_mac_archs }}
         run: python3 scripts/publish-desktop-release.py release-inputs

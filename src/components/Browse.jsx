@@ -771,15 +771,17 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
         {browseMode === 'catalog' && <ContinueWatching active={active} />}
       </div>
       {browseMode !== 'catalog' ? (
-        <HongguoDownload
-          active={active && browseMode !== 'catalog'}
-          embedded
-          initialTab={browseMode}
-          tabRequest={searchTabRequest}
-          onTabChange={next => setBrowseMode(next)}
-          onNavigate={onNavigate}
-          accountLibrary={accountLibrary}
-        />
+        <div className="browse-list-area">
+          <HongguoDownload
+            active={active && browseMode !== 'catalog'}
+            embedded
+            initialTab={browseMode}
+            tabRequest={searchTabRequest}
+            onTabChange={next => setBrowseMode(next)}
+            onNavigate={onNavigate}
+            accountLibrary={accountLibrary}
+          />
+        </div>
       ) : <>
       {!randomMode && refreshNotice && <p className="browse-source-note" role="status">{t(refreshNotice)}</p>}
 
