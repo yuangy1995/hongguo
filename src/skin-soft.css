@@ -264,6 +264,10 @@
   padding: 8px 10px 24px;
   margin-inline: -10px;
 }
+:root[data-skin="soft"] .desktop-mist.layout-landscape:not(.stealth-mode) .new-dramas-scroll {
+  padding: 8px 12px 24px;
+  margin-inline: -12px;
+}
 :root[data-skin="soft"] .desktop-mist .browse-stat {
   background: var(--soft-pressed-bg);
   border-color: transparent;
@@ -289,13 +293,37 @@
   box-shadow: var(--soft-card-shadow);
 }
 
-:root[data-skin="soft"] .desktop-mist :is(.history-row, .dm-task, .dm-series-card, .release-row, .merge-card) {
+:root[data-skin="soft"] .desktop-mist :is(.history-row, .dm-task, .dm-series-card, .release-row, .merge-card, .new-drama-row, .cache-summary-row, .cache-category-list) {
   background: var(--soft-raised-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border-color: transparent;
   border-radius: 20px;
   box-shadow: var(--soft-card-shadow);
+}
+:root[data-skin="soft"] .desktop-mist .new-calendar-date-btn,
+:root[data-skin="soft"] .desktop-mist .new-dramas-pill {
+  background: var(--soft-raised-bg);
+  border-color: transparent;
+  box-shadow: var(--soft-keycap-shadow, var(--soft-card-shadow));
+  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+:root[data-skin="soft"] .desktop-mist :is(.new-calendar-date-btn, .new-dramas-pill):hover:not(:disabled):not(.active) {
+  background: var(--soft-hover-bg);
+  color: var(--text-primary);
+  transform: scale(1.03);
+  box-shadow: var(--soft-keycap-hover);
+}
+:root[data-skin="soft"] .desktop-mist :is(.new-calendar-date-btn, .new-dramas-pill):active:not(:disabled) {
+  background: var(--soft-pressed-bg) !important;
+  transform: scale(0.97);
+  box-shadow: var(--soft-inset) !important;
+}
+:root[data-skin="soft"] .desktop-mist .new-calendar-date-btn.active,
+:root[data-skin="soft"] .desktop-mist .new-dramas-pill.active {
+  background: var(--soft-pressed-bg);
+  color: var(--accent-text);
+  box-shadow: var(--soft-inset);
 }
 
 :root[data-skin="soft"] .desktop-mist .browse-card {

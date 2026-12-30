@@ -1,9 +1,13 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, Play, RefreshCw, Clock, Search } from './icons';
 import './WatchHistory.css';
 import { groupHistory, historyGroupSuggestions } from './historyGroups.mjs';
 import { RollingNumber } from './SoftControls';
+import { formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
+
+const { t, useLanguage, getLanguage } = i18n;
+const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : t(value));
 
 // 基于 useRef 的轻量记忆化，兼容未注入 useMemo 的精简测试运行时
 function useRefMemo(factory, deps) {
@@ -493,6 +497,14 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
         <span className="history-copy">
           <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{row.series_title}</span>
           <span className="history-progress">{row.vid_index > 0 && <>{t("看到第 ")}{t(row.vid_index)}{row.total > 0 && <>{t(" 集 / 共 ")}{t(row.total)}</>}{t(" 集 · ")}</>}{t(Math.floor((row.currentTime || 0) / 60))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</span>
+          {(formatRatingText(row.rating) || formatHeatText(row) || formatFavoriteText(row.favorite_count) || formatPlayCountText(row.play_count)) && (
+            <span className="history-time">{[
+              formatRatingText(row.rating) ? `★ ${fmtMetric(formatRatingText(row.rating))}` : '',
+              formatHeatText(row) ? fmtMetric(formatHeatText(row)) : '',
+              formatFavoriteText(row.favorite_count) ? fmtMetric(formatFavoriteText(row.favorite_count)) : '',
+              formatPlayCountText(row.play_count) ? fmtMetric(formatPlayCountText(row.play_count)) : '',
+            ].filter(Boolean).join(' · ')}</span>
+          )}
           <span className="history-time">{t(new Date(row.updatedAt).toLocaleString(getLanguage(), { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }))}{row.completed && <span className="history-completed">{t(" · 已看完")}</span>}</span>
           {t(decisions[row.series_id] === null ? <span className="history-group-state">{t("独立显示 · 手动")}</span> : group.length > 1 && group.some(item => Object.hasOwn(decisions, item.series_id)) && <span className="history-group-state">{t("手动分组")}</span>)}
           {row.unreadEpisodes > 0 && <span className="history-update">{t("新增 ")}{t(row.unreadEpisodes)}{t(" 集")}</span>}

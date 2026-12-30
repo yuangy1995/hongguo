@@ -699,3 +699,28 @@ test('immersive mode respects seriesLocked when finishing mid-series or the last
   assert.equal(switchedSeries, 0, 'locked immersive playback at the last episode must stay on the current series');
   page.unmount();
 });
+
+test('immersive and library Player instances use distinct popover IDs so playback settings never target a hidden tab', async () => {
+  const normal = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1, ts: 1 } }, { api: playerApi() });
+  try {
+    await tick(); await tick();
+    normal.render();
+    assert.ok(normal.findAll(n => n.type === 'button' && n.props.popovertarget === 'player-playback-options').length === 1);
+    assert.ok(normal.findAll(n => n.props.id === 'player-playback-options').length === 1);
+    assert.ok(normal.findAll(n => n.props.id === 'player-management').length === 1);
+  } finally {
+    normal.unmount();
+  }
+
+  const immersive = mountPlayer({ active: false, immersive: true, target: { seriesId: 's1', vidIndex: 1, ts: 1 } }, { api: playerApi() });
+  try {
+    await tick(); await tick();
+    immersive.render();
+    assert.ok(immersive.findAll(n => n.type === 'button' && n.props.popovertarget === 'immersive-player-playback-options').length === 1);
+    assert.ok(immersive.findAll(n => n.props.id === 'immersive-player-playback-options').length === 1);
+    assert.equal(immersive.findAll(n => n.props.id === 'player-playback-options').length, 0, 'immersive Player must not claim player-playback-options');
+    assert.equal(immersive.findAll(n => n.props.id === 'player-management').length, 0, 'immersive Player must not claim player-management');
+  } finally {
+    immersive.unmount();
+  }
+});

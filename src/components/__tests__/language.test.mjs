@@ -178,3 +178,21 @@ test('known proxy failures translate with elapsed time while unknown raw errors 
   assert.equal(translate(unknown), unknown);
   assert.equal(translate('红果'), 'Hongguo');
 });
+
+test('Vietnamese locale resolution, dictionary parity, metrics, and nested translation', () => {
+  for (const locale of ['vi', 'vi-VN', 'vi_VN.UTF-8']) assert.equal(resolveLanguage('system', locale), 'vi');
+  assert.equal(resolveLanguage('vi', 'zh-CN'), 'vi');
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  for (const key of Object.keys(dictionary)) assert.ok(Object.hasOwn(viDict, key), `missing vi key: ${key}`);
+  for (const key of Object.keys(templates)) assert.ok(Object.hasOwn(viTemplates, key), `missing vi template: ${key}`);
+  const translateVi = createTranslator(viDict, viTemplates, { nested: true });
+  assert.equal(translateVi('设置'), 'Cài đặt');
+  assert.equal(translateVi('新剧查询'), 'Tra cứu phim mới');
+  assert.equal(translateVi('缓存管理'), 'Quản lý bộ nhớ đệm');
+  assert.equal(translateVi('追剧与记录'), 'Theo dõi & Lịch sử');
+  assert.equal(translateVi('皮肤'), 'Giao diện');
+  assert.equal(translateVi('剧名'), '剧名');
+  assert.equal(translateVi('集数'), '集数');
+  assert.equal(translateVi('标题'), '标题');
+});

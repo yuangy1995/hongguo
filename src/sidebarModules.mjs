@@ -2,6 +2,7 @@ export const SIDEBAR_VISIBILITY_STORAGE_KEY = 'hongguo:hidden-sidebar-items:v1';
 export const SIDEBAR_VISIBILITY_EVENT = 'hongguo-sidebar-visibility-changed';
 export const SIDEBAR_MODULE_ITEMS = [
   { id: 'browse', label: '发现短剧', group: 'main' },
+  { id: 'new-dramas', label: '新剧查询', group: 'main' },
   { id: 'immersive', label: '沉浸刷剧', group: 'main' },
   { id: 'player', label: '播放器', group: 'main' },
   { id: 'history', label: '追剧与记录', group: 'main' },

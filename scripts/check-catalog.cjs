@@ -61,7 +61,7 @@ async function checkRankingRoutes() {
 async function checkBrowseBudget() {
   let handler, calls = 0, mode = 'direct', lastOptions;
   const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-  const context = { ipcMain: { handle: (_name, callback) => { handler = callback; } }, proxyStartupFallback: false,
+  const context = { ipcMain: { handle: (name, callback) => { if (name === 'browse-list') handler = callback; } }, proxyStartupFallback: false,
     getCurrentSettings: () => ({}), resolveProxyConfig: () => ({ mode }),
     setTimeout: fn => setTimeout(fn, 0),
     require: () => ({ browseList: async options => { calls++; lastOptions = options; return { success: false, error: '目录加载超时，请重试' }; } }) };

@@ -611,7 +611,8 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
     const headers = {
         'User-Agent': buildProfileShortUserAgent(identity, '72232'), Accept: 'application/json; charset=utf-8,application/x-protobuf',
         'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
-        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
+        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-ss-dp': '8662',
+        'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
         'x-gorgon': xGorgon(query, null, khronos, random), 'x-helios': helios(khronos),
         'x-medusa': buildMedusa(url, null, khronos, device, identity), 'x-tt-dt': '',
@@ -622,11 +623,17 @@ function signedSearchRequest({ keyword, page = 1, cursor = null, identity } = {}
 // Catalogue cursors belong to one anonymous identity; keep it in memory for this process only.
 const metadataDevice = { ...DEVICE, version_code: '73532', version_name: '7.3.5.32', manifest_version_code: '73532',
     update_version_code: '73532', pv_player: '73532', iid: localId(), device_id: localId() };
-function signedMetadataRequest(apiPath, values = {}, payload = null) {
+const METADATA_API_HOSTS = [
+    'api5-normal-sinfonlineb.fqnovel.com',
+    'api5-normal-sinfonlinea.fqnovel.com',
+    'api5-normal-lq.fqnovel.com',
+];
+function signedMetadataRequest(apiPath, values = {}, payload = null, { host } = {}) {
     if (!['/reading/distribution/category/landpage/v/', '/reading/bookapi/bookmall/cell/change/v',
         '/novel/player/album_detail/v1/', '/reading/bookapi/plan/v'].includes(apiPath)) {
         throw new Error('不支持的 App 目录接口');
     }
+    const targetHost = host && METADATA_API_HOSTS.includes(host) ? host : 'api5-normal-sinfonlineb.fqnovel.com';
     const device = apiPath === '/novel/player/album_detail/v1/'
         ? { ...metadataDevice, iid: localId(), device_id: localId() } : metadataDevice;
     const body = payload === null ? null : Buffer.from(JSON.stringify(payload));
@@ -638,7 +645,7 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
     for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = `${queryPrefix}${requestTicket}`;
-        url = `https://api5-normal-sinfonlineb.fqnovel.com${apiPath}?${query}`;
+        url = `https://${targetHost}${apiPath}?${query}`;
         if (branchOf(url, body, khronos, bodyMd5, tsBytes) === 0) break;
         if (n === 127) throw new Error('无法生成 App 目录请求签名');
     }
@@ -670,10 +677,18 @@ const EXTRA_ACCOUNT_WRITE_PATHS = [
     '/novel/commentapi/comment/do_action/v1/',
     '/novel/commentapi/comment/del/v1/',
 ];
-function signedAccountRequest(apiPath, values = {}, identity, payload, options = {}) {
+function signedAccountRequest(apiPath, values = {}, identity, payload, options) {
+    if (options === undefined && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        const keys = Object.keys(payload);
+        if (keys.length > 0 && keys.every(k => ['host', 'gzip', 'payload', 'extraHeaders'].includes(k))) {
+            options = payload;
+            payload = options.payload ?? undefined;
+        }
+    }
+    options = options || {};
     const { LIBRARY_READ_PATHS, LIBRARY_FOLDER_PATHS = [], LIBRARY_WRITE_PATHS, LIBRARY_GZIP_PATHS } = require('./account-library');
     const allowed = payload === undefined
-        ? ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/', '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/plan/v', ...LIBRARY_READ_PATHS, ...EXTRA_ACCOUNT_READ_PATHS]
+        ? ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/', '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/bookmall/cell/change/v', '/reading/bookapi/plan/v', ...LIBRARY_READ_PATHS, ...EXTRA_ACCOUNT_READ_PATHS]
         : ['/reading/bookapi/read_history/update/v', '/reading/bookapi/read_progress/upload/v', ...LIBRARY_WRITE_PATHS, ...LIBRARY_FOLDER_PATHS, ...EXTRA_ACCOUNT_WRITE_PATHS];
     if (!allowed.includes(apiPath)) {
         throw new Error('不支持的账号接口');

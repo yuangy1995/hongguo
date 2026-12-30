@@ -63,7 +63,7 @@ export default function SeasonSwitcher({ seriesId, active = true, switchingId = 
               title={item.series_title}
               onClick={() => onSelectSeason(item)}
             >
-              <span>{item.season ? t("第 {0} 季", [item.season]) : item.series_title}</span>
+              <span>{item.season_label || (item.season ? t("第 {0} 季", [item.season]) : item.series_title)}</span>
               {unavailable && <span className="season-pill-state">{t(item.upcoming ? "待上线" : "暂不可播放")}</span>}
               {switchingId === itemId && <span className="season-pill-state" role="status">{t("切换中…")}</span>}
             </button>

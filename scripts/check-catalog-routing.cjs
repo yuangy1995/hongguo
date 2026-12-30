@@ -6,7 +6,7 @@ const source = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
 let handler, mode = 'direct';
 const calls = [];
 const context = {
-  ipcMain: { handle: (_name, fn) => { handler = fn; } },
+  ipcMain: { handle: (name, fn) => { if (name === 'browse-list') handler = fn; } },
   proxyStartupFallback: false,
   getCurrentSettings: () => ({}), resolveProxyConfig: () => ({ mode }),
   require: name => ({ browseList: async options => { calls.push({ name, options }); return { success: true, results: [] }; } }),

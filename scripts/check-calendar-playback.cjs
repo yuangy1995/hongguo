@@ -246,7 +246,7 @@ function mountHistoryNavigation(overrides = {}) {
     ...overrides,
   };
   const module = { exports: {} };
-  vm.runInNewContext(source, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './SoftControls' ? { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}` } : name === 'react' ? react : {}, window: { electronAPI: api }, document: { querySelector: () => null } });
+  vm.runInNewContext(source, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './seriesMetrics.mjs' ? require('../src/components/seriesMetrics.mjs') : name === './SoftControls' ? { RollingNumber: ({ value, suffix = '' }) => `${value ?? ''}${suffix}` } : name === 'react' ? react : {}, window: { electronAPI: api }, document: { querySelector: () => null } });
   const render = (runPassive = true) => {
     cursor = 0; tree = module.exports.default(props);
     layoutEffects.splice(0).forEach(fn => fn());

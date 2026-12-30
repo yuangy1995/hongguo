@@ -18,7 +18,7 @@ function fixture() {
   const load = (file, imports = {}) => {
     const module = { exports: {} };
     const code = transformSync(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), { loader: file.endsWith('.jsx') ? 'jsx' : 'js', format: 'cjs' }).code;
-    vm.runInNewContext(code, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './SoftControls' ? { RollingNumber, useSkin: () => 'default' } : imports[name] || {}, window, Event, setTimeout, clearTimeout });
+    vm.runInNewContext(code, { module, exports: module.exports, require: name => name === '../i18n' ? i18nStub : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './seriesMetrics.mjs' ? require('../src/components/seriesMetrics.mjs') : name === './SoftControls' ? { RollingNumber, useSkin: () => 'default' } : imports[name] || {}, window, Event, setTimeout, clearTimeout });
     return module.exports;
   };
   const mount = (file, imports = {}, props = {}) => {

@@ -43,7 +43,7 @@ function load(ownsLock, preview = false, options = {}) {
       : name === './package.json' ? { name: preview ? 'hongguo-experience-preview' : 'hongguo-downloader' } : req(name),
     __dirname: path.dirname(source), process: { ...process, platform: options.platform || 'linux', execPath: options.execPath || process.execPath, env: {} },
     console: { log() {}, warn() {}, error() {} }, Buffer, URL, Response, Request, Headers, AbortController,
-    setTimeout: (fn, ms) => { const timer = { unref() {} }; timers.set(timer, { fn, ms }); return timer; }, setInterval: () => ({ unref() {} }), clearTimeout: timer => timers.delete(timer), clearInterval,
+    setTimeout: (fn, ms) => { const timer = { unref() {} }; timers.set(timer, { fn, ms }); return timer; }, setInterval: () => ({ unref() {} }), clearTimeout: timer => timers.delete(timer), clearInterval, setImmediate,
   });
   vm.runInContext(fs.readFileSync(source, 'utf8'), context, { filename: source });
   for (const name of ['loadDownloadTasks', 'loadSeriesRegistry', 'rebuildSeriesRegistryFromTasks', 'rescanDownloadsFromDisk', 'loadMergeTasks', 'registerStreamProtocol', 'registerLocalProtocol']) if ((name !== 'rescanDownloadsFromDisk' || !options.slowDisk) && (name !== 'loadDownloadTasks' || !options.tasks)) context[name] = () => {};
@@ -143,13 +143,13 @@ test('startup initialization failure reports its stage and exits without exposin
 test('pending proxy initialization is bounded and opens the window without auto-start', async () => {
   const h = load(true, false, { proxyPending: true });
   const startup = h.ready[0]();
-  const deadline = [...h.timers.values()].find(timer => timer.ms === 15000);
-  assert.ok(deadline, 'proxy startup must not wait forever before the first window');
-  deadline.fn();
-  for (let i = 0; i < 20 && ![...h.timers.values()].some(timer => timer.ms === 5000); i += 1) await new Promise(setImmediate);
-  const fallback = [...h.timers.values()].find(timer => timer.ms === 5000);
-  assert.ok(fallback, 'the direct fallback must also be bounded');
-  fallback.fn();
+  const deadlineEntry = [...h.timers.entries()].find(([, timer]) => timer.ms === 5000 || timer.ms === 15000);
+  assert.ok(deadlineEntry, 'proxy startup must not wait forever before the first window');
+  deadlineEntry[1].fn();
+  for (let i = 0; i < 20 && ![...h.timers.entries()].some(([key, timer]) => key !== deadlineEntry[0] && timer.ms === 5000); i += 1) await new Promise(setImmediate);
+  const fallbackEntry = [...h.timers.entries()].find(([key, timer]) => key !== deadlineEntry[0] && timer.ms === 5000);
+  assert.ok(fallbackEntry, 'the direct fallback must also be bounded');
+  fallbackEntry[1].fn();
   await startup;
   assert.equal(h.events.filter(event => event[0] === 'window').length, 1);
   assert.equal(h.events.filter(event => event[0] === 'quit').length, 0);
@@ -160,7 +160,7 @@ test('pending proxy initialization is bounded and opens the window without auto-
 test('successful startup clears its deadline and opens exactly one window', async () => {
   const h = load(true);
   await h.ready[0]();
-  assert.equal([...h.timers.values()].filter(timer => timer.ms === 15000).length, 0);
+  assert.equal([...h.timers.values()].filter(timer => timer.ms === 5000 || timer.ms === 15000).length, 0);
   assert.equal(h.events.filter(event => event[0] === 'window').length, 1);
   assert.equal(h.events.filter(event => event[0] === 'error' || event[0] === 'quit').length, 0);
   assert.equal(vm.runInContext('proxyStartupFallback', h.context), false);

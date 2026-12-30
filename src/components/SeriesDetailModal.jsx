@@ -1,7 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { t, useLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import { Check, Film, Play, RefreshCw, X } from './icons';
+import {
+  formatRatingText,
+  formatRatingCountText,
+  formatHeatText,
+  formatFavoriteText,
+  formatPlayCountText,
+  mergeSeriesMetrics,
+} from './seriesMetrics.mjs';
 import './SeriesDetailModal.css';
+
+const { t, useLanguage } = i18n;
+const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : t(value));
 
 export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
   useLanguage();
@@ -140,12 +151,31 @@ export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
               </div>
               {tags.length > 0 && (
                 <div className="series-detail-tags">
-                  {tags.slice(0, 6).map(tag => <span key={tag}>{tag}</span>)}
+                  {tags.slice(0, 6).map(tag => <span key={tag}>{fmtMetric(tag)}</span>)}
                 </div>
               )}
-              {publicMeta?.rating != null && Number.isFinite(publicMeta.rating) && (
-                <div className="series-detail-rating">{t('公开评分')} {publicMeta.rating}</div>
-              )}
+              {(() => {
+                const merged = mergeSeriesMetrics(detail || target, publicMeta || {});
+                const rText = formatRatingText(merged.rating);
+                const rcText = formatRatingCountText(merged.rating_count);
+                const hText = formatHeatText(merged);
+                const fText = formatFavoriteText(merged.favorite_count);
+                const pText = formatPlayCountText(merged.play_count);
+                if (!rText && !hText && !fText && !pText) return null;
+                return (
+                  <div className="series-metrics-bar">
+                    {rText && (
+                      <span className="series-metric-rating">
+                        <strong>★ {fmtMetric(rText)}</strong>
+                        {rcText && <small>{fmtMetric(rcText)}</small>}
+                      </span>
+                    )}
+                    {hText && <span className="series-metric-item series-metric-heat">🔥 {fmtMetric(hText)}</span>}
+                    {fText && <span className="series-metric-item">{fmtMetric(fText)}</span>}
+                    {pText && <span className="series-metric-item">{fmtMetric(pText)}</span>}
+                  </div>
+                );
+              })()}
               <div className="series-detail-actions">
                 {canPlay && (
                   <button type="button" className="btn btn-primary" disabled={playing} onClick={() => void handlePrimaryPlay()}>

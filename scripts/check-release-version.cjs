@@ -132,7 +132,10 @@ assert.deepEqual(availableRelease({ tag_name: 'v1.1.8' }, '1.1.7', macSource), {
 assert.deepEqual(availableRelease({ tag_name: 'v1.1.9' }, '1.1.8', macSource), {
   version: '1.1.9', url: 'https://github.com/yuangy1995/hongguo/releases/tag/v1.1.9',
 });
-assert.equal(pkg.version, '1.1.9', 'Current source release target must be 1.1.9');
+assert.deepEqual(availableRelease({ tag_name: 'v1.1.10' }, '1.1.9', macSource), {
+  version: '1.1.10', url: 'https://github.com/yuangy1995/hongguo/releases/tag/v1.1.10',
+});
+assert.equal(pkg.version, '1.1.10', 'Current source release target must be 1.1.10');
 const effectiveBuildVersion = pkg.build.buildVersion ?? pkg.version;
 assert.equal(
   effectiveBuildVersion,

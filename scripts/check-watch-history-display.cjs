@@ -96,7 +96,7 @@ function mount(rows, storage = new Map()) {
   vm.runInNewContext(source, {
     module,
     exports: module.exports,
-    require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === 'react' ? react : name === './SoftControls' ? { RollingNumber, useSkin: () => 'default' } : name === './icons' ? { AlertCircle: Icon, Play: Icon, RefreshCw: Icon, Clock: Icon, Search: Icon } : {},
+    require: name => name === '../i18n' ? { t: require('../src/i18n/translator.mjs').formatMessage, useLanguage() {}, getLanguage: () => 'zh-CN' } : name === './historyGroups.mjs' ? require('../src/components/historyGroups.mjs') : name === './seriesMetrics.mjs' ? require('../src/components/seriesMetrics.mjs') : name === 'react' ? react : name === './SoftControls' ? { RollingNumber, useSkin: () => 'default' } : name === './icons' ? { AlertCircle: Icon, Play: Icon, RefreshCw: Icon, Clock: Icon, Search: Icon } : {},
     localStorage,
     window: { electronAPI: api, localStorage },
   });

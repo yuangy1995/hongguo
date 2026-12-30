@@ -828,7 +828,8 @@
 }
 
 /* 容器统一最大宽度 */
-.desktop-mist :is(.browse-container, .library-page, .history-container, .hongguo-container, .dm-container, .settings-container, .account-page, .drama-feed) {
+.desktop-mist :is(.browse-container, .new-dramas-page, .library-page, .history-container, .hongguo-container, .dm-container, .settings-container, .account-page, .drama-feed) {
+  width: 100%;
   max-width: 1380px;
   margin-inline: auto;
 }
@@ -839,18 +840,30 @@
 }
 .desktop-mist summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 6px; }
 
-/* ===== 1. 发现短剧 (Browse)：Bento 顶栏 + 双层胶囊筛选 + 毛玻璃海报砖 ===== */
-.desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="browse"] {
+/* ===== 1. 发现短剧 (Browse) 与新剧查询 (NewDramas)：固定顶栏 + 独立滚动内容区 ===== */
+.desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="browse"],
+.desktop-mist.layout-landscape:not(.stealth-mode) .main-content[data-page="new-dramas"] {
   padding-bottom: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
-.desktop-mist.layout-landscape:not(.stealth-mode) .browse-container {
+.desktop-mist.layout-landscape:not(.stealth-mode) .browse-container,
+.desktop-mist.layout-landscape:not(.stealth-mode) .new-dramas-page {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.desktop-mist.layout-landscape:not(.stealth-mode) .new-dramas-page > :is(.new-dramas-header, .new-dramas-toolbar, .new-dramas-notice) {
+  flex-shrink: 0;
+}
+.desktop-mist.layout-landscape:not(.stealth-mode) .new-dramas-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px 24px;
+  margin-inline: -12px;
 }
 .desktop-mist.layout-landscape:not(.stealth-mode) .browse-container > :is(.browse-top-deck, .browse-category-shelf, .browse-filters, .browse-source-note, .browse-update-error, .browse-loading) {
   flex-shrink: 0;
@@ -1551,7 +1564,7 @@
 }
 .desktop-mist .player-library-options .player-download-quality-hint { display: none; }
 .desktop-mist .player-library-options .player-download-quality select { width: 100%; min-width: 0; height: 34px; }
-.desktop-mist .series-picker-btn { anchor-name: --player-series-anchor; }
+.desktop-mist .player-container:not(.player-immersive) .series-picker-btn { anchor-name: --player-series-anchor; }
 .desktop-mist .series-picker[popover] {
   position-anchor: --player-series-anchor;
   width: 465px;

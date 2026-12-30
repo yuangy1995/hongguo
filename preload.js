@@ -181,6 +181,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   compatCacheStatus: () => ipcRenderer.invoke('compat-cache-status'),
   checkCompatCache: payload => ipcRenderer.invoke('check-compat-cache', payload),
   clearCompatCache: () => ipcRenderer.invoke('clear-compat-cache'),
+  appCacheStatus: () => ipcRenderer.invoke('app-cache-status'),
+  clearAppCache: (target = 'all') => ipcRenderer.invoke('clear-app-cache', target),
   onTranscodeProgress: (cb) => {
     const listener = (_e, data) => cb(data);
     ipcRenderer.on('transcode-progress', listener);
@@ -214,6 +216,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   browseCategories: () => ipcRenderer.invoke('browse-categories'),
   browseList: (options) => ipcRenderer.invoke('browse-list', options),
+  getNewDramaRecommendations: (options) => ipcRenderer.invoke('new-dramas-recommend', options),
+  getNewDramaCalendar: (options) => ipcRenderer.invoke('new-dramas-calendar', options),
+  getNewDramaReservations: (options) => ipcRenderer.invoke('new-dramas-reservations', options),
   playSeries: (payload) => ipcRenderer.invoke('play-series', payload),
   onNavigate: (cb) => {
     const listener = (_e, data) => cb(data);
@@ -354,6 +359,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 一键合并
   getFfmpegStatus: () => ipcRenderer.invoke('get-ffmpeg-status'),
   mergeSeries: (seriesId, outputName, options) => ipcRenderer.invoke('merge-series', seriesId, outputName, options),
+  mergeSeriesBatch: (seriesIds, options) => ipcRenderer.invoke('merge-series-batch', seriesIds, options),
+  cancelMergeBatch: () => ipcRenderer.invoke('cancel-merge-batch'),
+  getMergeBatchStatus: () => ipcRenderer.invoke('get-merge-batch-status'),
+  onMergeBatchProgress: (cb) => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('merge-batch-progress', listener);
+    return () => ipcRenderer.removeListener('merge-batch-progress', listener);
+  },
   cancelMerge: (id) => ipcRenderer.invoke('cancel-merge', id),
   getMergeTasks: () => ipcRenderer.invoke('get-merge-tasks'),
   deleteMergeTask: (id) => ipcRenderer.invoke('delete-merge-task', id),

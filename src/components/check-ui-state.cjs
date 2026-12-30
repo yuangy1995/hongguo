@@ -127,7 +127,7 @@ async function mount(file, api, props = {}, storage = null, exportName = 'defaul
   const test = async (name, fn) => { if (process.argv[2] && !new RegExp(process.argv[2]).test(name)) return; try { await fn(); console.log(`PASS ${name}`); } catch (e) { failures++; console.error(`FAIL ${name}: ${e.stack}`); } };
   await test('sidebar filters both menus, mounts an initial player and keeps settings accessible', async () => {
     const key = 'hongguo:hidden-sidebar-items:v1';
-    const storage = memoryStorage({ [key]: JSON.stringify(['browse', 'immersive', 'download', 'settings']) });
+    const storage = memoryStorage({ [key]: JSON.stringify(['browse', 'new-dramas', 'immersive', 'download', 'settings']) });
     let layout;
     const ui = await mount('../App', {
       getWindowLayout: async () => 'landscape',

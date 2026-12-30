@@ -24,9 +24,9 @@ function createTrayController({
   let enabled = false;
   let pauseOnHide = true;
 
-  const label = (zhCN, en, zhTW) => {
+  const label = (zhCN, en, zhTW, vi = en) => {
     const lang = getLanguage?.() || 'zh-CN';
-    return lang === 'en' ? en : lang === 'zh-TW' ? zhTW : zhCN;
+    return lang === 'en' ? en : lang === 'zh-TW' ? zhTW : lang === 'vi' ? vi : zhCN;
   };
 
   function buildIcon() {
@@ -90,26 +90,26 @@ function createTrayController({
     const bossHidden = bossKey?.hidden === true;
     const passthroughActive = desktopUx?.getMousePassthrough?.().enabled === true;
     return [
-      { label: label('显示主窗口', 'Show Main Window', '顯示主視窗'), click: showMainWindow },
+      { label: label('显示主窗口', 'Show Main Window', '顯示主視窗', 'Hiện cửa sổ chính'), click: showMainWindow },
       ...(passthroughActive ? [
-        { label: label('取消鼠标穿透', 'Disable Click-Through', '取消滑鼠穿透'), click: () => { desktopUx.setMousePassthrough(false); refreshMenu(); } },
+        { label: label('取消鼠标穿透', 'Disable Click-Through', '取消滑鼠穿透', 'Tắt bấm xuyên qua'), click: () => { desktopUx.setMousePassthrough(false); refreshMenu(); } },
       ] : []),
       { type: 'separator' },
       {
         label: stealthActive
-          ? label('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗')
-          : label('进入隐身小窗', 'Enter Mini Window', '進入隱身小窗'),
+          ? label('退出隐身小窗', 'Exit Mini Window', '離開隱身小窗', 'Thoát cửa sổ ẩn')
+          : label('进入隐身小窗', 'Enter Mini Window', '進入隱身小窗', 'Vào cửa sổ ẩn'),
         click: toggleStealth,
       },
       {
         label: bossHidden
-          ? label('恢复老板键隐身', 'Restore from Boss Key', '恢復老闆鍵隱身')
-          : label('老板键一键隐身', 'Boss Key Hide', '老闆鍵一鍵隱身'),
+          ? label('恢复老板键隐身', 'Restore from Boss Key', '恢復老闆鍵隱身', 'Khôi phục từ phím ông chủ')
+          : label('老板键一键隐身', 'Boss Key Hide', '老闆鍵一鍵隱身', 'Ẩn nhanh bằng phím ông chủ'),
         click: toggleBossKey,
       },
       { type: 'separator' },
       {
-        label: label(`退出${appTitle}`, 'Quit Hongguo Drama', '退出紅果短劇'),
+        label: label(`退出${appTitle}`, 'Quit Hongguo Drama', '退出紅果短劇', 'Thoát Hồng Quả'),
         click: () => onQuit?.(),
       },
     ];
@@ -118,7 +118,7 @@ function createTrayController({
   function refreshMenu() {
     if (!tray || tray.isDestroyed?.()) return false;
     try {
-      tray.setToolTip?.(label(appTitle, 'Hongguo Drama', '紅果短劇'));
+      tray.setToolTip?.(label(appTitle, 'Hongguo Drama', '紅果短劇', 'Hồng Quả'));
       if (Menu?.buildFromTemplate) {
         tray.setContextMenu?.(Menu.buildFromTemplate(buildMenuTemplate()));
       }

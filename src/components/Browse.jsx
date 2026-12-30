@@ -1,4 +1,4 @@
-import { t, useLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import './Browse.css';
@@ -8,16 +8,53 @@ import { Film, RefreshCw, Download, Play, Check, X, Search, Link2 } from './icon
 import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 import { rememberCatalogTitles } from '../searchHistory';
 import { RollingNumber, SoftCardStack, useSkin } from './SoftControls';
+import { chooseBalancedBrowseColumns, computeNaturalBrowseColumns, posterScaleForSize } from './browseGridColumns.mjs';
+import SeriesQuickActions from './SeriesQuickActions';
+import {
+  formatRatingText,
+  formatRatingCountText,
+  formatHeatText,
+  formatFavoriteText,
+  formatPlayCountText,
+  formatEpisodeText,
+  mergeSeriesMetrics,
+  patchCardPublicMetrics,
+} from './seriesMetrics.mjs';
 import RandomDrama from './RandomDrama';
 import HongguoDownload from './HongguoDownload';
+
+const { t, useLanguage } = i18n;
+const translateMetric = text => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(text) : t(text));
 
 const PAGE_CACHE_TTL_MS = 60_000;
 const LIST_TIMEOUT_MS = 25_000;
 const PAGE_CACHE_KEY = 'hongguo.catalog.page.v1';
+const PAGE_CACHE_METRICS_VERSION = 2;
 const CATALOG_CHANNEL_KEY = 'hongguo.catalog.channel.v1';
 const PAGE_CACHE_MAX = 8;
 const PAGE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const isRankingCategory = slug => typeof slug === 'string' && (slug.startsWith('hot-') || slug === 'new-drama-rank');
+
+function sanitizeCachedEntry(entry) {
+  if (Number(entry.metricsVersion) >= PAGE_CACHE_METRICS_VERSION) return entry;
+  let isLegacyAppCategory = false;
+  try {
+    const parsedKey = JSON.parse(entry.key);
+    if (Array.isArray(parsedKey) && parsedKey[0] === 'hongguo' && parsedKey[1] === 'app' && !isRankingCategory(parsedKey[2])) {
+      isLegacyAppCategory = true;
+    }
+  } catch (_) {}
+  if (!isLegacyAppCategory) return entry;
+  return {
+    ...entry,
+    results: entry.results.map(item => {
+      if (!item || typeof item !== 'object' || !Object.hasOwn(item, 'rating')) return item;
+      const copy = { ...item };
+      delete copy.rating;
+      return copy;
+    }),
+  };
+}
 
 function ContinueWatching({ active }) {
   const [record, setRecord] = useState(null);
@@ -68,7 +105,7 @@ function readPageCacheFile() {
     if (!Array.isArray(parsed)) return [];
     const cutoff = Date.now() - PAGE_CACHE_MAX_AGE_MS;
     return parsed.filter(entry => entry && typeof entry.key === 'string' && Array.isArray(entry.results)
-      && Number(entry.savedAt) >= cutoff).slice(0, PAGE_CACHE_MAX);
+      && Number(entry.savedAt) >= cutoff).slice(0, PAGE_CACHE_MAX).map(sanitizeCachedEntry);
   } catch (_) { return []; }
 }
 
@@ -80,7 +117,7 @@ function writePersistedPage(key, page) {
   try {
     if (typeof localStorage === 'undefined') return;
     const entries = readPageCacheFile().filter(entry => entry.key !== key);
-    entries.unshift({ key, ...page });
+    entries.unshift({ key, ...page, metricsVersion: PAGE_CACHE_METRICS_VERSION });
     localStorage.setItem(PAGE_CACHE_KEY, JSON.stringify(entries.slice(0, PAGE_CACHE_MAX)));
   } catch (_) { /* quota or disabled storage: memory cache still works */ }
 }
@@ -94,7 +131,7 @@ function writePersistedPage(key, page) {
  *         -> 复用 get-series-episodes 拿到每集「已下载/下载中/未下载」状态
  *         -> 跳播放器 或 走既有批量下载
  */
-function Browse({ onNavigate, active = true, searchRequest = null }) {
+function Browse({ onNavigate, active = true, searchRequest = null, accountLibrary = null }) {
   useLanguage();
   const skin = useSkin();
   const [browseMode, setBrowseMode] = useState('catalog'); // 'catalog' | 'search' | 'input'
@@ -157,6 +194,8 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
     : { source: '', category: '', channel: '', genre: '', page: 0 });
   const resultsRef = useRef(results);
   const listTimer = useRef(null);
+  const gridRef = useRef(null);
+  const [naturalCols, setNaturalCols] = useState(0);
   const toastTimer = useRef(null);
   const listScrollRef = useRef(null);
   resultsRef.current = results;
@@ -539,16 +578,44 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
         progress: statusMap[ep.vid_index] ? statusMap[ep.vid_index].progress : 0,
         fileUrl: statusMap[ep.vid_index] ? statusMap[ep.vid_index].fileUrl : null,
       }));
-      setDetail({
+      setDetail(mergeSeriesMetrics(item, {
         ...data,
         description: data.description || data.intro || item?.description || '',
         tags: Array.isArray(data.tags) && data.tags.length ? data.tags : (Array.isArray(item?.tags) ? item.tags : []),
         completion_status: data.completion_status || item?.completion_status || '',
         episodes,
         completedCount: episodes.filter((e) => e.status === 'completed').length,
-      });
+      }));
       // 默认全选未下载的免费公开集（跳过海外会员付费集 account_locked，防手滑批量抓取封号）
       setSelectedIdx(new Set(episodes.filter((e) => !e.locked && !e.account_locked && e.status !== 'completed').map((e) => e.vid_index)));
+      if (/^\d{6,30}$/.test(String(item.series_id)) && typeof window.electronAPI?.getPublicDetails === 'function') {
+        const targetId = String(item.series_id);
+        window.electronAPI.getPublicDetails(item.series_id).then((pub) => {
+          if (request !== detailRequest.current || !pub?.success) return;
+          setDetail(prev => (prev && String(prev.series_id) === targetId ? mergeSeriesMetrics(prev, pub) : prev));
+          const patchList = (list) => {
+            let changed = false;
+            const next = list.map((row) => {
+              if (String(row?.series_id) !== targetId) return row;
+              const updated = patchCardPublicMetrics(row, pub);
+              if (updated !== row) changed = true;
+              return updated;
+            });
+            return changed ? next : list;
+          };
+          setResults(prev => patchList(prev));
+          for (const [cacheKey, entry] of pageCache.entries()) {
+            if (!Array.isArray(entry?.results)) continue;
+            const patched = patchList(entry.results);
+            if (patched !== entry.results) pageCache.set(cacheKey, { ...entry, results: patched });
+          }
+          for (const [queryKey, entry] of discoveryPages.entries()) {
+            if (!Array.isArray(entry?.results)) continue;
+            const patched = patchList(entry.results);
+            if (patched !== entry.results) discoveryPages.set(queryKey, { ...entry, results: patched });
+          }
+        }).catch(() => {});
+      }
     } catch (e) {
       if (request === detailRequest.current) showToast('打开失败: ' + e.message, 'error');
     } finally {
@@ -637,6 +704,33 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
     return out.sort((a, b) => a - b);
   }, [totalPages, displayedPage]);
 
+  useEffect(() => {
+    if (!active || browseMode !== 'catalog' || randomMode || typeof window === 'undefined') return undefined;
+    const node = gridRef.current;
+    if (!node) return undefined;
+    const measure = () => {
+      const width = node.clientWidth || node.getBoundingClientRect?.().width || 0;
+      const gap = width && window.innerWidth <= 960 ? 16 : 20;
+      const scale = posterScaleForSize(document.documentElement?.getAttribute?.('data-poster-size'));
+      setNaturalCols(computeNaturalBrowseColumns(width, window.innerWidth, scale, gap));
+    };
+    measure();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    ro?.observe(node);
+    const mo = typeof MutationObserver === 'function' && document.documentElement
+      ? new MutationObserver(measure)
+      : null;
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-poster-size'] });
+    window.addEventListener?.('resize', measure);
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener?.('resize', measure);
+    };
+  }, [active, browseMode, randomMode, loading, visibleResults.length]);
+
+  const balancedCols = chooseBalancedBrowseColumns(naturalCols, visibleResults.length);
+
   const completionControl = <div className="browse-completion-filter">
     <label htmlFor="browse-completion">{t("剧集状态")}</label>
     <select id="browse-completion" className="input-field" value={completion}
@@ -684,6 +778,7 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
           tabRequest={searchTabRequest}
           onTabChange={next => setBrowseMode(next)}
           onNavigate={onNavigate}
+          accountLibrary={accountLibrary}
         />
       ) : <>
       {!randomMode && refreshNotice && <p className="browse-source-note" role="status">{t(refreshNotice)}</p>}
@@ -779,9 +874,19 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                 sourceLabel={t(mediaSourceLabel(source, mediaSources))}
               />
             )}
-            <div className="browse-grid">
+            <div
+              className="browse-grid"
+              ref={gridRef}
+              style={balancedCols ? { gridTemplateColumns: `repeat(${balancedCols}, minmax(0, 1fr))` } : undefined}
+            >
             {visibleResults.map((item) => {
               const dl = downloadedMap[String(item.series_id)];
+              const heatText = formatHeatText(item);
+              const playText = formatPlayCountText(item.play_count);
+              const ratingText = formatRatingText(item.rating);
+              const favText = formatFavoriteText(item.favorite_count);
+              const coverMetric = heatText || playText;
+              const showPlayInMeta = Boolean(playText && heatText);
               return (
                 <div className="browse-card-item" key={item.series_id}>
                 <button
@@ -797,8 +902,11 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                     ) : (
                       <div className="cover-placeholder"><Film size={22} /></div>
                     )}
+                    {coverMetric && (
+                      <span className="browse-cover-metric">{heatText ? `🔥 ${translateMetric(coverMetric)}` : translateMetric(coverMetric)}</span>
+                    )}
                     {(item.episode_label || item.episode_count > 0) && (
-                      <span className="browse-ep-badge">{t(item.episode_label || `${item.episode_count} 集`)}</span>
+                      <span className="browse-ep-badge">{t(item.episode_label || formatEpisodeText(item))}</span>
                     )}
                     {dl && dl.completed > 0 && (
                       <span className="browse-dl-badge">
@@ -814,11 +922,17 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                   <div className="browse-card-title">{item.series_title}</div>
                   {item.completion_status === 'completed' && <div className="browse-completion-label">{t("已完结")}</div>}
                   {item.completion_status === 'ongoing' && <div className="browse-completion-label">{t("更新中")}</div>}
-                  {item.heat && <div className="browse-card-heat">{t(item.heat)}</div>}
+                  {(ratingText || favText || showPlayInMeta) && (
+                    <div className="browse-card-metrics">
+                      {ratingText && <span className="browse-metric-rating" title={t("评分")}>★ {translateMetric(ratingText)}</span>}
+                      {favText && <span className="browse-metric-item" title={t("收藏")}>{translateMetric(favText)}</span>}
+                      {showPlayInMeta && <span className="browse-metric-item" title={t("播放")}>{translateMetric(playText)}</span>}
+                    </div>
+                  )}
                   {item.tags && item.tags.length > 0 && (
                     <div className="browse-card-tags">
-                      {item.tags.slice(0, 2).map((t) => (
-                        <span key={t} className="browse-tag">{t}</span>
+                      {item.tags.slice(0, 2).map((tag) => (
+                        <span key={tag} className="browse-tag">{translateMetric(tag)}</span>
                       ))}
                     </div>
                   )}
@@ -891,6 +1005,31 @@ function Browse({ onNavigate, active = true, searchRequest = null }) {
                         {detail.completion_status === 'completed' && <span className="browse-drawer-status">{t("已完结")}</span>}
                         {detail.completion_status === 'ongoing' && <span className="browse-drawer-status">{t("更新中")}</span>}
                       </div>
+                      {(formatRatingText(detail.rating) || formatHeatText(detail) || formatFavoriteText(detail.favorite_count) || formatPlayCountText(detail.play_count)) && (
+                        <div className="series-metrics-bar">
+                          {formatRatingText(detail.rating) && (
+                            <span className="series-metric-rating">
+                              <strong>★ {translateMetric(formatRatingText(detail.rating))}</strong>
+                              {formatRatingCountText(detail.rating_count) && <small>{translateMetric(formatRatingCountText(detail.rating_count))}</small>}
+                            </span>
+                          )}
+                          {formatHeatText(detail) && <span className="series-metric-item series-metric-heat">🔥 {translateMetric(formatHeatText(detail))}</span>}
+                          {formatFavoriteText(detail.favorite_count) && <span className="series-metric-item">{translateMetric(formatFavoriteText(detail.favorite_count))}</span>}
+                          {formatPlayCountText(detail.play_count) && <span className="series-metric-item">{translateMetric(formatPlayCountText(detail.play_count))}</span>}
+                        </div>
+                      )}
+                      <SeriesQuickActions
+                        seriesId={detail.series_id}
+                        title={detail.series_title}
+                        cover={detail.cover}
+                        upcoming={detail.upcoming === true || detail.total === 0 || !detail.episodes?.length}
+                        showLocalFavorite
+                        showAccountFollow
+                        showAccountReserve={detail.upcoming === true || detail.total === 0 || !detail.episodes?.length}
+                        accountLibrary={accountLibrary}
+                        className="browse-drawer-quick-actions"
+                        onFeedback={(text, type) => showToast(text, type)}
+                      />
                       {detail.tags && detail.tags.length > 0 && (
                         <div className="browse-drawer-tags">
                           {detail.tags.slice(0, 4).map((tag) => (

@@ -3362,6 +3362,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     );
   }
 
+  const idPrefix = immersive ? 'immersive-player' : 'player';
+  const playbackOptionsId = `${idPrefix}-playback-options`;
+  const managementId = `${idPrefix}-management`;
+  const decoderHelpId = `${idPrefix}-decoder-help`;
+
   const qualityControls = <div className="player-online-quality-row" hidden={actionsHidden}>
     {!immersive && <div className={`episode-group-tools${groupSize ? ' is-active' : ''}`}>
       <div className="episode-group-row">
@@ -3408,7 +3413,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     <label className="player-download-quality player-decoder-control">
       <span>{t("解码方式")}</span>
       <select className="input-field" aria-label={t("解码方式")} value={fastConversion ? 'hardware' : softwareDecode ? 'software' : 'auto'}
-        aria-describedby="player-decoder-help" disabled={qualityLoading || playbackSettingSaving}
+        aria-describedby={decoderHelpId} disabled={qualityLoading || playbackSettingSaving}
         title={t("软件解码使用CPU直接播放H.264/H.265，无需等待整集转码；流畅度取决于CPU性能。")}
         onChange={event => changeDecoder(event.target.value)}>
         <option value="auto">{t("自动（系统解码）")}</option>
@@ -3416,7 +3421,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
         <option value="hardware">{t("高性能显卡快速解码（老电脑请勿使用）")}</option>
       </select>
     </label>
-    <p id="player-decoder-help" className="player-download-quality-hint">
+    <p id={decoderHelpId} className="player-download-quality-hint">
       {group && (movieClip || cacheNext) && <strong>{movieClip ? t('连续音画 · {0}–{1} 集　', [movie.parts[0].index, movie.parts.at(-1).index]) : movieNotice ? t(movieNotice) + '　' : ''}</strong>}
       {group && cacheNext && groupProgress && <strong>{groupProgress}{'　'}</strong>}
       {t("优先使用显卡加速格式转换，ByteVC2仍由CPU解码；不支持时提示并回退。")}
@@ -3465,7 +3470,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   </>;
   const downloadTools = (
     <div className={`player-management${portrait ? ' desktop-popover player-download-popover' : ''}`}
-      id="player-management" ref={downloadToolsRef} hidden={actionsHidden} popover={portrait ? 'auto' : undefined}>
+      id={managementId} ref={downloadToolsRef} hidden={actionsHidden} popover={portrait ? 'auto' : undefined}>
         <h3 id="player-download-heading">{t("下载清晰度")}</h3>
         <div className="player-management-actions">
             <select className="input-field" aria-labelledby="player-download-heading" value={downloadQuality} disabled={qualityLoading}
@@ -3702,9 +3707,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
             >{t("切换剧集")}<span className="series-count">{t(seriesList.length)}</span>
               <ChevronDown size={15} />
             </button>
-              <button className="btn btn-outline player-download-jump" aria-controls="player-management"
+              <button className="btn btn-outline player-download-jump" aria-controls={managementId}
                 data-player-menu
-                popovertarget={portrait ? 'player-management' : undefined}
+                popovertarget={portrait ? managementId : undefined}
                 onClick={() => {
                   if (portrait) return;
                   requestAnimationFrame(() => downloadToolsRef.current?.scrollIntoView({
@@ -3713,10 +3718,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                 }}><Download size={15} />{t("下载工具")}</button>
             </div>
             <>
-              <button className="btn btn-outline" type="button" popovertarget="player-playback-options" data-player-menu>
+              <button className="btn btn-outline" type="button" popovertarget={playbackOptionsId} data-player-menu>
                 {t("播放设置")}<ChevronDown size={15} />
               </button>
-              <section ref={playbackOptionsRef} id="player-playback-options" className="desktop-popover player-library-options" popover="auto" role="dialog" aria-label={t("播放设置")}>
+              <section ref={playbackOptionsRef} id={playbackOptionsId} className="desktop-popover player-library-options" popover="auto" role="dialog" aria-label={t("播放设置")}>
                 {qualityControls}
                 <div className="player-library-extra-actions">{playbackOptions}</div>
               </section>
