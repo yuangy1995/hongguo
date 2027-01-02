@@ -11,6 +11,7 @@ import { rankSearchResults, formatSearchRating, formatSearchHeat } from './searc
 import { formatFavoriteText, formatPlayCountText, formatEpisodeText } from './seriesMetrics.mjs';
 
 const { getLanguage, t, useLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
 const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : localizedMetric(value));
 
 const SEARCH_SAFETY_TIMEOUT_MS = 25000;
@@ -37,15 +38,34 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
   const { sources: mediaSources, revision: sourceRevision, loading: sourcesLoading, error: sourcesError } = useMediaSources();
   const requestVersion = useRef(0);
   const pendingSearch = useRef(null);
+  const progressiveSearchRef = useRef(null);
   const suggestVersion = useRef(0);
   const suggestTimer = useRef(null);
   const [onlineSuggestions, setOnlineSuggestions] = useState([]);
   useEffect(() => () => {
     requestVersion.current++;
     metricsVersion.current++;
+    progressiveSearchRef.current = null;
     suggestVersion.current++;
     clearTimeout(suggestTimer.current);
     cancelMore();
+  }, []);
+  useEffect(() => {
+    if (!active) return undefined;
+    window.electronAPI?.prewarmNewDramas?.().catch?.(() => {});
+    return undefined;
+  }, [active]);
+  useEffect(() => {
+    if (!window.electronAPI?.onSearchSeriesUpdate) return undefined;
+    const off = window.electronAPI.onSearchSeriesUpdate((payload) => {
+      const ctx = progressiveSearchRef.current;
+      if (!ctx || !payload?.success || payload.requestId !== ctx.request || ctx.request !== requestVersion.current) return;
+      const idx = ctx.sources.indexOf(payload.source || 'hongguo');
+      if (idx < 0 || ctx.settled[idx]) return;
+      ctx.preliminary[idx] = { status: 'fulfilled', value: payload };
+      ctx.publishPartial();
+    });
+    return () => { off?.(); };
   }, []);
   const [keyword, setKeyword] = useState('');
   const [history, setHistory] = useState(readSearchHistory);
@@ -103,6 +123,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       clearTimeout(suggestTimer.current);
       setOnlineSuggestions([]);
       pendingSearch.current = null;
+      progressiveSearchRef.current = null;
       setPickingId('');
       setLoading(false);
       cancelMore(); setMoreLoading(false); setMoreError('');
@@ -285,11 +306,12 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
     setSearchedKeyword(kw);
     const sources = source === 'all' ? mediaSources.map(item => item.id) : [source];
     const settled = new Array(sources.length);
+    const preliminary = new Array(sources.length);
     const publishPartial = () => {
       if (request !== requestVersion.current) return;
       const merged = [], nextMore = {};
       sources.forEach((searchSource, index) => {
-        const entry = settled[index];
+        const entry = settled[index] || preliminary[index];
         if (entry?.status !== 'fulfilled') return;
         merged.push(...(entry.value.results || []).map(item => ({ ...item, source: searchSource })));
         if (entry.value.channel && entry.value.channel !== 'dom' && entry.value.hasMore) {
@@ -297,10 +319,12 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
         }
       });
       if (merged.length) setResults(rankSearchResults(merged, kw));
-      if (sources.length === 1) setPageTitle(settled[0]?.value?.pageTitle || '');
+      if (sources.length === 1) setPageTitle((settled[0] || preliminary[0])?.value?.pageTitle || '');
       // Do not offer pagination until every source has settled; otherwise the button can shift under the user.
       if (sources.every((_, index) => settled[index])) setMore(nextMore);
     };
+    const supportsProgressive = typeof window.electronAPI?.onSearchSeriesUpdate === 'function';
+    progressiveSearchRef.current = supportsProgressive ? { request, sources, settled, preliminary, publishPartial } : null;
     const applyResponses = (timedOut) => {
       const merged = [], failures = [], warnings = [], nextMore = {};
       sources.forEach((searchSource, index) => {
@@ -340,12 +364,18 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       if (request !== requestVersion.current) return;
       requestVersion.current++;
       pendingSearch.current = null;
+      progressiveSearchRef.current = null;
       applyResponses(true);
       setLoading(false);
     }, SEARCH_SAFETY_TIMEOUT_MS);
     try {
       // 每个来源完成就记下来；总超时到达时仍能展示已完成来源的结果。
-      const responses = await Promise.allSettled(sources.map((searchSource, index) => window.electronAPI.searchSeries(kw, { source: searchSource })
+      const responses = await Promise.allSettled(sources.map((searchSource, index) => window.electronAPI.searchSeries(
+        kw,
+        supportsProgressive && searchSource === 'hongguo'
+          ? { source: searchSource, progressive: true, requestId: request }
+          : { source: searchSource },
+      )
         .then(res => {
           if (!res?.success) throw new Error(res?.error || '搜索失败，请重试');
           const entry = { status: 'fulfilled', value: res };
@@ -369,6 +399,7 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
       applyResponses(false);
     } finally {
       clearTimeout(safety);
+      if (progressiveSearchRef.current?.request === request) progressiveSearchRef.current = null;
       if (pendingSearch.current?.request === request) pendingSearch.current = null;
       if (request === requestVersion.current) setLoading(false);
     }
@@ -506,30 +537,30 @@ function SearchPanel({ onSelectSeries, onViewSeries, onSwitchToInput, active = t
         disabled={pickingId !== ''}
         className={`search-card ${pickingId === item.series_id ? 'picking' : ''}`}
         onClick={() => pickingId === '' && pick(item)}
-        title={`${t(onViewSeries ? '点击播放' : '点击查看并下载')}: ${item.series_title}`}
+        title={`${t(onViewSeries ? '点击播放' : '点击查看并下载')}: ${tc(item.series_title)}`}
       >
         <div className="search-cover">
           <div className="cover-placeholder">
             <Film size={22} />
           </div>
-          {item.cover && <img src={item.cover} alt={item.series_title} loading="lazy" decoding="async"
+          {item.cover && <img src={item.cover} alt={tc(item.series_title)} loading="lazy" decoding="async"
             onError={event => { event.currentTarget.hidden = true; }} />}
           {epText && <span className="search-ep-badge">{t(epText)}</span>}
         </div>
         <div className="search-card-body">
-          <div className="search-card-title">{item.series_title}</div>
+          <div className="search-card-title">{tc(item.series_title)}</div>
           {renderMetrics(item)}
           <div className="search-card-sub">
             {pickingId === item.series_id ? (
               <>
                 <RefreshCw size={13} className="spin" />{t(" 正在拉取分集…")}</>
             ) : (
-              <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.upcoming && <span className="badge-preview">{t(item.preview_badge || '预告')}</span>}{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{item.upcoming && item.schedule_text ? <span className="search-schedule-text">{t(item.schedule_text)}</span> : null}</>
+              <><span className="badge">{t(mediaSourceLabel(item.source, mediaSources))}</span>{item.upcoming && <span className="badge-preview">{t(item.preview_badge || '预告')}</span>}{item.new_release && <span className="badge-new">{t(item.released_today ? '今日上新' : 'App 新剧')}</span>}{item.upcoming && item.schedule_text ? <span className="search-schedule-text">{tc(t(item.schedule_text))}</span> : null}</>
             )}
           </div>
         </div>
       </button>
-      {onViewSeries && <button className="mobile-drama-details" disabled={pickingId !== ''} aria-label={t(`详情与下载：${item.series_title}`)} onClick={() => pick(item, true)}>{t("详情与下载")}</button>}
+      {onViewSeries && <button className="mobile-drama-details" disabled={pickingId !== ''} aria-label={t(`详情与下载：${tc(item.series_title)}`)} onClick={() => pick(item, true)}>{t("详情与下载")}</button>}
       </div>
       );
     })}

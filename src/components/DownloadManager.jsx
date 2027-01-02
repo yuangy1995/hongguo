@@ -1,9 +1,13 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import useDialogKeyboard from './useDialogKeyboard';
 import { RollingNumber, SoftVerticalSwitch, useSkin } from './SoftControls';
 import './DownloadManager.css';
-import { AlertCircle, Check, Clock, Download, Trash2, RefreshCw, X, Film, Square, Folder, Zap, CheckSquare, Play, Pause, Layers, ChevronDown } from './icons';
+import { AlertCircle, Check, Clock, Download, Trash2, RefreshCw, X, Film, Square, Folder, Zap, CheckSquare, Play, Pause, Layers, ChevronDown, Bell } from './icons';
+import * as downloadCompletionModel from './downloadCompletionModel.mjs';
+
+const { t, useLanguage, getLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
 
 const STATUS_TEXT = {
   pending: '等待中',
@@ -106,7 +110,13 @@ function CoverImage({ src, iconSize = 20, lazy = true }) {
   );
 }
 
-function DownloadManager({ onNavigate, active = true }) {
+function DownloadManager({
+  onNavigate,
+  active = true,
+  postDownloadAction,
+  onPostDownloadActionChange,
+  onPreviewCompletionChime,
+}) {
   useLanguage();
   const skin = useSkin();
   const [colorView, setColorView] = useState(true);
@@ -148,6 +158,24 @@ function DownloadManager({ onNavigate, active = true }) {
   const [batchMergeError, setBatchMergeError] = useState('');
   const [batchMergeState, setBatchMergeState] = useState(null);
   const [liveProgress, setLiveProgress] = useState({});
+  const [clearMergesAsk, setClearMergesAsk] = useState(false);
+  const [clearingMerges, setClearingMerges] = useState(false);
+  const [localPostAction, setLocalPostAction] = useState('none');
+  const currentPostAction = postDownloadAction ?? localPostAction;
+  const handlePostActionChange = (next) => {
+    const normalized = ['none', 'chime', 'quit', 'chime_quit'].includes(next) ? next : 'none';
+    if (typeof onPostDownloadActionChange === 'function') {
+      onPostDownloadActionChange(normalized);
+    } else {
+      setLocalPostAction(normalized);
+    }
+  };
+  const previewChime = () => {
+    const ok = typeof onPreviewCompletionChime === 'function'
+      ? onPreviewCompletionChime()
+      : Boolean(downloadCompletionModel.playDownloadCompletionChime?.());
+    showToast(ok === false ? '当前环境不支持音频提示音' : '已试听下载完成提示音');
+  };
   const toastTimerRef = useRef(null);
   const moreActionsRef = useRef(null);
   const usageNoticeRef = useRef(null);
@@ -1099,10 +1127,37 @@ function DownloadManager({ onNavigate, active = true }) {
     [selected, taskById]
   );
 
-  const dialogSelector = confirmAsk ? '[data-dm-dialog="delete"]' : batchMergeAsk ? '[data-dm-dialog="batch-merge"]' : mergeAsk ? '[data-dm-dialog="merge"]'
+  const activeMergeCount = useMemo(
+    () => mergeTasks.filter(m => ['running', 'queued', 'pending'].includes(String(m.status || '').toLowerCase())).length,
+    [mergeTasks],
+  );
+  const clearableMergeCount = mergeTasks.length - activeMergeCount;
+
+  const confirmClearMergeTasks = async () => {
+    if (clearingMerges || clearableMergeCount === 0 || !window.electronAPI?.clearMergeTasks) return;
+    setClearingMerges(true);
+    try {
+      const result = await window.electronAPI.clearMergeTasks();
+      if (!result?.success) throw new Error(result?.error || '清空合并记录失败，请重试');
+      setClearMergesAsk(false);
+      await loadMergeTasks();
+      const cleared = Number(result.cleared) || 0;
+      const remaining = Number(result.remaining) || 0;
+      showToast(remaining > 0
+        ? t('已清空 {0} 条合并记录（保留 {1} 个进行中任务，本地视频文件不受影响）', [cleared, remaining])
+        : t('已清空 {0} 条合并记录（本地视频文件已保留）', [cleared]));
+    } catch (error) {
+      showToast(error?.message || '清空合并记录失败，请重试', 'error');
+    } finally {
+      setClearingMerges(false);
+    }
+  };
+
+  const dialogSelector = confirmAsk ? '[data-dm-dialog="delete"]' : clearMergesAsk ? '[data-dm-dialog="clear-merges"]' : batchMergeAsk ? '[data-dm-dialog="batch-merge"]' : mergeAsk ? '[data-dm-dialog="merge"]'
     : statusModal ? '.dm-status-modal' : '.dm-series-modal';
-  useDialogKeyboard(active && !!(confirmAsk || mergeAsk || batchMergeAsk || statusModal || activeSeriesGroup), () => {
+  useDialogKeyboard(active && !!(confirmAsk || clearMergesAsk || mergeAsk || batchMergeAsk || statusModal || activeSeriesGroup), () => {
     if (confirmAsk) { setConfirmAsk(null); return; }
+    if (clearMergesAsk) { if (!clearingMerges) setClearMergesAsk(false); return; }
     if (batchMergeAsk) { closeBatchMergeDialog(); return; }
     if (mergeAsk) { closeMergeDialog(); return; }
     if (statusModal) { setStatusModal(null); return; }
@@ -1140,7 +1195,7 @@ function DownloadManager({ onNavigate, active = true }) {
           </div>
         )}
         <div className="dm-task-body">
-          <div className="dm-task-title">{episodeTitle || task.title || task.filename}</div>
+          <div className="dm-task-title">{tc(episodeTitle || task.title || task.filename)}</div>
           <div className="dm-task-meta">
             <span className={`status-tag status-${statusKey}`}>{t(statusLabel)}</span>
             {waitingRetry && <span className="dm-size">{t("自动重试 ")}{t(task.sourceRetries)}/{t(task.sourceRetryLimit || 3)} · {t(new Date(task.retryAt).toLocaleTimeString(getLanguage(), { hour12: false }))}{t(" 后排队")}</span>}
@@ -1210,6 +1265,38 @@ function DownloadManager({ onNavigate, active = true }) {
   ];
   if (retryingCount > 0) statusCounts.splice(1, 0, ['retry', '等待重试', retryingCount, Clock]);
 
+  const postActionHint = currentPostAction === 'chime'
+    ? t('仅当前会话生效：本批次下载全部完成且至少成功 1 项时播放提示音。')
+    : currentPostAction !== 'none'
+      ? t('仅当前会话生效：本批次下载全部完成后将先弹出 10 秒倒计时，可随时取消。')
+      : t('下载完成后操作');
+  const postDownloadControl = (
+    <div className={`dm-after-complete-inline${currentPostAction !== 'none' ? ' is-active' : ''}`} title={postActionHint}>
+      <label className="dm-after-complete-label" htmlFor="dm-post-download-action">
+        <Bell size={13} aria-hidden="true" />
+        <span>{t("下载完成后")}</span>
+      </label>
+      <select
+        id="dm-post-download-action"
+        className="input-field dm-after-complete-select"
+        aria-label={t("下载完成后操作")}
+        value={currentPostAction}
+        onChange={(event) => handlePostActionChange(event.target.value)}
+      >
+        <option value="none">{t("不执行操作")}</option>
+        <option value="chime">{t("铃声提醒")}</option>
+        <option value="quit">{t("关闭程序")}</option>
+        <option value="chime_quit">{t("铃声提醒并关闭程序")}</option>
+      </select>
+      {(currentPostAction === 'chime' || currentPostAction === 'chime_quit') && (
+        <button type="button" className="btn btn-outline btn-sm dm-after-complete-preview" onClick={previewChime}>
+          <Bell size={13} aria-hidden="true" />
+          {t("试听提示音")}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="dm-container">
       {skin === 'soft' ? (
@@ -1230,6 +1317,7 @@ function DownloadManager({ onNavigate, active = true }) {
                 </button>)}
             </div>
             <div className="dm-soft-overview-actions">
+              {postDownloadControl}
               <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
                 <AlertCircle size={15} />{t("下载说明")}
               </button>
@@ -1269,9 +1357,12 @@ function DownloadManager({ onNavigate, active = true }) {
                 <span>{t(label)}{' '}</span><strong>{t(count)}</strong>
               </button>)}
           </div>
-          <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
-            <AlertCircle size={15} />{t("下载说明")}
-          </button>
+          <div className="dm-header-actions">
+            {postDownloadControl}
+            <button type="button" className="btn btn-outline btn-sm" popovertarget="dm-usage-notice">
+              <AlertCircle size={15} />{t("下载说明")}
+            </button>
+          </div>
         </div>
       )}
 
@@ -1415,7 +1506,7 @@ function DownloadManager({ onNavigate, active = true }) {
             >
               {seriesList.map((s) => (
                 <option key={s.series_id} value={String(s.series_id)}>
-                  {s.series_title}
+                  {tc(s.series_title)}
                 </option>
               ))}
             </select>
@@ -1469,11 +1560,29 @@ function DownloadManager({ onNavigate, active = true }) {
       {/* 合并任务 */}
       {mergeTasks.length > 0 && (
         <div className="merge-list">
+          <div className="merge-list-header">
+            <span className="merge-list-title">
+              <Layers size={14} />
+              {t("合并记录（{0}）", [mergeTasks.length])}
+            </span>
+            {window.electronAPI?.clearMergeTasks && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm merge-clear-btn"
+                disabled={clearableMergeCount === 0 || clearingMerges}
+                title={t("一键移除全部已结束的合并历史记录；仅删记录，绝不删除本地视频文件")}
+                onClick={() => setClearMergesAsk(true)}
+              >
+                <Trash2 size={13} />
+                {t("清空合并记录")}
+              </button>
+            )}
+          </div>
           {mergeTasks.map((m) => (
             <div key={m.id} className={`merge-card merge-${m.status}`}>
               <Layers size={16} />
               <div className="merge-body">
-                <div className="merge-title">{t("合并《")}{m.seriesTitle}》· {m.done || 0}/{t(m.total)}{t(" 集")}</div>
+                <div className="merge-title">{t("合并《")}{tc(m.seriesTitle)}》· {m.done || 0}/{t(m.total)}{t(" 集")}</div>
                 <div className="merge-sub">
                   {m.status === 'running' && <>{t(m.stageText || '正在合并')}{t(m.method && m.method !== m.stageText ? ` · ${m.method}` : '')}</>}
                   {m.status === 'completed' && (
@@ -1648,7 +1757,7 @@ function DownloadManager({ onNavigate, active = true }) {
                     <CoverImage src={group.cover} iconSize={22} />
                   </div>
                   <div className="dm-series-info">
-                    <h3 className="dm-series-title" title={group.title}>{group.title}</h3>
+                    <h3 className="dm-series-title" title={tc(group.title)}>{tc(group.title)}</h3>
                     <div className="dm-series-sub">
                       <span>{t("共 {0} 集任务", [group.tasks.length])}</span>
                       {group.totalBytes > 0 && <span className="dm-size"> · {t(fmtBytes(group.totalBytes))}</span>}
@@ -1770,14 +1879,14 @@ function DownloadManager({ onNavigate, active = true }) {
       {/* 剧集分集状态弹窗 */}
       {activeSeriesGroup && (
         <div className="dm-modal-mask" onClick={closeSeriesModal}>
-          <div className="dm-modal dm-series-modal" role="dialog" aria-modal="true" aria-label={activeSeriesGroup.title} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+          <div className="dm-modal dm-series-modal" role="dialog" aria-modal="true" aria-label={tc(activeSeriesGroup.title)} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
             <div className="dm-modal-head">
               <div className="dm-series-modal-header">
                 <div className="dm-series-modal-cover">
                   <CoverImage src={(seriesDetail?.key === activeSeriesGroup.key && seriesDetail.cover) || activeSeriesGroup.cover} iconSize={20} lazy={false} />
                 </div>
                 <div className="dm-series-modal-meta">
-                  <h3>{activeSeriesGroup.title}</h3>
+                  <h3>{tc(activeSeriesGroup.title)}</h3>
                   <p>
                     {t("共 {0} 集", [seriesModalCounts.all])}
                     {` · ${t("已下载")} ${seriesModalCounts.completed}`}
@@ -2082,6 +2191,31 @@ function DownloadManager({ onNavigate, active = true }) {
               <button className="btn btn-outline" onClick={() => closeBatchMergeDialog()} disabled={merging}>{t("取消")}</button>
               <button className="btn btn-outline" onClick={() => doBatchMerge(true)} disabled={merging || batchMergeIds.size === 0}>{t("兼容合并（H.264）")}</button>
               <button className="btn btn-primary" onClick={() => doBatchMerge(false)} disabled={merging || batchMergeIds.size === 0}>{t("智能快速合并")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 清空合并记录二次确认 */}
+      {clearMergesAsk && (
+        <div className="player-confirm-mask" onClick={() => { if (!clearingMerges) setClearMergesAsk(false); }}>
+          <div className="player-confirm" data-dm-dialog="clear-merges" role="dialog" aria-modal="true" aria-label={t('清空合并记录')} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+            <div className="player-confirm-title">
+              <Trash2 size={17} />
+              {t("清空合并记录")}
+            </div>
+            <div className="player-confirm-msg">
+              <p>{t("将一键移除 {0} 条已结束（已完成 / 已失败 / 已取消）的合并历史记录。", [clearableMergeCount])}</p>
+              <p className="dm-confirm-hint">{t("仅清理合并历史记录，不会删除磁盘上已合并生成的本地视频文件。")}</p>
+              {activeMergeCount > 0 && (
+                <p className="dm-confirm-hint">{t("当前有 {0} 个进行中或排队中的合并任务，将被完整保留且不会中断。", [activeMergeCount])}</p>
+              )}
+            </div>
+            <div className="player-confirm-foot">
+              <button type="button" className="btn btn-outline" disabled={clearingMerges} onClick={() => setClearMergesAsk(false)}>{t("取消")}</button>
+              <button type="button" className="btn btn-primary" disabled={clearingMerges || clearableMergeCount === 0} onClick={confirmClearMergeTasks}>
+                {t(clearingMerges ? '正在清空…' : '确认清空记录')}
+              </button>
             </div>
           </div>
         </div>

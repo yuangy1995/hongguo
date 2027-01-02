@@ -1,7 +1,10 @@
-import { t, useLanguage, getLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { readLocalLibrary, saveLocalSeries, subscribeLocalLibrary, publicDateKey } from '../localLibrary';
 import './CommunityPanel.css';
+
+const { t, useLanguage, getLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
 
 const count = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value.toLocaleString(getLanguage()) : '暂无数据';
 const reviewDate = value => {
@@ -391,7 +394,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, acco
                 : <strong>{authorName}</strong>}
               <span>{t(reviewDate(review.created_at))}</span>
             </div>
-            <p>{review.content}</p>
+            <p>{tc(review.content)}</p>
             <div className="community-review-foot">
               {review.rating != null && <span>{t("评分 ")}{t(count(review.rating))}</span>}
               {review.likes != null && <span>{t("公开点赞 ")}{t(count(likesCount))}</span>}
@@ -419,7 +422,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, acco
         <div className="community-creator-head">
           <div>
             <strong>{creatorModal.profile?.name || creatorModal.name}</strong>
-            {creatorModal.profile?.bio && <p>{creatorModal.profile.bio}</p>}
+            {creatorModal.profile?.bio && <p>{tc(creatorModal.profile.bio)}</p>}
           </div>
           <div className="community-creator-actions">
             {creatorModal.profile && window.electronAPI?.setFollowCreator && (
@@ -441,7 +444,7 @@ export default function CommunityPanel({ seriesId, episodeId, title, cover, acco
         {creatorModal.works.length > 0 && <div className="community-creator-works">
           <h4>{t("相关作品")}</h4>
           <ul>{creatorModal.works.map(work => <li key={work.series_id}>
-            <span>{work.series_title}</span>
+            <span>{tc(work.series_title)}</span>
             <button type="button" className="btn btn-outline btn-sm" onClick={async () => {
               setCreatorModal(null);
               try {

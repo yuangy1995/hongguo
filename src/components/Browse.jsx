@@ -25,6 +25,7 @@ import HongguoDownload from './HongguoDownload';
 import NewDramas from './NewDramas';
 
 const { t, useLanguage } = i18n;
+const tc = text => (typeof i18n.tc === 'function' ? i18n.tc(text) : text);
 const translateMetric = text => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(text) : t(text));
 
 const PAGE_CACHE_TTL_MS = 60_000;
@@ -82,7 +83,7 @@ function ContinueWatching({ active }) {
     </span>
     <div className="browse-continue-copy">
       <span>{t("继续观看")}</span>
-      <strong>{record.series_title}</strong>
+      <strong>{tc(record.series_title)}</strong>
       <small>{t("第 {0} 集", [record.vid_index])}{record.total > 0 && t(" / 共 {0} 集", [record.total])} · {position}</small>
     </div>
     <button className="btn btn-primary" disabled={opening || !active} onClick={async () => {
@@ -918,12 +919,12 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
                   type="button"
                   className="browse-card"
                   onClick={() => openSeries(item)}
-                  title={item.series_title}
+                  title={tc(item.series_title)}
                 >
                   <div className="browse-cover">
                     {item.rank > 0 && <span className="browse-rank-badge">{t("榜单第 {0} 名", [item.rank])}</span>}
                     {item.cover ? (
-                      <img src={item.cover} alt={item.series_title} loading="lazy" decoding="async" />
+                      <img src={item.cover} alt={tc(item.series_title)} loading="lazy" decoding="async" />
                     ) : (
                       <div className="cover-placeholder"><Film size={22} /></div>
                     )}
@@ -944,7 +945,7 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
                       </span>
                     </div>
                   </div>
-                  <div className="browse-card-title">{item.series_title}</div>
+                  <div className="browse-card-title">{tc(item.series_title)}</div>
                   {item.completion_status === 'completed' && <div className="browse-completion-label">{t("已完结")}</div>}
                   {item.completion_status === 'ongoing' && <div className="browse-completion-label">{t("更新中")}</div>}
                   {(ratingText || favText || showPlayInMeta) && (
@@ -1003,14 +1004,14 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
               {detail ? (
                 <div className="browse-drawer-title" id="browse-drawer-label">
                   <Film size={18} />
-                  <span>{`《${detail.series_title}》`}</span>
+                  <span>{`《${tc(detail.series_title)}》`}</span>
                 </div>
               ) : <>
                 <div className="browse-loading-cover" aria-hidden="true">
                   {pendingDetail.cover ? <img src={pendingDetail.cover} alt="" /> : <Film size={20} />}
                 </div>
                 <div className="browse-loading-copy">
-                  <strong id="browse-drawer-label">{pendingDetail.series_title || t("剧集详情")}</strong>
+                  <strong id="browse-drawer-label">{tc(pendingDetail.series_title) || t("剧集详情")}</strong>
                   <p role="status"><RefreshCw size={14} className="spin" aria-hidden="true" />{t("正在加载分集…")}</p>
                 </div>
               </>}
@@ -1058,11 +1059,11 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
                       {detail.tags && detail.tags.length > 0 && (
                         <div className="browse-drawer-tags">
                           {detail.tags.slice(0, 4).map((tag) => (
-                            <span key={tag} className="browse-drawer-tag">{tag}</span>
+                            <span key={tag} className="browse-drawer-tag">{translateMetric(tag)}</span>
                           ))}
                         </div>
                       )}
-                      {detail.description && <p className="browse-drawer-desc" title={detail.description}>{detail.description}</p>}
+                      {detail.description && <p className="browse-drawer-desc" title={tc(detail.description)}>{tc(detail.description)}</p>}
                       {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                         <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
                       )}
@@ -1087,7 +1088,7 @@ function Browse({ onNavigate, active = true, searchRequest = null, accountLibrar
                         key={ep.vid_index}
                         className={`ep-chip ep-${ep.status} ${selectedIdx.has(ep.vid_index) ? 'ep-picked' : ''}`}
                         onClick={() => toggleIdx(ep.vid_index)}
-                        title={(ep.locked ? t('需在来源平台解锁') : ep.title || t(`第 ${ep.vid_index} 集`))}
+                        title={(ep.locked ? t('需在来源平台解锁') : tc(ep.title) || t(`第 ${ep.vid_index} 集`))}
                       >
                         <span className="ep-num">{t(ep.vid_index)}</span>{ep.locked && <span className="ep-lock-label">{t("锁定")}</span>}
                         {ep.status === 'completed' && <Check size={11} className="ep-badge" />}

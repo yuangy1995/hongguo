@@ -7,6 +7,10 @@ import { RollingNumber } from './SoftControls';
 import { formatRatingText, formatHeatText, formatFavoriteText, formatPlayCountText } from './seriesMetrics.mjs';
 
 const { t, useLanguage, getLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
+const matchesDramaQuery = (text, query) => (typeof i18n.matchesDramaQuery === 'function'
+  ? i18n.matchesDramaQuery(text, query)
+  : (!String(query || '').trim() || String(text || '').toLowerCase().includes(String(query || '').trim().toLowerCase())));
 const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : t(value));
 
 // 基于 useRef 的轻量记忆化，兼容未注入 useMemo 的精简测试运行时
@@ -115,12 +119,12 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
   const completedCount = useRefMemo(() => listedRows.filter(row => row.completed === true).length, [listedRows]);
   const pendingCount = useRefMemo(() => listedRows.filter(isPendingRow).length, [listedRows, groupById, listedHeadIds, suggestionsByGroup]);
   const visibleRows = useRefMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
+    const normalizedQuery = query.trim();
     return listedGroups.map(items => items
       .filter(row => {
         const matchesFilter = filter === 'all'
           || (filter === 'pending' ? isPendingRow(row) : (row.completed === true) === (filter === 'completed'));
-        return matchesFilter && (!normalizedQuery || String(row.series_title || '').toLowerCase().includes(normalizedQuery));
+        return matchesFilter && (!normalizedQuery || matchesDramaQuery(row.series_title, normalizedQuery));
       })
       .sort((a, b) => b.updatedAt - a.updatedAt))
       .filter(items => items.length).sort((a, b) => b[0].updatedAt - a[0].updatedAt).flat();
@@ -454,7 +458,7 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
     {error && <div className="history-error" role="alert"><span>{t(error)}</span><button className="btn btn-outline btn-sm" onClick={load}>{t("重新加载")}</button></div>}
     {notice && <div className={`dm-toast dm-toast-${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'} onClick={() => showNotice('')}>{t(notice.text)}</div>}
     {accountSignedIn && syncError && <p className="history-hint" role="status">{t("账号进度同步未完成，将稍后重试。")}</p>}
-    {checking && progress?.total > 0 && <p className="history-hint" role="status">{t("正在检查 ")}{t((progress.checked || 0) + (progress.failed || 0) + (progress.skipped || 0))} / {t(progress.total)}{t(progress.current ? `：${progress.current}` : '')}
+    {checking && progress?.total > 0 && <p className="history-hint" role="status">{t("正在检查 ")}{t((progress.checked || 0) + (progress.failed || 0) + (progress.skipped || 0))} / {t(progress.total)}{progress.current ? `：${tc(progress.current)}` : ''}
     </p>}
     {t(loading ? <p role="status">{t("正在读取观看记录…")}</p> : !rows.length ? <div className="history-empty">
       <Clock size={30} /><h2>{t("还没有观看记录")}</h2>
@@ -497,7 +501,7 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
           : t('继续观看 {0}', [row.series_title])}>
         {row.cover && !failedCovers[row.series_id] ? <img className="history-cover" src={row.cover} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedCovers(prev => prev[row.series_id] ? prev : { ...prev, [row.series_id]: true })} /> : <span className="history-cover history-cover-empty"><Play size={20} /></span>}
         <span className="history-copy">
-          <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{row.series_title}</span>
+          <span className="history-name">{hasUpdates && <span className="history-dot" role="img" aria-label={t("有更新")} />}{tc(row.series_title)}</span>
           <span className="history-progress">{row.vid_index > 0 && <>{t("看到第 ")}{t(row.vid_index)}{row.total > 0 && <>{t(" 集 / 共 ")}{t(row.total)}</>}{t(" 集 · ")}</>}{t(Math.floor((row.currentTime || 0) / 60))}:{t(String(Math.floor((row.currentTime || 0) % 60)).padStart(2, '0'))}</span>
           {(formatRatingText(row.rating) || formatHeatText(row) || formatFavoriteText(row.favorite_count) || formatPlayCountText(row.play_count)) && (
             <span className="history-time">{[
@@ -569,7 +573,7 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
                 return <div key={season.series_id} className="player-season-unavailable" aria-current={selected ? 'true' : undefined}>
                   <div className="player-season-copy">
                     <span className="player-season-name">
-                      {season.series_title}
+                      {tc(season.series_title)}
                       <small>{t(season.upcoming ? '待上线' : '暂不可播放')}{reserved && <> · <span className="player-season-reserved">{t('已预约')}</span></>}</small>
                     </span>
                   </div>
@@ -584,7 +588,7 @@ export default function WatchHistory({ active = true, embedded = false, topTabs 
                   if (existing) void resume(existing);
                   else void resume(row, season, false);
                 }}>
-                {season.series_title}
+                {tc(season.series_title)}
               </button>;
             })}</div>
             : seasons.currentStatus !== 'suspected_delisted' && <p role="status">{t('暂未找到其他季。')}</p>)}

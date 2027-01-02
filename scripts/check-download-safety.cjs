@@ -1583,6 +1583,7 @@ async function crashedTemporary(overrides = {}) {
     orphan.directoryIdentity = {
       ...dirId2,
       device: fs.statSync(h2.dir).dev + 1,
+      ...(dirId2.fsId ? { fsId: 'uuid:foreign-unmounted-volume' } : {}),
       ...(process.platform === 'darwin' ? { parentIno: (dirId2.parentIno || 0) + 1 } : {}),
     };
     h2.set('downloadTasks', [orphan]);

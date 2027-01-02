@@ -9,6 +9,16 @@ function isWatched(record) {
     && Number.isFinite(record.updatedAt) && Number.isInteger(record.vid_index) && record.vid_index > 0;
 }
 
+function isUpcomingSequelCandidate(candidate) {
+  if (!candidate || typeof candidate !== 'object') return false;
+  if (candidate.upcoming === true || candidate.online === false) return true;
+  if (String(candidate.content_type || '') === '1007') return true;
+  const epCount = candidate.episode_count !== undefined ? Number(candidate.episode_count)
+    : candidate.total !== undefined ? Number(candidate.total) : NaN;
+  if (Number.isFinite(epCount) && epCount === 0 && (candidate.schedule_text || candidate.preview_badge)) return true;
+  return false;
+}
+
 function listHistory(series, playback) {
   const watched = series.filter(item => isWatched(playback[item.series_id]));
   const latestByFamily = new Map();
@@ -312,4 +322,5 @@ module.exports = {
   applyOfficialSeasons,
   officialSeasonCandidates,
   acknowledge,
+  isUpcomingSequelCandidate,
 };

@@ -790,7 +790,9 @@
 .layout-portrait .player-episode-panel { display: block; }
 .layout-portrait .player-episode-panel .player-tips { display: none; }
 .layout-portrait .player-now-sub, .layout-portrait .player-now-status { display: none; }
-.player-stage.player-window-fill { position: fixed; inset: 48px 0 0; width: 100%; height: calc(100% - 48px); max-height: none; aspect-ratio: auto; margin: 0; z-index: 50; border-radius: 0; background: #000; }
+.player-stage.player-window-fill { position: fixed; inset: 0; width: 100%; height: 100%; max-height: none; aspect-ratio: auto; margin: 0; z-index: 50; border-radius: 0; background: #000; }
+.layout-portrait .player-stage.player-window-fill { inset: 48px 0 0; height: calc(100% - 48px); z-index: 15; }
+.platform-mac:not(.layout-portrait) .player-stage.player-window-fill:not(:fullscreen)::before { content: ""; position: absolute; z-index: 5; inset: 0 0 auto; height: 20px; -webkit-app-region: drag; }
 
 /* 关灯模式：暗幕不拦截滚动与选集交互，顶栏开灯按钮与视频舞台浮于暗幕之上 */
 .player-lights-layer {
@@ -1042,9 +1044,9 @@
 .player-online-quality-row .player-decoder-control { min-width: 0; max-width: 100%; }
 .player-decoder-control .input-field { min-width: 0; }
 .layout-landscape .player-online-quality-row { margin-block: 12px 24px; }
-.player-header .player-header-right { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; }
+.player-header .player-header-right { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; grid-auto-rows: 1fr; align-items: stretch; }
 .player-header-right .player-series-actions { display: contents; }
-.player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 12px; gap: 7px; justify-content: center; white-space: normal; }
+.player-header .player-header-right .btn { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 12px; line-height: 1.35; gap: 7px; justify-content: center; text-align: center; white-space: normal; overflow-wrap: break-word; }
 .player-header-right .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .player-header-right .series-count { font-size: inherit; min-width: 0; padding: 0 .35em; }
 .player-next-season-banner {

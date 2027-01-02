@@ -622,19 +622,24 @@ test('AI API key falls back to local encryption on darwin when safeStorage is un
   assert.equal(store.getAiConfig({ includeSecret: true }).api_key, 'sk-darwin-fallback-123');
   assert.equal(store.getAiConfig().api_key_warning, undefined);
 
-  // Legacy safeStorage ciphertext that fails decryption stays preserved until replaced
+  // Legacy safeStorage ciphertext stays lazy at startup (no Keychain prompt) and reports warning on demand
   const doc = JSON.parse(fs.readFileSync(f.file, 'utf8'));
   doc.aiConfig.ai_api_key_ciphertext = Buffer.from('stale-keychain-blob').toString('base64');
   fs.writeFileSync(f.file, JSON.stringify(doc));
+  let decryptAttempts = 0;
   store.init(f.file, {
     safeStorage: {
       isEncryptionAvailable: () => true,
-      decryptString: () => { throw new Error('ad-hoc cdhash changed'); },
+      decryptString: () => { decryptAttempts += 1; throw new Error('ad-hoc cdhash changed'); },
     },
     localAiSecret: true,
     platform: 'darwin',
   });
+  assert.equal(decryptAttempts, 0);
   assert.equal(store.getAiConfig().api_key_set, true);
+  assert.equal(decryptAttempts, 0);
+  assert.equal(store.getAiConfig({ includeSecret: true }).api_key, '');
+  assert.equal(decryptAttempts, 1);
   assert.match(store.getAiConfig().api_key_warning || '', /无法解密/);
   store.saveAiConfig({ api_key: 'sk-reentered-after-update' });
   assert.equal(store.getAiConfig().api_key_warning, undefined);

@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
-const { signedAccountRequest, requestJson } = require('./app-source');
+const { signedAccountRequest, extractCookieStoreRegion, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { writeJsonAtomic } = require('./atomic-json');
 const { chooseAccountProgress, isSameAccountProgress, accountProgressBodies, verifyAccountProgressWrite } = require('./account-progress-sync');
@@ -580,9 +580,13 @@ function createAccountService({
       host: options.host,
       extraHeaders: options.extraHeaders,
       gzip: options.gzip,
+      storeRegion: extractCookieStoreRegion(targetCredentials.cookie),
     });
-    const deadline = Date.now() + 12000;
-    const timeout = AbortSignal.timeout(12000);
+    const remaining = Number.isFinite(options.deadline) ? Math.min(12000, options.deadline - now()) : 12000;
+    if (remaining <= 0) throw Object.assign(new Error('红果账号请求超时，请稍后重试'), { code: 'ETIMEDOUT' });
+    const deadline = Date.now() + remaining;
+    const timeout = AbortSignal.timeout(remaining);
+    const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
     return accountRequest(signed.url, {
       method: signed.body ? 'POST' : 'GET',
       ...(signed.body ? { data: signed.body } : {}),
@@ -592,7 +596,7 @@ function createAccountService({
         ...(targetCredentials.token ? { 'x-tt-token': targetCredentials.token } : {}),
       },
       preserveLargeIntegerFields: options.preserveLargeIntegerFields || ID_FIELDS,
-    }, deadline, timeout);
+    }, deadline, signal);
   }
 
   async function verifyAppSession(targetCredentials) {
@@ -1430,6 +1434,24 @@ function createAccountService({
       });
       assertOkCode(raw, following !== false ? '关注失败' : '取消关注失败');
       return { success: true, following: following !== false };
+    },
+
+    async readSignedJson(apiPath, params = {}, options = {}) {
+      const allowed = new Set([
+        '/reading/bookapi/bookmall/cell/change/v',
+        '/reading/bookapi/search/suggest/v',
+        '/reading/bookapi/multi-detail/v1/',
+      ]);
+      if (!allowed.has(apiPath)) return null;
+      await ensureRestored();
+      const current = credentials;
+      if (!current || !profile) return null;
+      return accountExtrasJson(current, apiPath, params, {
+        host: options?.host || 'api5-normal-lq.fqnovel.com',
+        ...(Number.isFinite(options?.deadline) ? { deadline: options.deadline } : {}),
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(Array.isArray(options?.preserveLargeIntegerFields) ? { preserveLargeIntegerFields: options.preserveLargeIntegerFields } : {}),
+      });
     },
 
     row(seriesId) {

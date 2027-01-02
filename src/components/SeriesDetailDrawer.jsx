@@ -17,12 +17,13 @@ import {
 import './Browse.css';
 
 const { t, useLanguage, getLanguage } = i18n;
+const tc = v => (typeof i18n.tc === 'function' ? i18n.tc(v) : v);
 const translateMetric = text => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(text) : t(text));
 
 function formatScheduleText(detail) {
   if (!detail) return '';
-  if (detail.schedule_text) return t(detail.schedule_text);
-  if (detail.note) return t(detail.note);
+  if (detail.schedule_text) return tc(t(detail.schedule_text));
+  if (detail.note) return tc(t(detail.note));
   const ts = Number(detail.schedule_publish_time || detail.publishAt) || 0;
   if (ts > 0) {
     const date = new Date(ts < 1e12 ? ts * 1000 : ts);
@@ -285,7 +286,7 @@ export default function SeriesDetailDrawer({
         <div className="browse-drawer-head">
           <div className="browse-drawer-title">
             <Film size={18} />
-            <span>{detail ? `《${detail.series_title}》` : series?.series_title ? `《${series.series_title}》` : t("加载中…")}</span>
+            <span>{detail ? `《${tc(detail.series_title)}》` : series?.series_title ? `《${tc(series.series_title)}》` : t("加载中…")}</span>
             {isUpcoming && <span className="badge-preview">{t("预告")}</span>}
           </div>
           <button className="icon-btn" onClick={handleClose} title={t("关闭")}>
@@ -358,7 +359,7 @@ export default function SeriesDetailDrawer({
                     <div className="browse-drawer-sub">{t("该剧尚未上线或暂无公开分集，可先收藏、追更或预约。")}</div>
                   )}
                   {detail.description && (
-                    <p className="browse-drawer-desc">{detail.description}</p>
+                    <p className="browse-drawer-desc">{tc(detail.description)}</p>
                   )}
                   {detail.web_accessible_episodes != null && detail.web_accessible_episodes < detail.total && (
                     <div className="browse-drawer-sub">{t("网页源提供前 ")}{t(detail.web_accessible_episodes)}{t(" 集，后续集数自动尝试 App 片源。")}</div>
@@ -410,7 +411,7 @@ export default function SeriesDetailDrawer({
                       key={ep.vid_index}
                       className={`ep-chip ep-${ep.status} ${(!mobile || selectingDownloads) && selectedIdx.has(ep.vid_index) ? 'ep-picked' : ''}`}
                       onClick={() => (mobile && !selectingDownloads ? playNow(ep.vid_index) : toggleIdx(ep.vid_index))}
-                      title={ep.locked ? t('需在来源平台解锁') : ep.title || t(`第 ${ep.vid_index} 集`)}
+                      title={ep.locked ? t('需在来源平台解锁') : tc(ep.title) || t(`第 ${ep.vid_index} 集`)}
                     >
                       <span className="ep-num">{t(ep.vid_index)}</span>
                       {ep.locked && <span className="ep-lock-label">{t("锁定")}</span>}

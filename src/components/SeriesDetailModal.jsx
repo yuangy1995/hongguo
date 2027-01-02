@@ -12,6 +12,7 @@ import {
 import './SeriesDetailModal.css';
 
 const { t, useLanguage } = i18n;
+const tc = v => (typeof i18n.tc === 'function' ? i18n.tc(v) : v);
 const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : t(value));
 
 export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
@@ -128,7 +129,7 @@ export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
         <div className="series-detail-head">
           <div className="series-detail-head-title">
             <Film size={18} />
-            <h2 id="series-detail-title">{title}</h2>
+            <h2 id="series-detail-title">{tc(title)}</h2>
           </div>
           <button type="button" className="icon-btn" aria-label={t('关闭')} title={t('关闭')} onClick={onClose}>
             <X size={16} />
@@ -147,7 +148,7 @@ export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
                 {total > 0 && <span>{t('共 {0} 集', [total])}</span>}
                 {statusText && <span className="series-detail-status">{t(statusText)}</span>}
                 {progressText && <span className="series-detail-progress">{progressText}</span>}
-                {target.info && <span>{target.info}</span>}
+                {target.info && <span>{tc(target.info)}</span>}
               </div>
               {tags.length > 0 && (
                 <div className="series-detail-tags">
@@ -198,7 +199,7 @@ export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
 
           <section className="series-detail-section">
             <h3>{t('剧情简介')}</h3>
-            <p className="series-detail-desc">{description || (loading ? '' : t('暂无剧情简介'))}</p>
+            <p className="series-detail-desc">{tc(description) || (loading ? '' : t('暂无剧情简介'))}</p>
           </section>
 
           {episodes.length > 0 && (
@@ -211,7 +212,7 @@ export default function SeriesDetailModal({ target, onClose, onPlaySeries }) {
                     type="button"
                     className={`series-detail-ep${ep.vid_index === target.vidIndex ? ' is-current' : ''}${ep.status === 'completed' ? ' is-done' : ''}`}
                     disabled={ep.locked === true || playing}
-                    title={ep.locked ? t('需在来源平台解锁') : ep.title || t('第 {0} 集', [ep.vid_index])}
+                    title={ep.locked ? t('需在来源平台解锁') : tc(ep.title) || t('第 {0} 集', [ep.vid_index])}
                     onClick={() => void handleEpisodePlay(ep)}
                   >
                     <span>{ep.vid_index}</span>

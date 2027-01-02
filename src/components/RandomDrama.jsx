@@ -13,6 +13,7 @@ import {
 import './RandomDrama.css';
 
 const { t, useLanguage } = i18n;
+const tc = v => (typeof i18n.tc === 'function' ? i18n.tc(v) : v);
 const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : t(value));
 
 export function DramaPoster({ item, className = '' }) {
@@ -20,7 +21,7 @@ export function DramaPoster({ item, className = '' }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [item?.cover]);
   return <div className={`drama-poster ${className}`}>
-    {item?.cover && !failed ? <img key={`${item.series_id}:${item.cover}`} src={item.cover} alt={t(`${item.series_title}海报`)} onError={() => setFailed(true)} />
+    {item?.cover && !failed ? <img key={`${item.series_id}:${item.cover}`} src={item.cover} alt={t(`${tc(item.series_title)}海报`)} onError={() => setFailed(true)} />
       : <div className="drama-poster-fallback"><Film size={36} /><span>{t("暂无海报")}</span></div>}
   </div>;
 }
@@ -128,7 +129,7 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
       {selected && <div className="random-drama-result" aria-live="polite">
         <DramaPoster item={selected} />
         <div className="random-drama-result-copy"><p className="drama-source-label">{sourceLabel(selected.source)}{t(" · 随机抽取")}</p>
-          <h3>{selected.series_title}</h3>
+          <h3>{tc(selected.series_title)}</h3>
           {(formatRatingText(selected.rating) || formatHeatText(selected) || formatFavoriteText(selected.favorite_count) || formatPlayCountText(selected.play_count)) && (
             <div className="series-metrics-bar">
               {formatRatingText(selected.rating) && <span className="series-metric-rating"><strong>★ {fmtMetric(formatRatingText(selected.rating))}</strong></span>}
@@ -138,7 +139,7 @@ export default function RandomDrama({ active, refreshKey = 0, onNavigate }) {
             </div>
           )}
           {selected.episode_count > 0 && <p>{t("共 ")}{t(selected.episode_count)}{t(" 集")}</p>}
-          {selected.tags?.length > 0 && <p className="random-drama-tags">{selected.tags.map(tag => t(tag)).join(' · ')}</p>}
+          {selected.tags?.length > 0 && <p className="random-drama-tags">{selected.tags.map(tag => tc(t(tag))).join(' · ')}</p>}
           <div className="random-drama-actions">
             <button className="btn btn-primary" disabled={resolving || shaking} onClick={play}><Play size={16} />{t(resolving ? '正在打开…' : '在播放器播放')}</button>
             <button className="btn btn-outline" disabled={resolving || shaking} onClick={draw}><RefreshCw size={15} />{t("再抽一次")}</button>

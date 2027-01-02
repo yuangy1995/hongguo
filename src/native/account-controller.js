@@ -573,9 +573,20 @@ function createAccountController({
     return accountId ? { accountId, rows: service.cachedHistory() } : service?.localHistory?.();
   }
 
+  async function readSignedJson(apiPath, params = {}, options = {}) {
+    try {
+      const current = getService();
+      if (typeof current?.readSignedJson !== 'function') return null;
+      return await current.readSignedJson(apiPath, params, options);
+    } catch {
+      return null;
+    }
+  }
+
   return {
     takeResumePosition,
     isSignedIn: () => !!service?.activeAccountId?.(),
+    readSignedJson,
     startProgressSync() {
       if (!progressSync || syncStopped || syncTimer) return;
       syncTimer = setInterval(() => { void syncProgress(); }, 30000);

@@ -258,7 +258,7 @@ test('post-processing is bounded, holds paths and reclaims network capacity befo
   const turn = () => new Promise(resolve => setImmediate(resolve));
   const context = vm.createContext({
     downloadQueue: [...tasks], downloadTasks: tasks, MAX_CONCURRENT_DOWNLOADS: 1, activeDownloads: 0,
-    downloadPostSlots: createSemaphore(2), runningDownloads: new Set(), runningDownloadPaths: new Set(),
+    MAX_POST_PROCESSING_BACKPRESSURE: 2, runningDownloads: new Set(), runningDownloadPaths: new Set(),
     downloadRuns: new Map(), quitCleanup: false, clearTimeout, setTimeout, repairTaskDestination() {}, sendToRenderer() {},
     async executeDownload(task, { releaseNetworkSlot, resumeNetwork }) {
       const { signal } = new AbortController();
@@ -274,14 +274,16 @@ test('post-processing is bounded, holds paths and reclaims network capacity befo
   vm.runInContext(main.slice(main.indexOf('// ===== 下载队列调度 ====='), main.indexOf('// ===== 下载分发 =====')), context);
   context.pumpQueue();
   await turn();
-  assert.deepEqual(posted, [1, 2]);
-  assert.equal(context.activeDownloads, 1);
-  assert.equal(context.downloadRuns.size, 3);
+  assert.deepEqual(posted.slice().sort((a, b) => a - b), [1, 2]);
+  assert.equal(context.activeDownloads, 0);
+  assert.equal(vm.runInContext('activePostProcessing', context), 2);
+  assert.equal(context.downloadRuns.size, 2);
   assert.equal(context.runningDownloadPaths.has('1'), true);
   waiting.get(1)();
   await turn();
   assert.deepEqual(posted.slice().sort((a, b) => a - b), [1, 2, 3, 10]);
-  assert.equal(context.activeDownloads, 1);
+  assert.equal(context.activeDownloads, 0);
+  assert.equal(vm.runInContext('activePostProcessing', context), 2);
   waiting.get(2)();
   waiting.get(3)();
   await turn();
@@ -290,7 +292,7 @@ test('post-processing is bounded, holds paths and reclaims network capacity befo
   assert.equal(context.runningDownloadPaths.size, 0);
   assert.equal(context.downloadRuns.size, 0);
   assert.equal(context.activeDownloads, 0);
-  assert.equal(context.downloadPostSlots.getActive(), 0);
+  assert.equal(vm.runInContext('activePostProcessing', context), 0);
 });
 
 test('a replacement detected by the reservation check is never truncated', async t => {

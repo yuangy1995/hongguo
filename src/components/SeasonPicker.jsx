@@ -1,13 +1,27 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { t } from '../i18n';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import * as i18n from '../i18n';
 import { ChevronDown } from './icons';
+
+const { t, useLanguage } = i18n;
+const tc = text => (typeof i18n.tc === 'function' ? i18n.tc(text) : text);
 
 function mergeSeasons(earlier, latest) {
   return [...new Map([...earlier, ...latest].map(item => [item.season, item])).values()]
     .sort((a, b) => a.season - b.season);
 }
 
-export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, accountLibrary }) {
+export default function SeasonPicker({
+  seriesId,
+  active,
+  seriesList,
+  onSwitch,
+  accountLibrary,
+  onBatchDownloadSeasons,
+  onCancelBatchDownload,
+  batchDownloading = false,
+  batchStatusText = '',
+}) {
+  useLanguage?.();
   const lookup = window.electronAPI.findSeriesSeasons;
   const popup = useRef(null);
   const cache = useRef(null);
@@ -16,6 +30,8 @@ export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, a
   const [snapshot, setSnapshot] = useState(null);
   const [opening, setOpening] = useState('');
   const [openError, setOpenError] = useState('');
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [selectedBatchIds, setSelectedBatchIds] = useState(() => new Set());
   const hongguo = /^[1-9]\d{5,29}$/.test(String(seriesId));
   const pendingReservations = accountLibrary?.lists?.pendingReservations;
   const reservations = pendingReservations?.loaded ? pendingReservations : accountLibrary?.lists?.reservation;
@@ -32,6 +48,8 @@ export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, a
     popup.current?.hidePopover?.();
     setOpening('');
     setOpenError('');
+    setBatchOpen(false);
+    setSelectedBatchIds(new Set());
     return () => { openingRequest.current = null; };
   }, [seriesId, active]);
 
@@ -121,6 +139,13 @@ export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, a
     }
   };
 
+  const downloadableSeasons = useMemo(
+    () => (current?.results || []).filter(season => season && season.playable !== false && season.upcoming !== true),
+    [current?.results],
+  );
+  const canBatchDownload = typeof onBatchDownloadSeasons === 'function' && downloadableSeasons.length > 1;
+  const selectedBatchSeasons = downloadableSeasons.filter(season => selectedBatchIds.has(String(season.series_id)));
+
   if (!active || !seriesId || !lookup) return null;
   const currentSeason = current?.results.find(item => item.series_id === seriesId);
   if (current?.unsupported || (!hongguo && !currentSeason)) return null;
@@ -142,7 +167,7 @@ export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, a
             const action = !accountLibrary?.signedIn ? '登录后可预约' : opening === season.series_id ? '处理中…' : reserved ? '取消预约' : '预约';
             return <div key={season.series_id} className="player-season-unavailable" aria-current={selected ? 'true' : undefined}>
               <div className="player-season-copy">
-                {label}<span className="player-season-name">{season.series_title}
+                {label}<span className="player-season-name">{tc(season.series_title)}
                   <small>{t(season.upcoming ? "待上线" : "暂不可播放")}{reserved && <> · <span className="player-season-reserved">{t("已预约")}</span></>}</small>
                 </span>
               </div>
@@ -152,7 +177,7 @@ export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, a
           }
           return <button type="button" key={season.series_id} className="btn btn-outline" aria-current={selected ? 'true' : undefined}
             disabled={selected || !!opening} onClick={() => select(season)}>
-            {label}<span className="player-season-name">{season.series_title}</span>
+            {label}<span className="player-season-name">{tc(season.series_title)}</span>
             {opening === season.series_id && <span role="status">{t("打开中…")}</span>}
           </button>;
         })}
@@ -168,6 +193,95 @@ export default function SeasonPicker({ seriesId, active, seriesList, onSwitch, a
         {openError && <p role="alert">{t(openError)}</p>}
         {current && !current.pending && (current.partial || (!hongguo && current.results.length <= 1)) &&
           <button type="button" className="btn btn-outline btn-sm" disabled={!!opening} onClick={() => setAttempt(value => value + 1)}>{t("重新查找")}</button>}
+        {canBatchDownload && (
+          <div className="season-batch-panel" style={{ width: '100%', marginTop: 8 }}>
+            <div className="season-batch-footer">
+              <button
+                type="button"
+                className={`btn-chip ${batchOpen ? 'btn-chip-primary' : ''}`}
+                aria-expanded={batchOpen}
+                disabled={!!opening}
+                onClick={() => {
+                  setBatchOpen(prev => {
+                    const next = !prev;
+                    if (next && selectedBatchIds.size === 0) {
+                      setSelectedBatchIds(new Set(downloadableSeasons.map(item => String(item.series_id))));
+                    }
+                    return next;
+                  });
+                }}
+              >
+                {t(batchOpen ? '收起按季批量下载' : '按季批量下载')}
+              </button>
+              {(batchOpen || batchDownloading) && (
+                <div className="season-batch-actions">
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    disabled={batchDownloading}
+                    onClick={() => setSelectedBatchIds(new Set(downloadableSeasons.map(item => String(item.series_id))))}
+                  >
+                    {t("全选可下载季")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    disabled={batchDownloading}
+                    onClick={() => setSelectedBatchIds(new Set())}
+                  >
+                    {t("清空")}
+                  </button>
+                </div>
+              )}
+            </div>
+            {(batchOpen || batchDownloading) && (
+              <>
+                <div className="season-batch-checks">
+                  {downloadableSeasons.map(season => {
+                    const sid = String(season.series_id);
+                    const checked = selectedBatchIds.has(sid);
+                    return (
+                      <label key={`picker-batch:${sid}`} className={`season-batch-check ${checked ? 'is-checked' : ''}`} title={tc(season.series_title)}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={batchDownloading}
+                          onChange={() => {
+                            setSelectedBatchIds(prev => {
+                              const next = new Set(prev);
+                              if (next.has(sid)) next.delete(sid);
+                              else next.add(sid);
+                              return next;
+                            });
+                          }}
+                        />
+                        <span>{season.season ? t("第 {0} 季", [season.season]) : tc(season.series_title)}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="season-batch-footer">
+                  <span className="season-batch-summary">
+                    {batchStatusText || t("已选 {0} / {1} 季", [selectedBatchSeasons.length, downloadableSeasons.length])}
+                  </span>
+                  <div className="season-batch-actions">
+                    {batchDownloading && typeof onCancelBatchDownload === 'function' && (
+                      <button type="button" className="btn btn-outline btn-sm" onClick={onCancelBatchDownload}>{t("停止加入")}</button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={batchDownloading || selectedBatchSeasons.length === 0}
+                      onClick={() => onBatchDownloadSeasons(selectedBatchSeasons)}
+                    >
+                      {batchDownloading ? t("正在加入队列…") : t("下载所选 {0} 季全集", [selectedBatchSeasons.length])}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </section>
   </>;

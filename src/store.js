@@ -63,8 +63,10 @@ let safeStorage = null;
 let localAiSecret = false;
 let runtimeProxyPassword = '';
 let proxyPasswordWarning = '';
+let proxyPasswordHydrated = false;
 let runtimeAiApiKey = '';
 let aiApiKeyWarning = '';
+let aiApiKeyHydrated = false;
 let maxBytes = 32 * 1024 * 1024;
 let playbackMaxBytes = 16 * 1024 * 1024;
 let seriesMaxBytes = 32 * 1024 * 1024;
@@ -332,8 +334,11 @@ function stripPublicAiSecretFields(config) {
   delete config.clear_api_key;
 }
 
-function hydrateAiApiKey(config) {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+function hydrateAiApiKey(config, { decryptStored = false } = {}) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    aiApiKeyHydrated = true;
+    return false;
+  }
   let changed = false;
   if (Object.prototype.hasOwnProperty.call(config, 'api_key')) changed = true;
   const plaintext = typeof config.api_key === 'string' ? config.api_key : '';
@@ -345,13 +350,22 @@ function hydrateAiApiKey(config) {
 
   if (plaintext) {
     runtimeAiApiKey = plaintext;
+    aiApiKeyHydrated = true;
     const encrypted = encryptAiApiKey(plaintext);
     if (encrypted) config[AI_API_KEY_CIPHER] = encrypted;
     else aiApiKeyWarning = AI_SECURE_STORAGE_UNAVAILABLE;
     return true;
   }
-  if (!storedCipher) return changed;
+  if (!storedCipher) {
+    aiApiKeyHydrated = true;
+    return changed;
+  }
   config[AI_API_KEY_CIPHER] = storedCipher;
+  if (!decryptStored) {
+    aiApiKeyHydrated = false;
+    return changed;
+  }
+  aiApiKeyHydrated = true;
   if (storedCipher.startsWith(LOCAL_AI_CIPHER_PREFIX)) {
     try {
       const decrypted = decryptLocalAiKey(storedCipher);
@@ -383,7 +397,13 @@ function hydrateAiApiKey(config) {
   return changed;
 }
 
-function hydrateProxyPassword(settings) {
+function ensureAiApiKeyHydrated() {
+  if (aiApiKeyHydrated) return;
+  const current = loadCache();
+  hydrateAiApiKey(current.aiConfig, { decryptStored: true });
+}
+
+function hydrateProxyPassword(settings, { decryptStored = false } = {}) {
   let changed = false;
   const embeddedPassword = extractEmbeddedProxyPassword(settings);
   if (Object.prototype.hasOwnProperty.call(settings, 'proxy_password')) changed = true;
@@ -398,13 +418,22 @@ function hydrateProxyPassword(settings) {
   const password = plaintext || embeddedPassword;
   if (password) {
     runtimeProxyPassword = password;
+    proxyPasswordHydrated = true;
     const encrypted = encryptProxyPassword(password);
     if (encrypted) settings[PROXY_PASSWORD_CIPHER] = encrypted;
     else proxyPasswordWarning = SECURE_STORAGE_UNAVAILABLE;
     return true;
   }
-  if (!storedCipher) return changed;
+  if (!storedCipher) {
+    proxyPasswordHydrated = true;
+    return changed;
+  }
   settings[PROXY_PASSWORD_CIPHER] = storedCipher;
+  if (!decryptStored) {
+    proxyPasswordHydrated = false;
+    return changed;
+  }
+  proxyPasswordHydrated = true;
   if (!encryptionAvailable()) {
     proxyPasswordWarning = SECURE_STORAGE_UNAVAILABLE;
     return changed;
@@ -417,6 +446,12 @@ function hydrateProxyPassword(settings) {
     proxyPasswordWarning = PROXY_PASSWORD_DECRYPT_FAILED;
   }
   return changed;
+}
+
+function ensureProxyPasswordHydrated() {
+  if (proxyPasswordHydrated) return;
+  const current = loadCache();
+  hydrateProxyPassword(current.settings, { decryptStored: true });
 }
 
 function serializableCache() {
@@ -1175,8 +1210,10 @@ function init(filePath, {
   writeError = false;
   runtimeProxyPassword = '';
   proxyPasswordWarning = '';
+  proxyPasswordHydrated = false;
   runtimeAiApiKey = '';
   aiApiKeyWarning = '';
+  aiApiKeyHydrated = false;
   loadCache();
   if (!readError) {
     try { loadSeriesCache(); }
@@ -1186,8 +1223,10 @@ function init(filePath, {
   }
 }
 
-function getSettings() {
-  const settings = { ...loadCache().settings };
+function getSettings({ includeSecret = true } = {}) {
+  const current = loadCache();
+  if (includeSecret !== false) ensureProxyPasswordHydrated();
+  const settings = { ...current.settings };
   const hasStoredPassword = Object.prototype.hasOwnProperty.call(settings, PROXY_PASSWORD_CIPHER);
   delete settings[PROXY_PASSWORD_CIPHER];
   if (runtimeProxyPassword || hasStoredPassword || proxyPasswordWarning) {
@@ -1203,6 +1242,7 @@ function saveSettings(settings, { clearProxyPassword = false } = {}) {
   const previousCache = structuredClone(current);
   const previousPassword = runtimeProxyPassword;
   const previousWarning = proxyPasswordWarning;
+  const previousHydrated = proxyPasswordHydrated;
   const incoming = settings && typeof settings === 'object' ? structuredClone(settings) : {};
   const shouldClear = clearProxyPassword === true || incoming.clear_proxy_password === true;
   const embeddedPassword = extractEmbeddedProxyPassword(incoming);
@@ -1215,40 +1255,48 @@ function saveSettings(settings, { clearProxyPassword = false } = {}) {
   let nextPassword = runtimeProxyPassword;
   let nextCipher = currentCipher;
   let nextWarning = proxyPasswordWarning;
+  let nextHydrated = proxyPasswordHydrated;
   if (shouldClear) {
     nextPassword = '';
     nextCipher = '';
     nextWarning = '';
+    nextHydrated = true;
   } else if (requestedPassword || embeddedPassword) {
     const password = requestedPassword || embeddedPassword;
-    if (password === nextPassword && nextCipher) {
+    if (proxyPasswordHydrated && password === nextPassword && nextCipher) {
       nextWarning = proxyPasswordWarning;
     } else {
       nextPassword = password;
       nextCipher = encryptProxyPassword(password) || '';
       nextWarning = nextCipher ? '' : SECURE_STORAGE_UNAVAILABLE;
+      nextHydrated = true;
     }
   } else if (nextPassword && !nextCipher) {
     nextCipher = encryptProxyPassword(nextPassword) || '';
     if (nextCipher) nextWarning = '';
+    nextHydrated = true;
   }
 
   if (nextCipher) incoming[PROXY_PASSWORD_CIPHER] = nextCipher;
   current.settings = incoming;
   runtimeProxyPassword = nextPassword;
   proxyPasswordWarning = nextWarning;
+  proxyPasswordHydrated = nextHydrated;
   try {
     flush();
   } catch (error) {
     cache = previousCache;
     runtimeProxyPassword = previousPassword;
     proxyPasswordWarning = previousWarning;
+    proxyPasswordHydrated = previousHydrated;
     throw error;
   }
 }
 
 function getAiConfig({ includeSecret = false } = {}) {
-  const raw = loadCache().aiConfig;
+  const current = loadCache();
+  if (includeSecret === true) ensureAiApiKeyHydrated();
+  const raw = current.aiConfig;
   const config = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
   const hasStoredKey = Object.prototype.hasOwnProperty.call(config, AI_API_KEY_CIPHER) && Boolean(config[AI_API_KEY_CIPHER]);
   delete config[AI_API_KEY_CIPHER];
@@ -1264,6 +1312,7 @@ function saveAiConfig(patch, { clearApiKey = false } = {}) {
   const previousCache = structuredClone(current);
   const previousKey = runtimeAiApiKey;
   const previousWarning = aiApiKeyWarning;
+  const previousHydrated = aiApiKeyHydrated;
   const base = current.aiConfig && typeof current.aiConfig === 'object' && !Array.isArray(current.aiConfig)
     ? structuredClone(current.aiConfig)
     : {};
@@ -1281,12 +1330,14 @@ function saveAiConfig(patch, { clearApiKey = false } = {}) {
   let nextKey = runtimeAiApiKey;
   let nextCipher = currentCipher;
   let nextWarning = aiApiKeyWarning;
+  let nextHydrated = aiApiKeyHydrated;
   if (shouldClear) {
     nextKey = '';
     nextCipher = '';
     nextWarning = '';
+    nextHydrated = true;
   } else if (requestedKey) {
-    const canKeepCipher = requestedKey === nextKey && nextCipher
+    const canKeepCipher = aiApiKeyHydrated && requestedKey === nextKey && nextCipher
       && (!localAiSecret || nextCipher.startsWith(LOCAL_AI_CIPHER_PREFIX));
     if (canKeepCipher) {
       nextWarning = aiApiKeyWarning;
@@ -1294,16 +1345,19 @@ function saveAiConfig(patch, { clearApiKey = false } = {}) {
       nextKey = requestedKey;
       nextCipher = encryptAiApiKey(requestedKey) || '';
       nextWarning = nextCipher ? '' : AI_SECURE_STORAGE_UNAVAILABLE;
+      nextHydrated = true;
     }
   } else if (nextKey && (!nextCipher || (localAiSecret && !nextCipher.startsWith(LOCAL_AI_CIPHER_PREFIX)))) {
     nextCipher = encryptAiApiKey(nextKey) || nextCipher || '';
     if (nextCipher) nextWarning = '';
+    nextHydrated = true;
   }
 
   if (nextCipher) merged[AI_API_KEY_CIPHER] = nextCipher;
   current.aiConfig = merged;
   runtimeAiApiKey = nextKey;
   aiApiKeyWarning = nextWarning;
+  aiApiKeyHydrated = nextHydrated;
   try {
     flush();
     if (shouldClear) {
@@ -1316,6 +1370,7 @@ function saveAiConfig(patch, { clearApiKey = false } = {}) {
     cache = previousCache;
     runtimeAiApiKey = previousKey;
     aiApiKeyWarning = previousWarning;
+    aiApiKeyHydrated = previousHydrated;
     throw error;
   }
   return getAiConfig();

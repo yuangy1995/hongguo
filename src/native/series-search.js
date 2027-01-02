@@ -329,24 +329,80 @@ function pickExpansionSeeds(results, keyword, limit = 3) {
   return { primary, secondary };
 }
 
-async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadline) {
+function detectPrimarySeriesFamily(results, keyword) {
   const familyById = new Map();
+  const completeBases = new Set();
+  const parsedKeyword = seasonTitle(keyword);
+  const queryBaseNorm = parsedKeyword.base && !parsedKeyword.invalid ? normalizeTitle(parsedKeyword.base) : '';
+  const byBase = new Map();
+  for (const item of results || []) {
+    if (!item?.series_id || !item.series_title || sourceOf(String(item.series_id)) !== 'hongguo') continue;
+    const parsed = seasonTitle(item.series_title);
+    const baseNorm = parsed.base && !parsed.invalid ? normalizeTitle(parsed.base) : '';
+    if (!baseNorm || baseNorm.length < 2) continue;
+    const list = byBase.get(baseNorm) || [];
+    list.push({ item, parsed });
+    byBase.set(baseNorm, list);
+  }
+  for (const [baseNorm, members] of byBase.entries()) {
+    if (members.length < 2) continue;
+    const resolved = resolveFamilySeasonMap(members.map(m => m.item));
+    const seasons = new Set();
+    let maxSeason = 0;
+    let hasUpcoming = false;
+    for (const m of members) {
+      const id = String(m.item.series_id);
+      const s = resolved.seasonById.get(id) || 1;
+      seasons.add(s);
+      if (s > maxSeason) maxSeason = s;
+      if (m.item.upcoming === true) hasUpcoming = true;
+    }
+    let contiguous = maxSeason >= 2;
+    for (let s = 1; s <= maxSeason && contiguous; s += 1) {
+      if (!seasons.has(s)) contiguous = false;
+    }
+    const coversExplicit = !parsedKeyword.explicit || baseNorm !== queryBaseNorm || seasons.has(parsedKeyword.season);
+    const isCompleteFamily = resolved.hasNumberedSeason && contiguous && hasUpcoming && coversExplicit;
+    const hasOfficialSameSeries = members.every(m => m.item.same_series === true);
+    if (!isCompleteFamily && !hasOfficialSameSeries) continue;
+    const familyId = String(members[0].item.series_id);
+    for (const m of members) {
+      familyById.set(String(m.item.series_id), familyId);
+    }
+    if (isCompleteFamily) {
+      completeBases.add(baseNorm);
+    }
+  }
+  return { familyById, completeBases };
+}
+
+async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadline, { localFamilyById = null, skipBases = null } = {}) {
+  const familyById = new Map(localFamilyById || []);
   const expandedItems = [];
   let expandedCount = 0;
   let expandedMatchesQuery = false;
+  const parsedKeyword = seasonTitle(keyword);
+  const keywordNorm = normalizeTitle(keyword);
+  const queryBaseNorm = parsedKeyword.base && !parsedKeyword.invalid ? normalizeTitle(parsedKeyword.base) : '';
+  if (skipBases && queryBaseNorm && skipBases.has(queryBaseNorm)) {
+    expandedMatchesQuery = true;
+  }
   if (typeof expandSeasons !== 'function' || !primaryResults.length) {
     return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
   }
   const { primary, secondary } = pickExpansionSeeds(primaryResults, keyword, 3);
-  if (!primary.length) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
+  const allSeeds = [...primary, ...secondary];
+  const seedsToExpand = allSeeds.filter(seed => {
+    if (!skipBases || !skipBases.size) return true;
+    const p = seasonTitle(seed.series_title);
+    const bn = p.base && !p.invalid ? normalizeTitle(p.base) : normalizeTitle(seed.series_title);
+    return !skipBases.has(bn);
+  });
+  if (!seedsToExpand.length) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 
-  const expandBudget = deadline ? Math.min(deadline, Date.now() + 4500) : Date.now() + 4500;
+  const expandBudget = deadline ? Math.min(deadline, Date.now() + 2500) : Date.now() + 2500;
   if (expandBudget - Date.now() < 400) return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 
-  const parsedKeyword = seasonTitle(keyword);
-  const keywordNorm = normalizeTitle(keyword);
-  const queryBaseNorm = parsedKeyword.base && !parsedKeyword.invalid ? normalizeTitle(parsedKeyword.base) : '';
-  const coveredIds = new Set();
   const registerFamily = (seed, siblings) => {
     const seedId = String(seed.series_id);
     const otherSiblings = siblings.filter(item => String(item.series_id) !== seedId);
@@ -361,48 +417,54 @@ async function expandResultSeasons(primaryResults, keyword, expandSeasons, deadl
     }
     for (const memberId of memberIds) {
       familyById.set(memberId, targetFamily);
-      coveredIds.add(memberId);
     }
     expandedItems.push(...otherSiblings);
     expandedCount += 1;
     if ([seed, ...otherSiblings].some(item => {
       const titleNorm = normalizeTitle(item.series_title);
-      const itemBaseNorm = normalizeTitle(seasonTitle(item.series_title).base);
-      return titleNorm === keywordNorm || (queryBaseNorm && itemBaseNorm === queryBaseNorm);
+      if (titleNorm === keywordNorm) return true;
+      const itemParsed = seasonTitle(item.series_title);
+      const itemBaseNorm = normalizeTitle(itemParsed.base);
+      if (!queryBaseNorm || itemBaseNorm !== queryBaseNorm) return false;
+      if (parsedKeyword.explicit) return itemParsed.season === parsedKeyword.season;
+      return true;
     })) {
       expandedMatchesQuery = true;
     }
   };
 
-  const runBatch = async batch => {
-    const settled = await Promise.allSettled(
-      batch.map(seed => expandSeasons(String(seed.series_id), { deadline: expandBudget }))
-    );
-    batch.forEach((seed, idx) => {
-      const outcome = settled[idx];
-      if (outcome.status !== 'fulfilled') return;
-      const response = outcome.value;
-      const siblings = Array.isArray(response?.results) ? response.results.filter(item => item?.series_id && item.series_title) : [];
-      if (siblings.length) registerFamily(seed, siblings);
-    });
-  };
-
-  await runBatch(primary);
-  const remaining = secondary.filter(seed => !coveredIds.has(String(seed.series_id)));
-  if (remaining.length && expandBudget - Date.now() >= 400) {
-    await runBatch(remaining);
-  }
+  const settled = await Promise.allSettled(
+    seedsToExpand.map(seed => expandSeasons(String(seed.series_id), { deadline: expandBudget }))
+  );
+  seedsToExpand.forEach((seed, idx) => {
+    const outcome = settled[idx];
+    if (outcome.status !== 'fulfilled') return;
+    const response = outcome.value;
+    const siblings = Array.isArray(response?.results) ? response.results.filter(item => item?.series_id && item.series_title) : [];
+    if (siblings.length) registerFamily(seed, siblings);
+  });
   return { familyById, expandedItems, expandedCount, expandedMatchesQuery };
 }
 
 // The player can read additional pages of the original query; official series-season expansion
 // runs when expandSeasons is provided, falling back to at most two bounded season queries.
-async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, pageLimit = 1, seasonMatch, expandSeasons = null } = {}) {
+async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1, beforeSeason = 0, seasonUnit = '季', deadline = 0, pageLimit = 1, seasonMatch, expandSeasons = null, supplementUpcoming = null, onPrimaryResults = null } = {}) {
   const kw = String(keyword || '').trim();
   if (!kw || kw.length > 200) return { success: false, results: [], error: '请输入 1 至 200 字的搜索词' };
+  const parsed = seasonTitle(kw);
+  const kwNorm = normalizeTitle(kw);
+  const upcomingTask = (typeof supplementUpcoming === 'function' && kwNorm.length >= 2)
+    ? (() => {
+        const upBudget = deadline ? Math.min(deadline, Date.now() + 3000) : Date.now() + 3000;
+        if (upBudget - Date.now() < 400) return Promise.resolve([]);
+        return Promise.resolve()
+          .then(() => supplementUpcoming(kw, { deadline: upBudget }))
+          .catch(() => []);
+      })()
+    : null;
   const primary = await search(kw, { fuzzy: true, deadline });
   if (!primary?.success) return primary || { success: false, results: [], error: '搜索暂不可用' };
-  const results = [...(primary.results || [])], parsed = seasonTitle(kw);
+  const results = [...(primary.results || [])];
   let page = primary;
   let incomplete = primary.partial === true;
   for (let number = 2; page.hasMore && number <= pageLimit; number++) {
@@ -416,7 +478,16 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
     } catch { break; }
   }
   if (pageLimit > 1 && page.hasMore) incomplete = true;
-  const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline);
+  const { familyById: localFamilyById, completeBases } = detectPrimarySeriesFamily(results, kw);
+  if (typeof onPrimaryResults === 'function' && results.length > 0) {
+    try {
+      onPrimaryResults({ ...primary, results: rankedUnique(results, kw, localFamilyById), stage: 'primary' });
+    } catch {}
+  }
+  const { familyById, expandedItems, expandedMatchesQuery } = await expandResultSeasons(results, kw, expandSeasons, deadline, {
+    localFamilyById,
+    skipBases: completeBases,
+  });
   if (expandedItems.length) results.push(...expandedItems);
   let queries = [];
   if (!expandedMatchesQuery && parsed.base && !parsed.invalid && parsed.season <= 99) {
@@ -447,7 +518,6 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
     if (deadline && Date.now() >= deadline) {
       errors.push('搜索时间预算已用完');
     } else {
-      // 并行发起同轮补充季数查询，保持按候选顺序合并结果与错误
       const settled = await Promise.all(queries.map(async query => {
         try {
           const response = await search(query, { fuzzy: false, deadline });
@@ -468,10 +538,42 @@ async function searchSeries(keyword, search, knownSeries = [], { afterSeason = 1
     }
   }
   if (!expandedMatchesQuery && addedFromFallback.length && typeof expandSeasons === 'function') {
-    const fallbackExpanded = await expandResultSeasons(addedFromFallback, kw, expandSeasons, deadline);
+    const fallbackLocal = detectPrimarySeriesFamily(addedFromFallback, kw);
+    const fallbackExpanded = await expandResultSeasons(addedFromFallback, kw, expandSeasons, deadline, {
+      localFamilyById: fallbackLocal.familyById,
+      skipBases: fallbackLocal.completeBases,
+    });
     if (fallbackExpanded.expandedItems.length) results.push(...fallbackExpanded.expandedItems);
     for (const [id, fam] of fallbackExpanded.familyById.entries()) {
       if (!familyById.has(id)) familyById.set(id, fam);
+    }
+  }
+  const hasExactHit = results.some(item => normalizeTitle(item?.series_title) === kwNorm);
+  const hasUpcomingHit = results.some(item => item?.upcoming === true);
+  if (upcomingTask && (!hasUpcomingHit || (parsed.explicit && !hasExactHit))) {
+    try {
+      const upcomingExtras = await upcomingTask;
+      if (Array.isArray(upcomingExtras) && upcomingExtras.length) {
+        const familyByBase = new Map();
+        for (const item of results) {
+          const fam = familyById.get(String(item?.series_id || ''));
+          if (!fam) continue;
+          const b = normalizeTitle(seasonTitle(item?.series_title).base);
+          if (b && !familyByBase.has(b)) familyByBase.set(b, fam);
+        }
+        for (const extra of upcomingExtras) {
+          if (!extra?.series_id || !extra.series_title) continue;
+          results.push(extra);
+          const extraId = String(extra.series_id);
+          const extraBase = normalizeTitle(seasonTitle(extra.series_title).base);
+          const matchedFamily = extraBase ? familyByBase.get(extraBase) : '';
+          if (matchedFamily && !familyById.has(extraId)) {
+            familyById.set(extraId, matchedFamily);
+          }
+        }
+      }
+    } catch {
+      // 预约榜兜底失败不影响已有搜索结果。
     }
   }
   const supplementError = errors.length ? `补充搜索未完成：${[...new Set(errors)].join('；')}` : '';

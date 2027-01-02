@@ -19,6 +19,7 @@ import {
 } from './seriesMetrics.mjs';
 
 const { t, useLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
 const fmtMetric = value => (typeof i18n.translateMetric === 'function' ? i18n.translateMetric(value) : t(value));
 
 function HongguoDownload({ onNavigate, active = true, embedded = false, initialTab = 'search', tabRequest = null, onTabChange, accountLibrary = null }) {
@@ -57,6 +58,9 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
   const [qualityLoading, setQualityLoading] = useState(true);
   const [openingPlayer, setOpeningPlayer] = useState(false);
   const [switchingSeasonId, setSwitchingSeasonId] = useState('');
+  const [seasonBatchState, setSeasonBatchState] = useState({ running: false, statusText: '' });
+  const seasonBatchCancelled = useRef(false);
+  const seasonBatchRunId = useRef(0);
   const firstPlayable = seriesData?.episodes.find((ep) => !ep.locked);
   // 评论/弹幕/剧评仅红果来源可取（取数函数都以纯数字 ID 为前置校验）；其它来源隐藏导出勾选。
   const isHongguoSource = /^\d{6,30}$/.test(String(seriesData?.series_id || ''));
@@ -101,7 +105,7 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     setSwitchingSeasonId('');
   };
 
-  useEffect(() => () => { resolveRequest.current++; }, []);
+  useEffect(() => () => { resolveRequest.current++; seasonBatchCancelled.current = true; }, []);
   useEffect(() => {
     if (active) return;
     cancelResolve();
@@ -439,6 +443,90 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
     }
   };
 
+  const handleCancelBatchDownloadSeasons = () => {
+    seasonBatchCancelled.current = true;
+    setSeasonBatchState(prev => (prev.running ? { ...prev, statusText: t('正在停止加入后续季…') } : prev));
+  };
+
+  const handleBatchDownloadSeasons = async (seasons) => {
+    const list = Array.isArray(seasons) ? seasons.filter(item => item?.series_id && item.upcoming !== true && item.playable !== false) : [];
+    if (!list.length || seasonBatchState.running || submitting) return;
+    const runId = ++seasonBatchRunId.current;
+    seasonBatchCancelled.current = false;
+    setSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    let queuedSeasons = 0;
+    let queuedEpisodes = 0;
+    let skippedUpcoming = 0;
+    const failedTitles = [];
+    const currentSid = String(seriesData?.series_id || '');
+    const kinds = isHongguoSource ? { ...exportKinds } : { danmaku: false, comments: false, reviews: false };
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current) break;
+        const item = list[i];
+        const sid = String(item.series_id);
+        const title = String(item.series_title || '').trim() || t('第 {0} 季', [item.season || i + 1]);
+        setSeasonBatchState({
+          running: true,
+          statusText: t('正在加入第 {0} / {1} 季：《{2}》…', [i + 1, list.length, title]),
+        });
+        try {
+          let resolved = sid === currentSid && seriesData ? seriesData : null;
+          if (!resolved) {
+            const res = await window.electronAPI.searchResolve(sid);
+            if (!res?.success || !res.data) throw new Error(res?.error || '读取剧集分集失败');
+            resolved = res.data;
+          }
+          if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current) break;
+          const episodes = Array.isArray(resolved.episodes) ? resolved.episodes.filter(ep => !ep.locked && !ep.account_locked) : [];
+          if (!episodes.length) {
+            skippedUpcoming += 1;
+            continue;
+          }
+          const isNumericSeason = /^\d{6,30}$/.test(sid);
+          const batchRes = await window.electronAPI.hongguoDownloadBatch({
+            seriesId: resolved.series_id,
+            seriesTitle: resolved.series_title,
+            episodes,
+            quality: downloadQuality,
+            export: isNumericSeason ? kinds : { danmaku: false, comments: false, reviews: false },
+          });
+          if (!batchRes?.success) throw new Error(batchRes?.error || '提交下载失败');
+          queuedSeasons += 1;
+          queuedEpisodes += Number(batchRes.count ?? episodes.length) || episodes.length;
+        } catch (err) {
+          failedTitles.push(`${title}（${t(err?.message || '失败')}）`);
+        }
+      }
+      if (runId !== seasonBatchRunId.current) return;
+      if (isHongguoSource && queuedSeasons > 0) {
+        Promise.resolve().then(() => window.electronAPI.saveSettings({ export_text: kinds })).catch(() => {});
+      }
+      const notes = [];
+      if (skippedUpcoming > 0) notes.push(t('已跳过 {0} 季无可用分集', [skippedUpcoming]));
+      if (failedTitles.length > 0) notes.push(t('{0} 季失败：{1}', [failedTitles.length, failedTitles.slice(0, 3).join('、')]));
+      const suffix = notes.length ? `（${notes.join('；')}）` : '';
+      if (seasonBatchCancelled.current) {
+        setSuccessMsg(queuedSeasons > 0
+          ? `${t('已停止继续加入；此前已将 {0} 季共 {1} 集提交至下载队列。', [queuedSeasons, queuedEpisodes])}${suffix}`
+          : t('已取消按季批量下载'));
+      } else if (queuedSeasons > 0) {
+        setSuccessMsg(`${t('已成功将 {0} 季共 {1} 集提交至下载队列！点击上方按钮跳转至“下载管理”查看实时进度。', [queuedSeasons, queuedEpisodes])}${suffix}`);
+      } else {
+        setErrorMsg(failedTitles.length > 0
+          ? t('按季批量下载失败：{0}', [failedTitles.slice(0, 3).join('、')])
+          : t('所选季均暂无可下载分集'));
+      }
+    } finally {
+      if (runId === seasonBatchRunId.current) {
+        setSeasonBatchState({ running: false, statusText: '' });
+        setSubmitting(false);
+      }
+    }
+  };
+
   // 提交批量下载
   const handleBatchDownload = async () => {
     if (pendingResolve.current?.season) return;
@@ -608,20 +696,20 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
           <div className="series-header">
             <div className="series-info">
               {seriesData.cover ? (
-                <img src={seriesData.cover} alt={seriesData.series_title} className="series-cover" />
+                <img src={seriesData.cover} alt={tc(seriesData.series_title)} className="series-cover" />
               ) : (
                 <div className="series-cover-placeholder">
                   <Film size={28} />
                 </div>
               )}
               <div className="series-meta">
-                <h3 className="series-title">《{seriesData.series_title}》</h3>
+                <h3 className="series-title">《{tc(seriesData.series_title)}》</h3>
                 <div className="series-tags">
                   <span className="badge">{t(mediaSourceLabel(seriesData.series_id, mediaSources))}</span>
                   {isUpcoming ? (
                     <>
                       <span className="badge-preview">{t(seriesData.preview_badge || '预告')}</span>
-                      {seriesData.schedule_text && <span className="badge badge-secondary">{t(seriesData.schedule_text)}</span>}
+                      {seriesData.schedule_text && <span className="badge badge-secondary">{tc(t(seriesData.schedule_text))}</span>}
                     </>
                   ) : (
                     <>
@@ -661,7 +749,7 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
                 <div className="series-description">
                   <h4>{t("剧情简介")}</h4>
                   {description ? <>
-                    <p id="series-description-text">{introExpanded || description.length <= 120 ? description : `${description.slice(0, 120).trimEnd()}…`}</p>
+                    <p id="series-description-text">{introExpanded || description.length <= 120 ? tc(description) : `${tc(description.slice(0, 120).trimEnd())}…`}</p>
                     {description.length > 120 && <button type="button" className="btn-chip" aria-expanded={introExpanded}
                       aria-controls="series-description-text" onClick={() => setIntroExpanded(value => !value)}>
                       {t(introExpanded ? '收起简介' : '展开简介')}
@@ -830,7 +918,11 @@ function HongguoDownload({ onNavigate, active = true, embedded = false, initialT
           )}
 
           <SeasonSwitcher seriesId={seriesData.series_id} active={active} switchingId={switchingSeasonId}
-            busy={submitting || openingPlayer} onSelectSeason={handleSwitchSeason} />
+            busy={submitting || openingPlayer} onSelectSeason={handleSwitchSeason}
+            onBatchDownloadSeasons={handleBatchDownloadSeasons}
+            onCancelBatchDownload={handleCancelBatchDownloadSeasons}
+            batchDownloading={seasonBatchState.running}
+            batchStatusText={seasonBatchState.statusText} />
 
           {/* 筛选与操作栏 */}
           {isUpcoming ? (

@@ -1,6 +1,12 @@
-import { t, useLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+
+const { t, useLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
+const matchesDramaQuery = (text, query) => (typeof i18n.matchesDramaQuery === 'function'
+  ? i18n.matchesDramaQuery(text, query)
+  : (!String(query || '').trim() || String(text || '').includes(String(query || '').trim())));
 import useFloatingPlayer from './useFloatingPlayer';
 import useDialogKeyboard from './useDialogKeyboard';
 import PlayerControls from './PlayerControls';
@@ -75,7 +81,7 @@ function sameMediaUrl(a, b) {
   try { return new URL(a).href === new URL(b).href; } catch { return false; }
 }
 
-function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accountCheckpointRef, accountLibrary, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded }) {
+function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, onWindowFillChange, accountCheckpointRef, accountLibrary, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen, lightsOffEnabled: externalLightsEnabled, lightsDimmed: externalLightsDimmed, onToggleLightsOff: externalToggleLightsOff, immersive = false, reserveVerticalNavigation = false, onPlaybackStateChange, onPlaybackPausedChange, onPlaybackTransitionChange, onHoldSpeedChange, episodeNavigatorRef, seriesLocked = false, onToggleSeriesLock, onImmersiveEpisodeEnded, onSelectSeason: externalSelectSeason, switchingSeasonId: externalSwitchingSeasonId = '' }) {
   useLanguage();
   const playbackGpu = usePlaybackGpuState();
   const playbackGpuRef = useRef(playbackGpu);
@@ -158,6 +164,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
   const [downloadQuality, setDownloadQuality] = useState('auto');
   const [downloadDanmaku, setDownloadDanmaku] = useState(false);
   const [exportTextPrefs, setExportTextPrefs] = useState({ danmaku: false, comments: false, reviews: false });
+  const [switchingSeasonId, setSwitchingSeasonId] = useState('');
+  const [seasonBatchState, setSeasonBatchState] = useState({ running: false, statusText: '' });
+  const seasonBatchCancelled = useRef(false);
+  const seasonBatchRunId = useRef(0);
   const [danmakuToggleSaving, setDanmakuToggleSaving] = useState(false);
   const [danmakuExporting, setDanmakuExporting] = useState(false);
   const [danmakuProgress, setDanmakuProgress] = useState(null);
@@ -2604,6 +2614,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     setWindowFill(fill);
   }, []);
 
+  useEffect(() => { onWindowFillChange?.(windowFill); }, [onWindowFillChange, windowFill]);
+  useEffect(() => () => onWindowFillChange?.(false), [onWindowFillChange]);
+
   useEffect(() => {
     if (windowFill) return;
     const frame = requestAnimationFrame(restoreFullscreenScroll);
@@ -2886,10 +2899,141 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     } catch (e) { showToast('清理播放缓存失败: ' + e.message); }
   };
 
+  const switchToSeason = useCallback(async (seasonItem) => {
+    const targetId = String(seasonItem?.series_id || '');
+    if (!targetId || targetId === String(activeSeriesId || '') || switchingSeasonId) return;
+    if (seasonItem?.upcoming || seasonItem?.playable === false) {
+      showToast('该季尚未上线，暂不可播放');
+      return;
+    }
+    setSwitchingSeasonId(targetId);
+    try {
+      const needsRegistration = !seriesList.some(item => String(item.series_id) === targetId);
+      if (needsRegistration && typeof window.electronAPI?.searchResolve === 'function') {
+        const resolved = await window.electronAPI.searchResolve(targetId);
+        if (!resolved?.success || !resolved.data?.episodes?.length) {
+          throw new Error(resolved?.error || '读取剧集失败');
+        }
+      }
+      if (!mountedRef.current) return;
+      inheritSeasonGrouping(targetId);
+      switchSeries(targetId, 0, true);
+      if (needsRegistration) loadSeriesList().catch(() => {});
+    } catch (err) {
+      if (mountedRef.current) showToast(err?.message || '无法打开这一季，请稍后重试。');
+    } finally {
+      if (mountedRef.current) setSwitchingSeasonId('');
+    }
+  }, [activeSeriesId, switchingSeasonId, seriesList, inheritSeasonGrouping, switchSeries, loadSeriesList, showToast]);
+
+  const handleCancelBatchDownloadSeasons = () => {
+    seasonBatchCancelled.current = true;
+    setSeasonBatchState(prev => (prev.running ? { ...prev, statusText: t('正在停止加入后续季…') } : prev));
+  };
+
+  const handleBatchDownloadSeasons = async (seasons) => {
+    const list = Array.isArray(seasons) ? seasons.filter(item => item?.series_id && item.upcoming !== true && item.playable !== false) : [];
+    if (!list.length || seasonBatchState.running || qualityLoading) return;
+    if (typeof window.electronAPI?.hongguoDownloadBatch !== 'function' || typeof window.electronAPI?.searchResolve !== 'function') return;
+    const runId = ++seasonBatchRunId.current;
+    seasonBatchCancelled.current = false;
+    let queuedSeasons = 0;
+    let queuedEpisodes = 0;
+    let alreadyReadySeasons = 0;
+    let skippedUpcoming = 0;
+    const failedTitles = [];
+    const currentSid = String(activeSeriesId || '');
+    const currentDetail = detail;
+    const kinds = { ...exportTextPrefs, danmaku: downloadDanmaku };
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current || !mountedRef.current) break;
+        const item = list[i];
+        const sid = String(item.series_id);
+        const title = String(item.series_title || '').trim() || t('第 {0} 季', [item.season || i + 1]);
+        setSeasonBatchState({
+          running: true,
+          statusText: t('正在加入第 {0} / {1} 季：《{2}》…', [i + 1, list.length, title]),
+        });
+        try {
+          let resolved = (
+            sid === currentSid
+            && currentDetail
+            && Array.isArray(currentDetail.episodes)
+            && currentDetail.episodes.length > 0
+            && currentDetail.episodes.every(ep => ep?.vid)
+          ) ? currentDetail : null;
+          if (!resolved) {
+            const res = await window.electronAPI.searchResolve(sid);
+            if (!res?.success || !res.data) throw new Error(res?.error || '读取剧集分集失败');
+            resolved = res.data;
+          }
+          if (seasonBatchCancelled.current || runId !== seasonBatchRunId.current || !mountedRef.current) break;
+          const playableEpisodes = Array.isArray(resolved.episodes) ? resolved.episodes.filter(ep => !ep.locked && !ep.account_locked) : [];
+          if (!playableEpisodes.length) {
+            skippedUpcoming += 1;
+            continue;
+          }
+          const isNumericSeason = /^\d{6,30}$/.test(sid);
+          const batchRes = await window.electronAPI.hongguoDownloadBatch({
+            seriesId: resolved.series_id,
+            seriesTitle: resolved.series_title,
+            episodes: playableEpisodes,
+            quality: downloadQuality,
+            export: isNumericSeason ? kinds : { danmaku: false, comments: false, reviews: false },
+          });
+          if (!batchRes?.success) throw new Error(batchRes?.error || '提交下载失败');
+          const addedCount = Number(batchRes.count ?? 0) || 0;
+          if (addedCount > 0) {
+            queuedSeasons += 1;
+            queuedEpisodes += addedCount;
+          } else {
+            alreadyReadySeasons += 1;
+          }
+        } catch (err) {
+          failedTitles.push(`${title}（${t(err?.message || '失败')}）`);
+        }
+      }
+      if (runId !== seasonBatchRunId.current || !mountedRef.current) return;
+      if (queuedSeasons > 0) {
+        await loadSeriesList().catch(() => {});
+      }
+      const notes = [];
+      if (skippedUpcoming > 0) notes.push(t('已跳过 {0} 季无可用分集', [skippedUpcoming]));
+      if (failedTitles.length > 0) notes.push(t('{0} 季失败：{1}', [failedTitles.length, failedTitles.slice(0, 3).join('、')]));
+      const suffix = notes.length ? `（${notes.join('；')}）` : '';
+      if (seasonBatchCancelled.current) {
+        showToast(queuedSeasons > 0
+          ? `${t('已停止继续加入；此前已将 {0} 季共 {1} 集提交至下载队列。', [queuedSeasons, queuedEpisodes])}${suffix}`
+          : t('已取消按季批量下载'));
+      } else if (queuedSeasons > 0) {
+        showToast(`${t('已将 {0} 季共 {1} 集加入下载队列，可在“下载管理”查看进度', [queuedSeasons, queuedEpisodes])}${suffix}`);
+      } else if (alreadyReadySeasons > 0) {
+        showToast(`${t('所选季的可下载集数均已完成或已在下载队列中')}${suffix}`);
+      } else {
+        showToast(failedTitles.length > 0
+          ? t('按季批量下载失败：{0}', [failedTitles.slice(0, 3).join('、')])
+          : t('所选季均暂无可下载分集'));
+      }
+    } finally {
+      if (runId === seasonBatchRunId.current && mountedRef.current) {
+        setSeasonBatchState({ running: false, statusText: '' });
+      }
+    }
+  };
+
+  useEffect(() => () => {
+    seasonBatchCancelled.current = true;
+    seasonBatchRunId.current += 1;
+  }, []);
+
   useEffect(() => {
     playerTextExportRef.current = null;
     setDanmakuExporting(false);
     setDanmakuProgress(null);
+    seasonBatchCancelled.current = true;
+    seasonBatchRunId.current += 1;
+    setSeasonBatchState({ running: false, statusText: '' });
   }, [activeSeriesId]);
 
   useEffect(() => {
@@ -3440,7 +3584,6 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
     <button aria-pressed={cacheNext} className={`btn btn-outline ${cacheNext ? 'btn-autonext-on' : ''}`}
       disabled={qualityLoading || playbackSettingSaving}
       onClick={() => savePlaybackSetting('cache_next_episode', !cacheNext, setCacheNext)}
-      style={{ whiteSpace: 'nowrap' }}
       title={t(group ? '优先预取本组剩余内容，再预取后两个大集。最多同时预取两集，会使用网络和磁盘空间' : '开始播放后最多预缓存后续两集，减少连续切集等待；会使用网络流量')}>
       <Download size={15} />{t(group ? '缓存后续 2 大集 ' : '缓存后续 2 集 ')}{t(cacheNext ? '开' : '关')}
     </button>
@@ -3655,8 +3798,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
       <div className="player-library-bar">
         <div className="player-series-row" hidden={actionsHidden}>
           <div className="player-series-current">
-            <span className="player-series-name" title={detail ? detail.series_title : ''}>
-              {detail ? detail.series_title : '—'}
+            <span className="player-series-name" title={detail ? tc(detail.series_title) : ''}>
+              {detail ? tc(detail.series_title) : '—'}
             </span>
             <span className="player-stat player-ep-badge" title={episodeBadgeTitle}>
               {totalEpisodes > 0 && <span className="player-ep-dot" aria-hidden="true" />}
@@ -3673,6 +3816,10 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               )}
             </span>
             <SeasonPicker seriesId={activeSeriesId} active={active && !actionsHidden} seriesList={seriesList} accountLibrary={accountLibrary}
+              onBatchDownloadSeasons={typeof window.electronAPI?.hongguoDownloadBatch === 'function' ? handleBatchDownloadSeasons : undefined}
+              onCancelBatchDownload={handleCancelBatchDownloadSeasons}
+              batchDownloading={seasonBatchState.running}
+              batchStatusText={seasonBatchState.statusText}
               onSwitch={(id, newlyRegistered) => {
                 inheritSeasonGrouping(id);
                 switchSeries(id, 0, true);
@@ -3749,7 +3896,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           <div className="series-picker-list">
             {seriesList.length === 0 && <div className="series-picker-empty">{t("还没有剧集")}</div>}
             {seriesList
-              .filter((s) => !pickerQuery.trim() || (s.series_title || '').includes(pickerQuery.trim()))
+              .filter((s) => !pickerQuery.trim() || matchesDramaQuery(s.series_title, pickerQuery))
               .map((s) => {
                 const isActive = String(s.series_id) === String(activeSeriesId);
                 const dl = downloadedMap[String(s.series_id)];
@@ -3758,7 +3905,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                     key={s.series_id}
                     role="button"
                     tabIndex={0}
-                    aria-label={t(`选择剧集 ${s.series_title}`)}
+                    aria-label={t(`选择剧集 ${tc(s.series_title)}`)}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
                       e.preventDefault();
@@ -3775,7 +3922,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
                       {s.cover ? <img src={s.cover} alt="" loading="lazy" /> : <Film size={14} />}
                     </div>
                     <div className="series-row-body">
-                      <div className="series-row-title">{s.series_title}</div>
+                      <div className="series-row-title">{tc(s.series_title)}</div>
                       <div className="series-row-sub">
                         {t(dl && dl.completed > 0 ? `已下载 ${dl.completed}/${dl.total} 集` : `共 ${(s.episodes || []).length} 集 · 未下载`)}
                       </div>
@@ -4103,7 +4250,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           if (owner.fullscreenElement) await owner.exitFullscreen();
           floatingPlayer.toggle();
         }} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={showDanmakuControls ? danmaku : null} enhancement={enhancement} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={!!nextForPlayback(currentIndex)} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} lightsOff={lightsDimmed} onToggleLightsOff={lightsOffEnabled ? toggleLightsOff : undefined} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay} immersive={immersive}
-          seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode} grouping={grouping} onGroupSeek={seekInGroup} movieClip={movieClip}
+          seriesId={activeSeriesId}
+          seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode}
+          onSelectSeason={externalSelectSeason || switchToSeason}
+          switchingSeasonId={externalSelectSeason ? externalSwitchingSeasonId : switchingSeasonId}
+          grouping={grouping} onGroupSeek={seekInGroup} movieClip={movieClip}
           cachedEpisodeIndexes={cachedEpisodeIndexes} onEpisodeMenuOpen={refreshOnlineCacheInfo}
           onEpisodeDownload={downloadEpisode}
           episodesOpen={episodesOpen}
@@ -4156,7 +4307,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
           pictureMode={pictureMode} onPictureModeChange={changePictureMode} rate={playbackRate} onRateChange={changePlaybackRate} onError={showToast} />
         {nextSeasonPrompt && (
           <div className="player-next-season-banner" role="status">
-            <span>{t('本季已播完 · 发现下一季《{0}》', [nextSeasonPrompt.series_title])}</span>
+            <span>{t('本季已播完 · 发现下一季《{0}》', [tc(nextSeasonPrompt.series_title)])}</span>
             <div className="player-next-season-actions">
               <button type="button" className="btn btn-primary btn-sm" onClick={playPromptedNextSeason}>{t('立即播放下一季')}</button>
               <button type="button" className="btn btn-outline btn-sm" onClick={() => setNextSeasonPrompt(null)}>{t('暂不播放')}</button>
@@ -4368,8 +4519,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, accoun
               {t(confirmAsk.title)}
             </div>
             <div className="player-confirm-msg">
-              {String(confirmAsk.message).split('\n').map((line, i) => (
-                <p key={i}>{t(line)}</p>
+              {t(String(confirmAsk.message)).split('\n').map((line, i) => (
+                <p key={i}>{line}</p>
               ))}
             </div>
             <div className="player-confirm-foot">

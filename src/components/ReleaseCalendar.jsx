@@ -1,9 +1,12 @@
-import { t, useLanguage } from '../i18n';
+import * as i18n from '../i18n';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { publicDateKey, readLocalLibrary, removeLocalSeries, saveLocalSeries, subscribeLocalLibrary } from '../localLibrary';
 import { EMPTY_ACCOUNT_LIST } from './useAccountLibrary';
 import { AlertCircle, Cloud, HardDrive, Play } from './icons';
 import './ReleaseCalendar.css';
+
+const { t, useLanguage } = i18n;
+const tc = value => (typeof i18n.tc === 'function' ? i18n.tc(value) : value);
 
 const VIEWS = [
   ['recent', '全部已浏览'], ['favorites', '收藏'], ['like', '我的点赞'],
@@ -268,6 +271,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
 
   const renderRow = (item, { key = item.id, scopeKey = 'row', label, info, infoNote = '', suspectedDelisted = false, upcoming = false, canPlay = true, actions }) => {
     const title = item.title || t('剧集信息暂未加载');
+    const displayTitle = item.title ? tc(item.title) : title;
     const seriesId = String(item.id || '');
     const hasPlay = canPlay && !!seriesId;
     const officialSeasons = typeof window.electronAPI?.findSeriesSeasons === 'function'
@@ -323,7 +327,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
         )}
       </div>
       <div className="release-title">
-        <strong title={title}>{title}</strong>
+        <strong title={displayTitle}>{displayTitle}</strong>
         {(sourceBadge || progressBadge || info) && (
           <span className={`release-meta${progressBadge ? '' : ' release-meta-nowrap'}`}>
             {sourceBadge}
@@ -351,7 +355,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
     const showDelistedAlert = seasons?.currentStatus === 'suspected_delisted';
     return <li key={key} className={`release-row${isDelisted ? ' is-suspected-delisted' : ''}`}>
       {onOpenDetail && item.id
-        ? <button type="button" className="release-detail-trigger" aria-label={t('查看《{0}》详情', [title])} onClick={openItemDetail}>{itemMain}</button>
+        ? <button type="button" className="release-detail-trigger" aria-label={t('查看《{0}》详情', [displayTitle])} onClick={openItemDetail}>{itemMain}</button>
         : itemMain}
       <div className="release-row-actions">
         {actions}
@@ -373,7 +377,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
                 type="button"
                 className="btn btn-sm btn-outline release-play-btn"
                 disabled={!onPlay || !!opening || !active}
-                aria-label={t(`播放《${title}》`)}
+                aria-label={t(`播放《${displayTitle}》`)}
                 onClick={() => onPlay?.({ seriesId: item.id, episodeId: item.episodeId })}
               >
                 <Play size={12} />
@@ -414,7 +418,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
                   return <div key={season.series_id} className="player-season-unavailable" aria-current={selected ? 'true' : undefined}>
                     <div className="player-season-copy">
                       <span className="player-season-name">
-                        {season.series_title}
+                        {tc(season.series_title)}
                         <small>{t(season.upcoming ? '待上线' : '暂不可播放')}{reserved && <> · <span className="player-season-reserved">{t('已预约')}</span></>}</small>
                       </span>
                     </div>
@@ -433,7 +437,7 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
                     onPlay?.({ seriesId: season.series_id });
                   }}
                 >
-                  {season.series_title}
+                  {tc(season.series_title)}
                 </button>;
               })}</div>
               : !showDelistedAlert && <p role="status">{t('暂未找到其他季。')}</p>)}
@@ -489,11 +493,11 @@ export default function ReleaseCalendar({ onPlay, opening = '', active = true, a
       key: item.reservationId || item.episodeId || item.id,
       scopeKey: `cloud-${kind}`,
       label: upcoming ? '' : '云端',
-      info: isReservation ? t(completedReservation ? '已上线' : item.scheduled || '待上线')
+      info: isReservation ? tc(t(completedReservation ? '已上线' : item.scheduled || '待上线'))
         : kind === 'like' && item.episodeIndex > 0 ? t(`第 ${item.episodeIndex} 集`)
           : kind === 'favorite' && (item.folderNames?.length || item.folderName)
             ? `${t('收藏夹')} · ${(item.folderNames?.length ? item.folderNames : [item.folderName]).join(' / ')}` : null,
-      infoNote: isReservation && !completedReservation && item.scheduleNote ? t(item.scheduleNote) : '',
+      infoNote: isReservation && !completedReservation && item.scheduleNote ? tc(t(item.scheduleNote)) : '',
       suspectedDelisted: isReservation && !completedReservation && item.suspectedDelisted === true,
       upcoming: isReservation && !completedReservation,
       canPlay: !isReservation || completedReservation,

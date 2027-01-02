@@ -163,6 +163,9 @@ test('language changes update the native bridge; bridge failure cannot undo UI o
   assert.equal(language.translateMetric('734.7万播放'), '7,3 triệu lượt xem');
   assert.equal(language.translateMetric('12万在看'), '120 nghìn người đang xem');
   assert.equal(language.translateMetric('50万推荐'), '500 nghìn lượt đề xuất');
+  assert.equal(language.t('预计1月上线'), 'Dự kiến chiếu trong tháng 1');
+  assert.equal(language.t('预计3天内上架'), 'Dự kiến chiếu trong 3 ngày tới');
+  assert.equal(language.t('官网预约榜返回 HTTP 500'), 'Trang chính thức trả về HTTP 500 khi lấy bảng đặt trước');
   assert.equal(language.formatMonthDay('1/5 12:00'), '5/1 12:00');
   assert.equal(language.t('（今日 {0}）', ['2026-12-30']), ' (hôm nay 2026-12-30)');
   assert.equal(language.t('第二季'), 'Phần 2');
@@ -235,4 +238,74 @@ test('nested translation keeps titles, search terms, names and paths as written'
   ]) assert.ok(nested(input).includes(expected), `${input} => ${nested(input)}`);
   assert.doesNotMatch(nested('红果短剧：没有完整剧名匹配，已用「霸总」补搜。').replace('霸总', ''), /[\u4e00-\u9fff]/);
   assert.doesNotMatch(nested('搜索失败：请求超时'), /[\u4e00-\u9fff]/);
+});
+
+test('progressive calendar, SWR, immersive season switcher, #339/#341 and #334 OpenCC conversion work across languages', async () => {
+  const twDict = JSON.parse(readFileSync(new URL('../../i18n/zh-TW.json', import.meta.url)));
+  const twTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.zh-TW.json', import.meta.url)));
+  const viDict = JSON.parse(readFileSync(new URL('../../i18n/vi.json', import.meta.url)));
+  const viTemplates = JSON.parse(readFileSync(new URL('../../i18n/templates.vi.json', import.meta.url)));
+  const translateTw = createTranslator(twDict, twTemplates);
+  const translateVi = createTranslator(viDict, viTemplates, { nested: true });
+
+  // #339 short comment icon text in English
+  assert.equal(translate('弹'), 'C');
+
+  // Progressive calendar & SWR labels
+  for (const label of [
+    '正在同步全量排期…',
+    '同步中',
+    '正在更新排期…',
+    '正在同步该日排期…',
+    '置顶查看',
+    '回到顶部',
+    '刷新排期失败，仍显示已缓存排期，请重试。',
+    '该季尚未上线，暂不可播放',
+    '清空合并记录',
+    '下载完成后',
+    '铃声提醒并关闭程序',
+  ]) {
+    assert.doesNotMatch(translate(label), /[\u4e00-\u9fff]/, `en: ${label}`);
+    assert.doesNotMatch(translateVi(label), /[\u4e00-\u9fff]/, `vi: ${label}`);
+    assert.ok(translateTw(label).length > 0, `zh-TW: ${label}`);
+  }
+
+  assert.equal(translate('显示更多（剩余 {0} 部）', [444]), 'Show more (444 remaining)');
+  assert.equal(translateTw('显示更多（剩余 {0} 部）', [444]), '顯示更多（剩餘 444 部）');
+  assert.match(translateVi('显示更多（剩余 {0} 部）', [444]), /444/);
+
+  assert.equal(translate('已加载 {0} 个日期 · 已就绪 {1}+ 部', [15, 15]), '15 dates loaded · 15+ ready');
+  assert.equal(translate('已同步最新排期，顶部新增 {0} 部剧集', [12]), 'Schedule updated: 12 new titles added at top');
+  assert.equal(translate('{0}（尚未上线，暂不可播放）', ['星海第三季']), '星海第三季 (Not released yet)');
+  assert.equal(translate('{0}（尚未上线 · {1}）', ['星海第三季', '01/10']), '星海第三季 (Upcoming · 01/10)');
+  assert.equal(translate('已切换至《{0}》', ['星海第一季']), 'Switched to “星海第一季”');
+
+  // #341 multi-line library delete confirmation templates preserve paragraphs across languages
+  for (const [msg, expectedParagraphs] of [
+    ['将删除《A》已下载的 3 个文件，释放 1 MB。\n剧集仍保留在列表中，之后可以随时在线播放或重新下载。', 2],
+    ['将删除所有已下载的剧集文件（包括已从剧库移除但保留的视频），共 3 个文件、1 MB。\n剧集列表与分集信息会保留，之后仍可在线播放或重新下载。', 2],
+    ['将永久移除剧库中的全部 3 部短剧记录，不能通过恢复列表找回，同时清理播放缓存。\n本地已下载的视频文件不会删除；以后可重新搜索添加。', 2],
+  ]) {
+    for (const [lang, fn] of [['en', translate], ['zh-TW', translateTw], ['vi', translateVi]]) {
+      const translated = fn(msg);
+      if (lang !== 'zh-TW') assert.doesNotMatch(translated, /[\u4e00-\u9fff]/, `${lang}: ${translated}`);
+      assert.equal(translated.split('\n').filter(Boolean).length, expectedParagraphs, `${lang}: ${translated}`);
+    }
+  }
+
+  // #334 OpenCC lazy loading & S2T/T2S conversion
+  const {
+    convertToTraditional,
+    convertToSimplified,
+    ensureTraditionalConverter,
+    ensureSimplifiedConverter,
+    isTraditionalConverterReady,
+    isSimplifiedConverterReady,
+  } = await import('../../i18n/chineseConvert.mjs');
+  await Promise.all([ensureTraditionalConverter(), ensureSimplifiedConverter()]);
+  assert.equal(isTraditionalConverterReady(), true);
+  assert.equal(isSimplifiedConverterReady(), true);
+  assert.equal(convertToTraditional('七零携空间下乡，我的物资满仓传'), '七零攜空間下鄉，我的物資滿倉傳');
+  assert.equal(convertToSimplified('七零攜空間下鄉，我的物資滿倉傳'), '七零携空间下乡，我的物资满仓传');
+  assert.equal(convertToTraditional(translateTw('即将上线，火速预约')), '即將上線，火速預約');
 });

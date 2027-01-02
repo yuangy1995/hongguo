@@ -69,6 +69,7 @@ function createDesktopUxController({
   getWindowLayout = () => 'landscape',
   onPortraitFitLayout = null,
   onPassthroughChange = null,
+  hasRecoveryTray = () => false,
 }) {
   let opacity = MAX_OPACITY;
   let passthrough = false;
@@ -163,6 +164,9 @@ function createDesktopUxController({
     if (normalized && !registered) {
       registerPassthroughShortcut(previousKey);
       return { success: false, error: '该快捷键已被系统或其他应用占用，请更换' };
+    }
+    if (!normalized && passthrough && !hasRecoveryTray?.()) {
+      setMousePassthrough(false);
     }
     if (typeof saveSettingsPatch === 'function') {
       await saveSettingsPatch({ mouse_passthrough_key: normalized });
